@@ -1,0 +1,48 @@
+name: Compile Windows Tauri Rust probe
+on:
+  push:
+    branches: ['codex/tauri-rust-bench-20261204']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Tauri release executable
+        shell: pwsh
+        run: |
+          Copy-Item app/build/icon.ico .github/tauri-probe/src-tauri/icon.ico
+          Set-Location .github/tauri-probe/src-tauri
+          rustc --version
+          cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish build diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = '.github/tauri-probe/src-tauri'
+          $file = Join-Path $dir 'target/release/lawverify-tauri-probe.exe'
+          if (Test-Path $file) {
+            $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
+            $length = (Get-Item $file).Length
+            Write-Host "::notice title=Tauri probe executable::sha256=$hash bytes=$length"
+          } elseif (Test-Path "$dir/build.log") {
+            $text = ((Get-Content "$dir/build.log" -Tail 35) -join "%0A").Replace('%','%25').Replace('%250A','%0A')
+            Write-Host "::warning title=Tauri build diagnostics::$text"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-rust-win-x64
+          include-hidden-files: true
+          retention-days: 7
+          path: |
+            .github/tauri-probe/src-tauri/target/release/lawverify-tauri-probe.exe
+            .github/tauri-probe/src-tauri/Cargo.lock
+            .github/tauri-probe/src-tauri/build.log

@@ -1,0 +1,13 @@
+{
+  "productName": "LawVerify Tauri Probe",
+  "version": "0.1.0",
+  "identifier": "org.lawverify.benchmark.tauri",
+  "build": { "frontendDist": "../ui" },
+  "app": { "windows": [] },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icon.ico"],
+    "windows": { "webviewInstallMode": { "type": "skip" } }
+  }
+}

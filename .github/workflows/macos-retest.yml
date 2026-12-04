@@ -1,0 +1,56 @@
+name: Tauri WKWebView packaged app retest
+on:
+  push:
+    branches: ['codex/webview-install-probe-20261204']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  macos-retest:
+    if: ${{ contains(github.event.head_commit.message, '[mac-retest-only]') }}
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-evidence
+          path: package
+          github-token: ${{ github.token }}
+          run-id: 47343996615
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          cp package/mac.dmg package/mac-sizes.json evidence/
+          python3 tools/measure.py evidence > evidence/sizes-check.tmp
+          cmp evidence/sizes-check.tmp evidence/mac-sizes.json
+          rm evidence/sizes-check.tmp
+          sw_vers > evidence/macos-system.txt
+          uname -m >> evidence/macos-system.txt
+          failure=0
+          for mode in online offline; do
+            set +e
+            if [ "$mode" = offline ]; then
+              sandbox-exec -p '(version 1) (allow default) (deny network*)' /bin/bash tools/mac-install.sh "$mode" >"evidence/mac-$mode-install.log" 2>&1
+            else
+              /bin/bash tools/mac-install.sh "$mode" >"evidence/mac-$mode-install.log" 2>&1
+            fi
+            code=$?
+            set -e
+            echo "$code" > "evidence/mac-$mode-exit.txt"
+            if [ "$code" -ne 0 ]; then
+              cat "evidence/mac-$mode-install.log"
+              cat "evidence/mac-$mode-app.log" || true
+              failure=1
+            fi
+          done
+          exit "$failure"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-evidence
+          path: evidence/*
+          retention-days: 7

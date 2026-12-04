@@ -12,8 +12,13 @@ if [ "$mode" = offline ]; then test "$network_status" -ne 0; else test "$network
 echo "$network_status" > "evidence/mac-$mode-network-status.txt"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" evidence/mac.dmg
 trap 'hdiutil detach -quiet "$mount" || true' EXIT
-ditto "$mount/LawVerify Runtime Probe.app" "$dest/LawVerify Runtime Probe.app"
+app="$dest/LawVerify Runtime Probe.app"
+ditto "$mount/LawVerify Runtime Probe.app" "$app"
+name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+echo "Installed executable from Info.plist: $name"
+executable="$app/Contents/MacOS/$name"
+test -x "$executable"
 export LAWVERIFY_WEBVIEW_PROBE_RESULT="$PWD/evidence/mac-$mode-rendered.txt"
-perl -e 'alarm shift; exec @ARGV' 35 "$dest/LawVerify Runtime Probe.app/Contents/MacOS/lawverify-runtime-probe" >"evidence/mac-$mode-app.log" 2>&1
+perl -e 'alarm shift; exec @ARGV or die $!' 35 "$executable" >"evidence/mac-$mode-app.log" 2>&1
 test -s "$LAWVERIFY_WEBVIEW_PROBE_RESULT"
 grep -q AppleWebKit "$LAWVERIFY_WEBVIEW_PROBE_RESULT"

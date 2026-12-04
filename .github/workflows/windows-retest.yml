@@ -7,13 +7,13 @@ permissions:
   actions: read
 jobs:
   installer-retest:
-    if: ${{ contains(github.event.head_commit.message, '[windows-only]') }}
+    if: ${{ contains(github.event.head_commit.message, '[windows-only]') || contains(github.event.head_commit.message, '[offline-only]') }}
     runs-on: windows-2022
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        mode: [online, offline]
+        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[offline-only]') && '["offline"]' || '["online","offline"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +27,7 @@ jobs:
       - shell: pwsh
         env:
           LAWVERIFY_QUARANTINE_TEST: '1'
+          LAWVERIFY_KEEP_RUNNER_ONLINE: ${{ contains(github.event.head_commit.message, '[offline-only]') && '1' || '0' }}
         run: ./tools/windows.ps1 -Mode ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4
         if: always()

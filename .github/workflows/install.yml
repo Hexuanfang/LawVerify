@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   windows-packages:
-    if: ${{ !contains(github.event.head_commit.message, '[mac-only]') && !contains(github.event.head_commit.message, '[windows-only]') && !contains(github.event.head_commit.message, '[mac-retest-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[mac-only]') && !contains(github.event.head_commit.message, '[windows-only]') && !contains(github.event.head_commit.message, '[offline-only]') && !contains(github.event.head_commit.message, '[mac-retest-only]') }}
     runs-on: windows-2022
     timeout-minutes: 23
     steps:
@@ -64,7 +64,7 @@ jobs:
           retention-days: 7
 
   macos:
-    if: ${{ !contains(github.event.head_commit.message, '[windows-only]') && !contains(github.event.head_commit.message, '[mac-retest-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[windows-only]') && !contains(github.event.head_commit.message, '[offline-only]') && !contains(github.event.head_commit.message, '[mac-retest-only]') }}
     runs-on: macos-15
     timeout-minutes: 23
     steps:

@@ -51,6 +51,8 @@ function Can-Connect {
 $summary = [ordered]@{ mode = $Mode; system = (Get-CimInstance Win32_OperatingSystem).Caption; build = [Environment]::OSVersion.Version.ToString(); installerSource = 'Tauri NSIS' }
 $rule = "LawVerifyProbeOutbound-$([Guid]::NewGuid())"
 $firewallProfiles = @()
+$testRules = @()
+$disabledOutboundRules = @()
 try {
   $summary.initial = Read-Runtime
   if ($env:LAWVERIFY_QUARANTINE_TEST -eq '1') {
@@ -88,9 +90,30 @@ try {
   $summary.networkBefore = Can-Connect
   if (-not $summary.networkBefore) { throw 'Cannot verify baseline external network connection' }
   if ($Mode -eq 'offline') {
-    $firewallProfiles = @(Get-NetFirewallProfile | Select-Object Name, Enabled)
-    Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
-    New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Profile Any | Out-Null
+    $firewallProfiles = @(Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultOutboundAction)
+    if ($env:LAWVERIFY_KEEP_RUNNER_ONLINE -eq '1') {
+      $summary.offlineIsolation = 'Firewall default outbound deny, only runner executables and system DNS allowed'
+      $runnerPrograms = @(Get-Process -Name 'Runner.Listener','Runner.Worker' -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Path -Unique)
+      if (-not $runnerPrograms.Count) { throw 'Cannot identify the dedicated GitHub runner processes' }
+      $disabledOutboundRules = @(Get-NetFirewallRule -PolicyStore PersistentStore -Direction Outbound -Enabled True -Action Allow |
+        Select-Object -ExpandProperty Name)
+      foreach ($program in $runnerPrograms) {
+        $name = "$rule-$([Guid]::NewGuid())"
+        $testRules += $name
+        New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Allow -Program $program -Profile Any | Out-Null
+      }
+      foreach ($protocol in @('UDP','TCP')) {
+        $name = "$rule-DNS-$protocol"
+        $testRules += $name
+        New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Allow -Program "$env:windir\System32\svchost.exe" -Protocol $protocol -RemotePort 53 -Profile Any | Out-Null
+      }
+      if ($disabledOutboundRules.Count) { Disable-NetFirewallRule -Name $disabledOutboundRules }
+      Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True -DefaultOutboundAction Block
+    } else {
+      Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+      New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Profile Any | Out-Null
+    }
   }
   $summary.networkDuring = Can-Connect
   if ($summary.networkDuring -ne ($Mode -eq 'online')) { throw 'Network condition did not verify' }
@@ -119,8 +142,10 @@ try {
   if ($Mode -eq 'offline' -and $firewallProfiles.Count) {
     Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     foreach ($profile in $firewallProfiles) {
-      Set-NetFirewallProfile -Profile $profile.Name -Enabled $profile.Enabled
+      Set-NetFirewallProfile -Profile $profile.Name -Enabled $profile.Enabled -DefaultOutboundAction $profile.DefaultOutboundAction
     }
+    if ($disabledOutboundRules.Count) { Enable-NetFirewallRule -Name $disabledOutboundRules }
+    if ($testRules.Count) { Remove-NetFirewallRule -Name $testRules }
   }
   $summary | ConvertTo-Json -Depth 7 | Tee-Object -FilePath "evidence/windows-$Mode.json"
 }

@@ -1,0 +1,15 @@
+{
+  "productName": "LawVerify Runtime Probe",
+  "version": "0.1.0",
+  "identifier": "org.lawverify.benchmark.runtimeprobe",
+  "build": {"frontendDist": "../ui"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{"title": "LawVerify Runtime Probe", "width": 500, "height": 350}]
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.ico", "icons/icon.icns", "icons/icon.png"],
+    "windows": {"webviewInstallMode": {"type": "downloadBootstrapper"}}
+  }
+}

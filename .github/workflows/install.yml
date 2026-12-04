@@ -1,0 +1,99 @@
+name: LawVerify Tauri WebView installation probe
+on:
+  push:
+    branches: ['codex/webview-install-probe-20261204']
+permissions:
+  contents: read
+jobs:
+  windows-packages:
+    runs-on: windows-2022
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python tools/icon.py
+          npx --yes @tauri-apps/cli@2.10.0 icon probe.png
+          New-Item -ItemType Directory out | Out-Null
+          npx --yes @tauri-apps/cli@2.10.0 build --bundles nsis --ci
+          $bundle = 'src-tauri/target/release/bundle/nsis'
+          Move-Item "$bundle/*.exe" out/windows-online.exe
+          '{"bundle":{"windows":{"webviewInstallMode":{"type":"offlineInstaller"}}}}' | Set-Content -Encoding utf8 offline.json
+          npx --yes @tauri-apps/cli@2.10.0 bundle --bundles nsis --config offline.json --ci
+          Move-Item "$bundle/*.exe" out/windows-offline.exe
+          python tools/measure.py out | Set-Content -Encoding utf8 out/windows-sizes.json
+          Get-Content out/windows-sizes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-bundles
+          path: out/*
+          retention-days: 7
+
+  windows-test:
+    needs: windows-packages
+    runs-on: windows-2022
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [online, offline]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bundles
+          path: out
+      - shell: pwsh
+        run: ./tools/windows.ps1 -Mode ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-${{ matrix.mode }}-evidence
+          path: evidence/*
+          retention-days: 7
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence staging
+          python3 tools/icon.py
+          npx --yes @tauri-apps/cli@2.10.0 icon probe.png
+          npx --yes @tauri-apps/cli@2.10.0 build --bundles app --ci
+          ditto 'src-tauri/target/release/bundle/macos/LawVerify Runtime Probe.app' 'staging/LawVerify Runtime Probe.app'
+          hdiutil create -quiet -format UDZO -srcfolder staging -volname LawVerifyProbe evidence/mac.dmg
+          python3 tools/measure.py evidence > evidence/mac-sizes.json
+          sw_vers > evidence/macos-system.txt
+          uname -m >> evidence/macos-system.txt
+          for mode in online offline; do
+            if [ "$mode" = offline ]; then
+              sandbox-exec -p '(version 1) (allow default) (deny network*)' /bin/bash tools/mac-install.sh "$mode"
+            else
+              /bin/bash tools/mac-install.sh "$mode"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-evidence
+          path: evidence/*
+          retention-days: 7

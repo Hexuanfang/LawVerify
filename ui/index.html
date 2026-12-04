@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>LawVerify 环境验证</title>
+<body><p>LawVerify 渲染验证</p><script>
+requestAnimationFrame(() => requestAnimationFrame(() =>
+  window.__TAURI__.core.invoke('rendered', { userAgent: navigator.userAgent })
+))
+</script></body></html>

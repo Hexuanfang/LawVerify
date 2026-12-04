@@ -1,0 +1,112 @@
+name: WKWebView compatibility probe
+
+on:
+  push:
+    branches: ['codex/wkwebview-probe-20261204']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build committed LawVerify source
+        run: |
+          set -euo pipefail
+          qa=.work/app/webview-validation
+          mkdir -p "$qa"
+          cp -R .github/webview-probe/. "$qa/"
+          node <<'NODE'
+          const fs = require('node:fs')
+          for (const file of ['app/package-lock.json', 'server/package-lock.json']) {
+            const lock = fs.readFileSync(file, 'utf8').replaceAll('https://registry.npmmirror.com/', 'https://registry.npmjs.org/')
+            fs.writeFileSync(file, lock)
+          }
+          NODE
+          npm ci --prefix app --no-audit --no-fund
+          npm ci --prefix server --no-audit --no-fund
+          (cd app && node node_modules/vite/bin/vite.js build --config "../$qa/vite.config.mjs" --outDir "../$qa/frontend")
+          (cd server && node node_modules/typescript/bin/tsc -p tsconfig.json --outDir .work/webview-validation/dist)
+      - name: Run native WKWebView
+        run: |
+          set -euo pipefail
+          qa="$PWD/.work/app/webview-validation"
+          mkdir -p "$qa/macos"
+          sw_vers > "$qa/macos/system.txt"
+          sysctl hw.model hw.memsize hw.ncpu >> "$qa/macos/system.txt"
+          git rev-parse HEAD >> "$qa/macos/system.txt"
+          swiftc -target "$(uname -m)-apple-macos15.0" -swift-version 5 -framework AppKit -framework WebKit -parse-as-library "$qa/WKWebViewHost.swift" -o "$qa/WKWebViewHost" 2>&1 | tee "$qa/macos/swift.log"
+          node "$qa/run-server.mjs" "$qa/macos" > "$qa/macos/server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if grep -q '"ready":true' "$qa/macos/server.log"; then break; fi
+            kill -0 "$server_pid"
+            sleep 1
+          done
+          grep -q '"ready":true' "$qa/macos/server.log"
+          perl -e 'alarm shift; exec @ARGV' 205 "$qa/WKWebViewHost" "$qa/macos" "$server_pid" 2>&1 | tee "$qa/macos/native.log"
+          node -e 'const r=require(process.argv[1]); console.log(JSON.stringify(r,null,2)); if(r.failure || r.documents.length!==2 || r.saves.filter(x=>x.overlapsImport).length!==10) process.exitCode=1' "$qa/macos/browser.json"
+          test -s "$qa/macos/export-1.docx"
+          test -s "$qa/macos/export-2.docx"
+      - name: Verify and publish comparison measurements
+        if: always()
+        run: |
+          qa=.work/app/webview-validation
+          out="$qa/macos"
+          if test -s "$out/browser.json" && test -s "$out/memory.jsonl"; then
+            python3 "$qa/check-results.py" "$out" > "$out/summary.json"
+          fi
+          PROBE_RESULTS="$out" node <<'NODE'
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const root = process.env.PROBE_RESULTS
+          const read = (file) => {
+            try { return fs.readFileSync(path.join(root, file), 'utf8') } catch (err) {
+              if (err.code === 'ENOENT') return ''
+              throw err
+            }
+          }
+          const summary = JSON.parse(read('summary.json') || '{}')
+          const browser = JSON.parse(read('browser.json') || '{}')
+          const details = {
+            system: read('system.txt').trim(),
+            stage: browser.stage,
+            failure: browser.failure,
+            errors: browser.errors,
+            fixtures: browser.fixtures,
+            pages: browser.documents?.map(d => [d.name, d.layoutBefore?.length, d.layoutAfter?.length]),
+            saves: browser.saves?.map(s => [s.phase, s.ms, s.apiMs, s.overlapsImport ?? false]),
+            batches: browser.batches?.length,
+            summary: Object.keys(summary).length ? {
+              ...summary, peakWorkingSetProcessGroup: summary.peakWorkingSetProcessGroup.map(p => ({
+                name: p.name.split('/').at(-1), rss: p.rss,
+              })),
+            } : undefined,
+            diagnostics: browser.stage ? undefined : (read('swift.log') + read('server.log') + read('native.log')).slice(-2000),
+          }
+          const compact = JSON.stringify(details)
+          console.log(`::notice file=.github/workflows/wkwebview-probe.yml,title=WKWebView measurements::${compact.replaceAll('%', '%25')}`)
+          if (!Object.keys(summary).length) process.exitCode = 1
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wkwebview-results
+          retention-days: 7
+          include-hidden-files: true
+          path: |
+            .work/app/webview-validation/macos/*.txt
+            .work/app/webview-validation/macos/*.log
+            .work/app/webview-validation/macos/*.json
+            .work/app/webview-validation/macos/*.jsonl
+            .work/app/webview-validation/macos/*.docx
+            .work/app/webview-validation/macos/*.png

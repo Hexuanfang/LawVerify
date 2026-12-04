@@ -1,0 +1,44 @@
+name: Compile Windows desktop benchmark MVP
+on:
+  push:
+    branches: ['codex/architecture-mvp-bench-20261204']
+permissions:
+  contents: read
+jobs:
+  windows-benchmark:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Compile release executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory out | Out-Null
+          go version | Set-Content out/go-version.txt
+          rustc --version | Set-Content out/rust-version.txt
+          go build -trimpath -ldflags '-s -w' -o out/go-service.exe runtime/service.go
+          rustc --edition=2024 -C opt-level=3 -C strip=symbols -C panic=abort -C lto=fat -o out/rust-service.exe runtime/service.rs
+          Push-Location wails
+          go mod tidy
+          go mod verify
+          go build -trimpath -tags production -ldflags '-s -w -H windowsgui' -o ../out/wails-mvp.exe .
+          Copy-Item go.mod,go.sum ../out
+          Pop-Location
+          Get-ChildItem out -Filter *.exe | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_).Hash.ToLowerInvariant()
+            Write-Host "::notice title=Benchmark executable::$($_.Name) bytes=$($_.Length) sha256=$hash"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: architecture-mvp-win-x64
+          path: out/*
+          retention-days: 7

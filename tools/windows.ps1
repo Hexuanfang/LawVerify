@@ -53,7 +53,25 @@ $rule = "LawVerifyProbeOutbound-$([Guid]::NewGuid())"
 $firewallProfiles = @()
 try {
   $summary.initial = Read-Runtime
-  if ($summary.initial.present) {
+  if ($env:LAWVERIFY_QUARANTINE_TEST -eq '1') {
+    $summary.preparation = 'Move the add-on runtime and its exact registrations out of discovery paths in the disposable VM'
+    Copy-Item out/windows-sizes.json evidence/windows-sizes.json
+    Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+    $tag = [Guid]::NewGuid().ToString('N')
+    foreach ($directory in $runtimeRoots[0..1]) {
+      if (Test-Path -LiteralPath $directory) {
+        Rename-Item -LiteralPath $directory -NewName "Application-LawVerifyProbe-$tag"
+      }
+    }
+    foreach ($client in $clientPaths) {
+      foreach ($section in @('Clients', 'ClientState', 'ClientStateMedium')) {
+        $path = $client.Replace('\Clients\', ('\' + $section + '\'))
+        if (Test-Path -LiteralPath $path) {
+          Rename-Item -LiteralPath $path -NewName "$guid-LawVerifyProbe-$tag"
+        }
+      }
+    }
+  } elseif ($summary.initial.present) {
     $setup = Get-ChildItem -LiteralPath $runtimeRoots[0] -Recurse -Filter setup.exe -ErrorAction SilentlyContinue |
       Where-Object { $_.Directory.Name -eq 'Installer' -and $_.Directory.Parent.Name -match '^\d+(\.\d+){3}$' } |
       Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -78,6 +96,7 @@ try {
   if ($summary.networkDuring -ne ($Mode -eq 'online')) { throw 'Network condition did not verify' }
   $summary.immediatelyBefore = Read-Runtime
   $summary.absenceConfirmed = -not $summary.immediatelyBefore.present
+  if ($env:LAWVERIFY_QUARANTINE_TEST -eq '1' -and -not $summary.absenceConfirmed) { throw 'Runtime remains present at time of install' }
   $installer = (Resolve-Path "out/windows-$Mode.exe").Path
   $destination = Join-Path $env:RUNNER_TEMP "lawverify-test-$Mode"
   $summary.packageSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()

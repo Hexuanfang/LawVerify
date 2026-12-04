@@ -1,0 +1,36 @@
+name: Tauri WebView2 absent runtime retest
+on:
+  push:
+    branches: ['codex/webview-install-probe-20261204']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installer-retest:
+    if: ${{ contains(github.event.head_commit.message, '[windows-only]') }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [online, offline]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bundles
+          path: out
+          github-token: ${{ github.token }}
+          run-id: 47342861582
+      - shell: pwsh
+        env:
+          LAWVERIFY_QUARANTINE_TEST: '1'
+        run: ./tools/windows.ps1 -Mode ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-${{ matrix.mode }}-evidence
+          path: evidence/*
+          retention-days: 7

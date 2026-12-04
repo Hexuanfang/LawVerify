@@ -19,6 +19,6 @@ echo "Installed executable from Info.plist: $name"
 executable="$app/Contents/MacOS/$name"
 test -x "$executable"
 export LAWVERIFY_WEBVIEW_PROBE_RESULT="$PWD/evidence/mac-$mode-rendered.txt"
-perl -e 'alarm shift; exec @ARGV or die $!' 35 "$executable" >"evidence/mac-$mode-app.log" 2>&1
+perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or die $!' 35 "$executable" >"evidence/mac-$mode-app.log" 2>&1
 test -s "$LAWVERIFY_WEBVIEW_PROBE_RESULT"
 grep -q AppleWebKit "$LAWVERIFY_WEBVIEW_PROBE_RESULT"

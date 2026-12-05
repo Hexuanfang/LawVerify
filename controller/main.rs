@@ -36,7 +36,7 @@ fn main() {
     let socket = TcpStream::connect(address).unwrap();
     socket.set_nodelay(true).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(180))).unwrap();
-    let mut io = BufReader::new(socket);
+    let mut io = BufReader::with_capacity(8192, socket);
     let mut line = String::with_capacity(16_384);
     let mut id = 0;
     ping(&mut io, &mut line, 0, &mut id);

@@ -53,7 +53,7 @@ func main() {
 	defer socket.Close()
 	conn := socket.(*net.TCPConn)
 	if err := conn.SetNoDelay(true); err != nil { panic(err) }
-	c := &client{conn: conn, reader: bufio.NewReader(conn)}
+	c := &client{conn: conn, reader: bufio.NewReaderSize(conn, 8192)}
 	c.ping(0)
 	c.ping(4096)
 

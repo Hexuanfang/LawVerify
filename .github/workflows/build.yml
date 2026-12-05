@@ -1,0 +1,38 @@
+name: Compile Rust and Go JSONL controller probes for Windows
+on:
+  push:
+    branches: ['codex/tauri-mineru-rpc-20261205']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory out | Out-Null
+          go version | Set-Content out/go-version.txt
+          rustc --version | Set-Content out/rust-version.txt
+          gofmt -w controller/main.go
+          go build -trimpath -ldflags '-s -w' -o out/go-controller.exe controller/main.go
+          rustc --edition=2024 -C opt-level=3 -C strip=symbols -C panic=abort -C lto=fat -o out/rust-controller.exe controller/main.rs
+          Get-ChildItem out -Filter *.exe | Get-FileHash -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controller-probes-win-x64
+          path: |
+            out/go-controller.exe
+            out/rust-controller.exe
+            out/go-version.txt
+            out/rust-version.txt
+          retention-days: 7

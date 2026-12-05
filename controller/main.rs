@@ -17,10 +17,10 @@ fn call(io: &mut BufReader<TcpStream>, line: &mut String, id: u32, fields: &str)
     duration
 }
 
-fn ping(io: &mut BufReader<TcpStream>, line: &mut String, pad: u32, id: &mut u32) {
+fn ping(io: &mut BufReader<TcpStream>, line: &mut String, pad: u32, id: &mut u32, count: usize) {
     let fields = format!("\"action\":\"noop\",\"pad\":{pad}");
-    let mut samples = Vec::with_capacity(2_000);
-    for i in 0..2_200 {
+    let mut samples = Vec::with_capacity(count);
+    for i in 0..count + 200 {
         *id += 1;
         let elapsed = call(io, line, *id, &fields);
         if i >= 200 {
@@ -39,8 +39,18 @@ fn main() {
     let mut io = BufReader::with_capacity(8192, socket);
     let mut line = String::with_capacity(16_384);
     let mut id = 0;
-    ping(&mut io, &mut line, 0, &mut id);
-    ping(&mut io, &mut line, 4096, &mut id);
+    if let Some(mode) = std::env::args().nth(2) {
+        assert_eq!(mode, "--noop");
+        id += 1;
+        call(&mut io, &mut line, id, r#""action":"noop","pad":0"#);
+        let pid: u32 = line.split_once(r#""pid":"#).unwrap().1.split(',').next().unwrap().parse().unwrap();
+        println!(r#"{{"clock":"Instant","workerPid":{pid}}}"#);
+        ping(&mut io, &mut line, 0, &mut id, 4000);
+        ping(&mut io, &mut line, 4096, &mut id, 4000);
+        return;
+    }
+    ping(&mut io, &mut line, 0, &mut id, 2000);
+    ping(&mut io, &mut line, 4096, &mut id, 2000);
 
     let mut jobs = Vec::with_capacity(8);
     let mut durations = Vec::with_capacity(8);

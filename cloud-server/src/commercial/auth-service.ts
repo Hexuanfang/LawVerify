@@ -93,6 +93,7 @@ export async function registerAccount(input: RegisterAccountInput) {
         id: userId,
         email,
         passwordHash,
+        phone: input.phone,
         name: input.ownerName.trim(),
         currentSessionId: sessionId,
         status: 'active',
@@ -167,11 +168,11 @@ export async function registerAccount(input: RegisterAccountInput) {
 
   const userResult = await client.query<{ id: string; email: string; name: string }>(
     `
-      INSERT INTO users (email, password_hash, name, status)
-      VALUES ($1, $2, $3, 'active')
+      INSERT INTO users (email, password_hash, name, status, phone)
+      VALUES ($1, $2, $3, 'active', $4)
       RETURNING id, email, name
     `,
-    [email, passwordHash, input.ownerName.trim()],
+    [email, passwordHash, input.ownerName.trim(), input.phone ?? null],
   )
   const user = userResult.rows[0]
 

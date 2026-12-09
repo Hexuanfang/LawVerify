@@ -202,6 +202,7 @@ export async function getAdminUsers() {
       users: store.users.filter((user) => !isExcludedAdminEmail(user.email, excludedEmails)).map(u => ({
         id: u.id,
         email: u.email,
+        phone: u.phone ?? null,
         name: u.name,
         createdAt: new Date().toISOString(),
         pointsBalance: store.pointAccounts.find(pa => pa.userId === u.id)?.balancePoints || 0,
@@ -212,11 +213,12 @@ export async function getAdminUsers() {
   const usersResult = await query<{
     id: string
     email: string
+    phone: string | null
     name: string
     created_at: string
     balance_points: number
   }>(`
-    SELECT u.id, u.email, u.name, u.created_at, COALESCE(pa.balance_points, 0) as balance_points
+    SELECT u.id, u.email, u.phone, u.name, u.created_at, COALESCE(pa.balance_points, 0) as balance_points
     FROM users u
     LEFT JOIN point_accounts pa ON u.id = pa.user_id
     WHERE LOWER(u.email) <> ALL($1::text[])
@@ -227,6 +229,7 @@ export async function getAdminUsers() {
     users: usersResult.rows.map(row => ({
       id: row.id,
       email: row.email,
+      phone: row.phone,
       name: row.name,
       createdAt: row.created_at,
       pointsBalance: row.balance_points,

@@ -19,6 +19,7 @@ export interface AuthenticatedActor {
 }
 
 export interface RegisterAccountInput {
+  phone?: string
   organizationName: string
   ownerName: string
   email: string

@@ -14,6 +14,7 @@ import { eventBatchSchema, getAnalyticsPreference, ingestProductEvents, setAnaly
 const registerSchema = z.object({
   organizationName: z.string().min(2, '机构名称至少 2 个字。'),
   ownerName: z.string().min(2, '负责人姓名至少 2 个字。'),
+  phone: z.string().trim().regex(/^\+?[0-9]{7,15}$/, '请输入正确的手机号。').optional(),
   email: z.string().email('请输入正确的邮箱地址。'),
   password: z.string().min(6, '密码至少 6 位。'),
   inviteCode: z.string().trim().regex(/^[A-Fa-f0-9]{16}$/).optional(),

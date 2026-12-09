@@ -231,6 +231,7 @@ interface AdminDashboardMetrics {
 }
 
 interface AdminUserListItem {
+  phone?: string | null
   id: string
   email: string
   name: string
@@ -1515,6 +1516,10 @@ function AuthPage({
               <input name="ownerName" placeholder="请输入姓名或昵称" required minLength={2} autoComplete="name" />
             </label>
             <label>
+              手机号
+              <input name="phone" type="tel" autoComplete="tel" placeholder="请输入手机号" required maxLength={16} pattern="[+]?[0-9]{7,15}" title="请输入 7–15 位数字，可带 + 国际区号" />
+            </label>
+            <label>
               邀请码（选填）
               <input name="inviteCode" maxLength={16} defaultValue={new URLSearchParams(window.location.search).get('invite') ?? ''} />
             </label>
@@ -2030,6 +2035,7 @@ function AdminUsersPage() {
                   <th>序号</th>
                   <th>姓名</th>
                   <th>邮箱/账号</th>
+                  <th>手机号</th>
                   <th>注册时间</th>
                   <th>积分余额</th>
                 </tr>
@@ -2045,6 +2051,7 @@ function AdminUsersPage() {
                       </div>
                     </td>
                     <td>{user.email}</td>
+                    <td>{user.phone || '未填写'}</td>
                     <td>{formatAdminDateTime(user.createdAt)}</td>
                     <td>
                       <span className="admin-points-badge">{user.pointsBalance.toLocaleString()} 积分</span>
@@ -3758,6 +3765,7 @@ export default function App() {
       const result = await api.register({
         organizationName: String(formData.get('organizationName') ?? ''),
         ownerName,
+        phone: String(formData.get('phone') ?? '').trim(),
         email: String(formData.get('email') ?? ''),
         password: String(formData.get('password') ?? ''),
         inviteCode: String(formData.get('inviteCode') ?? '').trim() || undefined,

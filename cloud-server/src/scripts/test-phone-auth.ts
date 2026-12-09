@@ -52,10 +52,12 @@ test('手机号注册与登录复用账号会话，短信挑战限制用途、�
     const email = `phone-regression-${suffix}@example.test`
     const credentials = { email, password: 'testing-password' }
     const details = { organizationName: '测试律所', ownerName: '测试用户' }
-    const emailAccount = await request('/register', { ...details, ...credentials })
+    assert.equal((await request('/register', { ...details, ...credentials, phone: '123' })).status, 400)
+    const emailAccount = await request('/register', { ...details, ...credentials, phone: ` ${unverifiedContact} ` })
     assert.equal(emailAccount.status, 200)
     assert.equal((await request('/login', credentials)).data.user.id, emailAccount.data.user.id)
-    await query('UPDATE users SET phone = $1 WHERE id = $2', [unverifiedContact, emailAccount.data.user.id])
+    const contact = await query('SELECT phone, verified_phone FROM users WHERE id = $1', [emailAccount.data.user.id])
+    assert.deepEqual(contact.rows[0], { phone: unverifiedContact, verified_phone: null })
 
     const sends = await Promise.all([1, 2].map(() => request('/sms/send', { phone, purpose: 'register' })))
     assert.deepEqual(sends.map(result => result.status).sort(), [200, 429])
@@ -69,6 +71,8 @@ test('手机号注册与登录复用账号会话，短信挑战限制用途、�
     assert.deepEqual(signups.map(result => result.status).sort(), [200, 400])
     const { user, token } = signups.find(result => result.status === 200)!.data
     assert.notEqual(user.id, emailAccount.data.user.id)
+    const verified = await query('SELECT phone, verified_phone FROM users WHERE id = $1', [user.id])
+    assert.deepEqual(verified.rows[0], { phone: null, verified_phone: phone })
     assert.match(user.email, /^[\w-]+@phone\.lawverify\.invalid$/)
     assert.equal(user.email.includes(phone), false)
     assert.equal((await request('/profile', undefined, token)).data.user.maskedPhone, `138****${phone.slice(-4)}`)

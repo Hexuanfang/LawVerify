@@ -215,6 +215,7 @@ export const api = {
   register(payload: {
     organizationName: string
     ownerName?: string
+    phone: string
     email: string
     password: string
     inviteCode?: string

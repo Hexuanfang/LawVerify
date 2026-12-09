@@ -78,19 +78,21 @@ async function persistSession(userId: string, sessionId: string, token: string, 
   if (!inserted.rowCount) throw new AppError('登录凭据已变更，请重新登录。', 401, 'INVALID_CREDENTIALS')
 }
 
-type PhoneRegistration = Omit<RegisterAccountInput, 'email' | 'password'> & { phone: string; client: PoolClient }
+type PhoneRegistration = Omit<RegisterAccountInput, 'email' | 'password' | 'phone'> & { phone: string; client: PoolClient }
 
 export async function registerAccount(input: RegisterAccountInput | PhoneRegistration) {
-  const phone = 'phone' in input ? input.phone : null
-  const phoneUserId = 'phone' in input ? randomUUID() : null
+  const isPhoneRegistration = 'client' in input
+  const verifiedPhone = isPhoneRegistration ? input.phone : null
+  const contactPhone = isPhoneRegistration ? null : input.phone ?? null
+  const phoneUserId = isPhoneRegistration ? randomUUID() : null
   const email = 'email' in input ? normalizeEmail(input.email) : createPhoneAccountIdentifier(phoneUserId!)
-  if (!phone && isPhoneAccountIdentifier(email)) throw new AppError('请输入有效的注册邮箱。', 400, 'INVALID_EMAIL')
+  if (!isPhoneRegistration && isPhoneAccountIdentifier(email)) throw new AppError('请输入有效的注册邮箱。', 400, 'INVALID_EMAIL')
   const sessionId = randomUUID()
   // 负责人姓名已从注册表单移除，旧客户端仍可能带上；没带就存空串。
   const ownerName = input.ownerName?.trim() ?? ''
 
   if (!isDatabaseEnabled()) {
-    if ('phone' in input) throw new AppError('当前环境未启用手机号认证。', 503, 'SMS_AUTH_UNAVAILABLE')
+    if (isPhoneRegistration) throw new AppError('当前环境未启用手机号认证。', 503, 'SMS_AUTH_UNAVAILABLE')
     return updateDevStore(async (store) => {
       const existing = store.users.find((item) => item.email === email)
       if (existing) {
@@ -112,6 +114,7 @@ export async function registerAccount(input: RegisterAccountInput | PhoneRegistr
         id: userId,
         email,
         passwordHash,
+        phone: input.phone,
         name: ownerName,
         currentSessionId: sessionId,
         status: 'active',
@@ -184,11 +187,11 @@ export async function registerAccount(input: RegisterAccountInput | PhoneRegistr
 
   const userResult = await client.query<{ id: string; email: string; name: string }>(
     `
-      INSERT INTO users (id, email, password_hash, name, status, verified_phone)
-      VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, 'active', $5)
+      INSERT INTO users (id, email, password_hash, name, status, verified_phone, phone)
+      VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, 'active', $5, $6)
       RETURNING id, email, name
     `,
-    [phoneUserId, email, passwordHash, ownerName, phone],
+    [phoneUserId, email, passwordHash, ownerName, verifiedPhone, contactPhone],
   )
   const user = userResult.rows[0]
 
@@ -272,9 +275,9 @@ export async function registerAccount(input: RegisterAccountInput | PhoneRegistr
   }
   }
   try {
-    return await ('phone' in input ? storeRegistration(input.client) : withTransaction(storeRegistration))
+    return await (isPhoneRegistration ? storeRegistration(input.client) : withTransaction(storeRegistration))
   } catch (error) {
-    if (phone && typeof error === 'object' && error && 'constraint' in error && error.constraint === 'idx_users_verified_phone') {
+    if (isPhoneRegistration && typeof error === 'object' && error && 'constraint' in error && error.constraint === 'idx_users_verified_phone') {
       throw new AppError('该手机号已注册，请直接登录。', 409, 'PHONE_ALREADY_EXISTS')
     }
     throw error

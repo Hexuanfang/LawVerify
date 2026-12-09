@@ -8,6 +8,7 @@ import type { CommercialRole } from '../commercial/types.js'
 import type { PointActionType, PointLedgerEntryType } from '../types.js'
 
 type DevStoreUser = {
+  phone?: string
   id: string
   email: string
   passwordHash: string

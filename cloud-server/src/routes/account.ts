@@ -17,6 +17,7 @@ import { issueParserTicket } from '../parser-ticket.js'
 const registerSchema = z.object({
   organizationName: z.string().min(2, '机构名称至少 2 个字。'),
   ownerName: z.string().trim().min(2, '姓名或昵称至少 2 个字符。').optional(),
+  phone: z.string().trim().regex(/^\+?[0-9]{7,15}$/, '请输入正确的手机号。').optional(),
   email: z.string().trim().min(1, '请输入邮箱或管理员账号标识。')
     .refine(isAllowedRegistrationEmail, '请输入正确的邮箱地址，或使用管理员账号标识。'),
   password: z.string().min(6, '密码至少 6 位。'),

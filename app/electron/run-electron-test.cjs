@@ -8,7 +8,6 @@ const allowed = new Set([
   'test-update-ui.cjs',
   'test-case-mutations.cjs',
   'test-redesign.cjs',
-  'test-verification-prototype.cjs',
 ])
 const target = process.argv[2]
 if (!allowed.has(target)) throw new Error('Unknown Electron test')

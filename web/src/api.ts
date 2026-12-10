@@ -28,7 +28,39 @@ type Envelope<T> = {
 }
 
 export type CocreateWorkYears = 'under_3' | '3_to_4' | '5_to_9' | '10_plus'
-export type CocreateReviewFilter = 'all' | 'pending' | 'approved'
+export type CocreateReviewFilter = 'all' | 'pending' | 'approved' | 'unrewarded'
+export type AdminFeedbackStatus = 'pending' | 'reviewing' | 'resolved' | 'ignored'
+export type AdminFeedbackType = 'bug' | 'suggestion' | 'experience' | 'other'
+
+export type AdminFeedbackItem = {
+  id: string
+  userEmail: string
+  userName: string
+  feedbackType: AdminFeedbackType
+  feedbackTypeLabel: string
+  title: string
+  content: string
+  contact?: string
+  appVersion?: string
+  clientPlatform?: string
+  pageContext?: string
+  caseName?: string
+  status: AdminFeedbackStatus
+  statusLabel: string
+  adminNote?: string
+  createdAt: string
+  updatedAt: string
+  handledAt?: string
+  handledByEmail?: string
+}
+
+type AdminFeedbackQueue = {
+  overview: { totalCount: number; pendingCount: number; reviewingCount: number; resolvedCount: number }
+  items: AdminFeedbackItem[]
+  total: number
+  page: number
+  pageSize: number
+}
 
 export type CocreateApplication = {
   id: string
@@ -47,7 +79,7 @@ export type CocreateReviewItem = Omit<CocreateApplication, 'email' | 'phone'> & 
   email: string | null
   phone: string | null
   contact: string | null
-  status: Exclude<CocreateReviewFilter, 'all'>
+  status: 'pending' | 'approved'
   registered: boolean
   pointsGranted: string
   canGrantPoints: boolean
@@ -58,7 +90,9 @@ export type CocreateReviewItem = Omit<CocreateApplication, 'email' | 'phone'> & 
 }
 
 export type CocreateReviewList = {
-  counts: Record<CocreateReviewFilter, number>
+  counts: Record<'all' | 'pending' | 'approved', number>
+  summary?: { pending: number; approved: number; unrewarded: number; totalPointsGranted: string }
+  total?: number
   items: CocreateReviewItem[]
   page: number
   pageSize: number
@@ -174,7 +208,7 @@ export const api = {
       method: 'POST', body: JSON.stringify(application),
     })
   },
-  searchCocreateApplications(filters: { query: string; status: CocreateReviewFilter; page: number }, signal: AbortSignal) {
+  searchCocreateApplications(filters: { query: string; status: CocreateReviewFilter; page: number; includeSummary?: boolean }, signal?: AbortSignal) {
     return request<CocreateReviewList>('/api/admin/cocreate/applications/search', {
       method: 'POST', body: JSON.stringify(filters), signal,
     })
@@ -209,8 +243,8 @@ export const api = {
   trackProductEvent(name: 'app.open' | 'auth.login' | 'payment.completed') {
     return sendProductEvent(name)
   },
-  getProductAnalytics() {
-    return request<{ days: number; items: Array<{ name: string; surface: string; count: number; failures: number; averageDurationMs: number }> }>('/api/admin/analytics')
+  getProductAnalytics(signal?: AbortSignal) {
+    return request<{ days: number; items: Array<{ name: string; surface: string; count: number; failures: number; averageDurationMs: number }> }>('/api/admin/analytics', { signal })
   },
   register(payload: {
     organizationName: string
@@ -383,11 +417,12 @@ export const api = {
       }>
     }>('/api/account/point-ledger')
   },
-  getAdminDashboard() {
+  getAdminDashboard(signal?: AbortSignal) {
     return request<{
       totalUsers: number
       totalOrganizations: number
       totalPointsConsumed: number
+      userGrowthBaseline?: number
       userGrowthTrend: Array<{
         date: string
         label: string
@@ -398,20 +433,21 @@ export const api = {
         label: string
         value: number
       }>
-    }>('/api/admin/dashboard')
+    }>('/api/admin/dashboard', { signal })
   },
-  getAdminUsers() {
+  getAdminUsers(signal?: AbortSignal) {
     return request<{
       users: Array<{
         id: string
         email: string
         name: string
+        phone?: string | null
         createdAt: string
         pointsBalance: number
       }>
-    }>('/api/admin/users')
+    }>('/api/admin/users', { signal })
   },
-  getAdminUsage() {
+  getAdminUsage(signal?: AbortSignal) {
     return request<{
       users: Array<{
         name: string
@@ -429,75 +465,20 @@ export const api = {
         note: string
         createdAt: string
       }>
-    }>('/api/admin/usage')
+    }>('/api/admin/usage', { signal })
   },
-  getAdminFeedback() {
-    return request<{
-      overview: {
-        totalCount: number
-        pendingCount: number
-        reviewingCount: number
-        resolvedCount: number
-        ignoredCount: number
-        last7DaysCount: number
-        bugCount: number
-        suggestionCount: number
-      }
-      trend: Array<{
-        date: string
-        label: string
-        value: number
-      }>
-      typeStats: Array<{
-        key: 'bug' | 'suggestion' | 'experience' | 'other'
-        label: string
-        count: number
-      }>
-      statusStats: Array<{
-        key: 'pending' | 'reviewing' | 'resolved' | 'ignored'
-        label: string
-        count: number
-      }>
-      versionStats: Array<{
-        version: string
-        count: number
-      }>
-      topUsers: Array<{
-        name: string
-        email: string
-        count: number
-        lastSubmittedAt: string
-      }>
-      topKeywords: Array<{
-        keyword: string
-        count: number
-      }>
-      items: Array<{
-        id: string
-        userEmail: string
-        userName: string
-        feedbackType: 'bug' | 'suggestion' | 'experience' | 'other'
-        feedbackTypeLabel: string
-        title: string
-        content: string
-        contact?: string
-        appVersion?: string
-        clientPlatform?: string
-        pageContext?: string
-        caseName?: string
-        status: 'pending' | 'reviewing' | 'resolved' | 'ignored'
-        statusLabel: string
-        adminNote?: string
-        createdAt: string
-        updatedAt: string
-        handledAt?: string
-        handledByEmail?: string
-      }>
-    }>('/api/admin/feedback')
+  getAdminFeedback(filters: {
+    query: string
+    status: 'all' | AdminFeedbackStatus
+    type: 'all' | AdminFeedbackType
+    page: number
+  }, signal?: AbortSignal) {
+    const query = new URLSearchParams({ ...filters, page: String(filters.page), view: 'queue' })
+    return request<AdminFeedbackQueue>(`/api/admin/feedback?${query}`, { signal })
   },
   updateAdminFeedback(payload: {
     id: string
-    status: 'pending' | 'reviewing' | 'resolved' | 'ignored'
+    status: AdminFeedbackStatus
     adminNote?: string
   }) {
     return request<{

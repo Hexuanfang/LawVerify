@@ -26,13 +26,16 @@ export const cocreateApplicationSchema = z.strictObject({
 
 export const cocreateSearchSchema = z.strictObject({
   query: z.string().trim().max(254).refine(value => !value.includes('\0')).default(''),
-  status: z.enum(['all', 'pending', 'approved']).default('all'),
+  status: z.enum(['all', 'pending', 'approved', 'unrewarded']).default('all'),
+  includeSummary: z.boolean().default(false),
   page: z.number().int().positive().max(100_000).default(1),
 })
 
 type Application = z.infer<typeof cocreateApplicationSchema>
 type SearchFilters = z.infer<typeof cocreateSearchSchema>
-type ReviewStatus = Exclude<SearchFilters['status'], 'all'>
+type ReviewStatus = 'pending' | 'approved'
+type ReviewCounts = Record<'all' | ReviewStatus, number>
+type ReviewSummary = { pending: number; approved: number; unrewarded: number; totalPointsGranted: string }
 type ReviewItem = Omit<Application, 'email' | 'phone'> & {
   email: string | null
   phone: string | null
@@ -119,13 +122,32 @@ export async function searchCocreateApplications(filters: SearchFilters) {
     OR strpos(app.email, lower($1)) > 0 OR strpos(app.phone, $1) > 0 OR strpos(lower(app.contact), lower($1)) > 0
     OR strpos(lower(app.region), lower($1)) > 0
     OR strpos(lower(app.law_firm), lower($1)) > 0)`
-  const totals = await query<Record<SearchFilters['status'], number>>(`
+  const unrewarded = 'app.points_granted = 0 AND eligibility.blocked_reason IS NULL'
+  const totals = await query<ReviewCounts>(`
     SELECT COUNT(*)::int AS "all", (COUNT(*) FILTER (WHERE status = 'pending'))::int AS pending,
       (COUNT(*) FILTER (WHERE status = 'approved'))::int AS approved
     FROM cocreate_applications app WHERE ${matchesSearch}
   `, [filters.query])
   const counts = totals.rows[0]
-  const page = Math.min(filters.page, Math.max(1, Math.ceil(counts[filters.status] / pageSize)))
+  const includeSummary = filters.includeSummary || filters.status === 'unrewarded'
+  let summary: ReviewSummary | undefined
+  let unrewardedCount: number | undefined
+  if (includeSummary) {
+    const { rows: [result] } = await query<ReviewSummary & { filteredUnrewarded: number }>(`
+      SELECT COUNT(*) FILTER (WHERE app.status = 'pending')::int AS pending,
+        COUNT(*) FILTER (WHERE app.status = 'approved')::int AS approved,
+        COUNT(*) FILTER (WHERE ${unrewarded})::int AS unrewarded,
+        COUNT(*) FILTER (WHERE ${unrewarded} AND ${matchesSearch})::int AS "filteredUnrewarded",
+        COALESCE(SUM(app.points_granted), 0)::text AS "totalPointsGranted"
+      FROM cocreate_applications app
+      ${recipientJoins}
+    `, [filters.query])
+    const { filteredUnrewarded, ...globalSummary } = result
+    summary = globalSummary
+    unrewardedCount = filteredUnrewarded
+  }
+  const total = filters.status === 'unrewarded' ? (unrewardedCount ?? 0) : counts[filters.status]
+  const page = Math.min(filters.page, Math.max(1, Math.ceil(total / pageSize)))
   const result = await query<ReviewItem>(`
     SELECT app.id, app.name, app.email, app.phone, app.contact, app.work_years AS "workYears", app.region, app.law_firm AS "lawFirm",
       app.practice_areas AS "practiceAreas", app.resume, app.expectations, app.status, app.submitted_at AS "submittedAt",
@@ -136,12 +158,13 @@ export async function searchCocreateApplications(filters: SearchFilters) {
     FROM cocreate_applications app
     LEFT JOIN users account ON account.id = app.applicant_user_id
     ${recipientJoins}
-    WHERE ${matchesSearch} AND ($2 = 'all' OR app.status = $2)
+    WHERE ${matchesSearch} AND ($2 = 'all' OR app.status = $2 OR ($2 = 'unrewarded' AND ${unrewarded}))
     ORDER BY app.submitted_at DESC, app.id DESC
     LIMIT $3 OFFSET $4
   `, [filters.query, filters.status, pageSize, (page - 1) * pageSize])
 
-  return { counts, items: result.rows, page, pageSize }
+  const response = { counts, items: result.rows, page, pageSize }
+  return summary ? { ...response, summary, total } : response
 }
 
 export async function approveCocreateApplication(id: string, reviewerUserId: string) {

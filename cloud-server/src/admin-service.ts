@@ -9,6 +9,7 @@ type TrendPoint = {
 }
 
 const TREND_DAYS = 30
+const trendDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' })
 
 function getExcludedAdminEmails() {
   return getPlatformAdminEmails()
@@ -18,59 +19,40 @@ function isExcludedAdminEmail(email: string | undefined | null, excludedEmails =
   return Boolean(email && excludedEmails.includes(email.trim().toLowerCase()))
 }
 
-function getTrendDates(days = TREND_DAYS) {
-  const dates: Date[] = []
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  for (let index = days - 1; index >= 0; index -= 1) {
+function getTrendDates() {
+  const today = new Date(`${trendDay.format(new Date())}T00:00:00Z`)
+  return Array.from({ length: TREND_DAYS }, (_, index) => {
     const date = new Date(today)
-    date.setDate(today.getDate() - index)
-    dates.push(date)
+    date.setUTCDate(today.getUTCDate() - TREND_DAYS + 1 + index)
+    return date.toISOString().slice(0, 10)
+  })
+}
+
+function buildCumulativeTrend(dates: string[], dailyCounts: Map<string, number>, baseline: number): TrendPoint[] {
+  let runningTotal = baseline
+  return dates.map(date => {
+    runningTotal += dailyCounts.get(date) ?? 0
+    return { date, label: date.slice(5), value: runningTotal }
+  })
+}
+
+function buildDailyTrend(dates: string[], dailyValues: Map<string, number>): TrendPoint[] {
+  return dates.map(date => ({ date, label: date.slice(5), value: dailyValues.get(date) ?? 0 }))
+}
+
+function getFirstMembershipDates(memberships: Awaited<ReturnType<typeof readDevStore>>['memberships']) {
+  const dates = new Map<string, string>()
+  for (const membership of memberships) {
+    const current = dates.get(membership.userId)
+    if (!current || membership.createdAt < current) dates.set(membership.userId, membership.createdAt)
   }
   return dates
 }
 
-function toDateKey(date: Date | string) {
-  const current = typeof date === 'string' ? new Date(date) : date
-  const year = current.getFullYear()
-  const month = String(current.getMonth() + 1).padStart(2, '0')
-  const day = String(current.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function toDateLabel(date: Date | string) {
-  const current = typeof date === 'string' ? new Date(date) : date
-  const month = String(current.getMonth() + 1).padStart(2, '0')
-  const day = String(current.getDate()).padStart(2, '0')
-  return `${month}-${day}`
-}
-
-function buildCumulativeTrend(dailyCounts: Map<string, number>, baseline: number, days = TREND_DAYS): TrendPoint[] {
-  let runningTotal = baseline
-  return getTrendDates(days).map((date) => {
-    const key = toDateKey(date)
-    runningTotal += dailyCounts.get(key) ?? 0
-    return {
-      date: key,
-      label: toDateLabel(date),
-      value: runningTotal,
-    }
-  })
-}
-
-function buildDailyTrend(dailyValues: Map<string, number>, days = TREND_DAYS): TrendPoint[] {
-  return getTrendDates(days).map((date) => {
-    const key = toDateKey(date)
-    return {
-      date: key,
-      label: toDateLabel(date),
-      value: dailyValues.get(key) ?? 0,
-    }
-  })
-}
-
 export async function getAdminDashboard() {
   const excludedEmails = getExcludedAdminEmails()
+  const dates = getTrendDates()
+  const windowStartKey = dates[0]
 
   if (!isDatabaseEnabled()) {
     const store = await readDevStore()
@@ -81,22 +63,14 @@ export async function getAdminDashboard() {
         .filter((membership) => monitoredUserIds.has(membership.userId))
         .map((membership) => membership.organizationId),
     )
-    const membershipCreatedAtByUser = new Map<string, string>()
+    const membershipCreatedAtByUser = getFirstMembershipDates(store.memberships)
 
-    for (const membership of store.memberships.filter((item) => monitoredUserIds.has(item.userId))) {
-      const current = membershipCreatedAtByUser.get(membership.userId)
-      if (!current || current > membership.createdAt) {
-        membershipCreatedAtByUser.set(membership.userId, membership.createdAt)
-      }
-    }
-
-    const windowStartKey = toDateKey(getTrendDates(TREND_DAYS)[0])
     const userDailyCounts = new Map<string, number>()
     let userBaseline = 0
 
     for (const user of monitoredUsers) {
       const createdAt = membershipCreatedAtByUser.get(user.id) ?? new Date().toISOString()
-      const key = toDateKey(createdAt)
+      const key = trendDay.format(new Date(createdAt))
       if (key < windowStartKey) {
         userBaseline += 1
         continue
@@ -112,7 +86,7 @@ export async function getAdminDashboard() {
       if (isExcludedAdminEmail(store.users.find((user) => user.id === entry.userId)?.email, excludedEmails)) {
         continue
       }
-      const key = toDateKey(entry.createdAt)
+      const key = trendDay.format(new Date(entry.createdAt))
       if (key < windowStartKey) {
         continue
       }
@@ -130,12 +104,12 @@ export async function getAdminDashboard() {
           )
           .reduce((sum, e) => sum + e.changePoints, 0)
       ),
-      userGrowthTrend: buildCumulativeTrend(userDailyCounts, userBaseline),
-      tokenConsumptionTrend: buildDailyTrend(pointsDailyValues),
+      userGrowthBaseline: userBaseline,
+      userGrowthTrend: buildCumulativeTrend(dates, userDailyCounts, userBaseline),
+      tokenConsumptionTrend: buildDailyTrend(dates, pointsDailyValues),
     }
   }
 
-  const windowStartKey = toDateKey(getTrendDates(TREND_DAYS)[0])
   const usersCountResult = await query<{ count: string }>(
     'SELECT COUNT(*) as count FROM users WHERE LOWER(email) <> ALL($1::text[])',
     [excludedEmails],
@@ -153,25 +127,26 @@ export async function getAdminDashboard() {
       AND LOWER(COALESCE(workspace_user_email, '')) <> ALL($1::text[])
   `, [excludedEmails])
   const userBaselineResult = await query<{ count: string }>(
-    'SELECT COUNT(*) as count FROM users WHERE created_at::date < $1::date AND LOWER(email) <> ALL($2::text[])',
+    `SELECT COUNT(*) as count FROM users
+      WHERE created_at < ($1::date::timestamp AT TIME ZONE 'Asia/Shanghai') AND LOWER(email) <> ALL($2::text[])`,
     [windowStartKey, excludedEmails],
   )
   const userTrendResult = await query<{ day: string; count: string }>(`
-    SELECT created_at::date::text AS day, COUNT(*)::text AS count
+    SELECT (created_at AT TIME ZONE 'Asia/Shanghai')::date::text AS day, COUNT(*)::text AS count
     FROM users
-    WHERE created_at::date >= $1::date
+    WHERE created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Shanghai')
       AND LOWER(email) <> ALL($2::text[])
-    GROUP BY created_at::date
-    ORDER BY created_at::date ASC
+    GROUP BY 1
+    ORDER BY 1
   `, [windowStartKey, excludedEmails])
   const pointsTrendResult = await query<{ day: string; value: string }>(`
-    SELECT created_at::date::text AS day, COALESCE(SUM(ABS(change_points)), 0)::text AS value
+    SELECT (created_at AT TIME ZONE 'Asia/Shanghai')::date::text AS day, COALESCE(SUM(ABS(change_points)), 0)::text AS value
     FROM point_ledger_entries
     WHERE entry_type = 'consume'
-      AND created_at::date >= $1::date
+      AND created_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Shanghai')
       AND LOWER(COALESCE(workspace_user_email, '')) <> ALL($2::text[])
-    GROUP BY created_at::date
-    ORDER BY created_at::date ASC
+    GROUP BY 1
+    ORDER BY 1
   `, [windowStartKey, excludedEmails])
 
   const userDailyCounts = new Map(
@@ -181,12 +156,14 @@ export async function getAdminDashboard() {
     pointsTrendResult.rows.map((row) => [row.day, parseInt(row.value, 10)])
   )
 
+  const userGrowthBaseline = parseInt(userBaselineResult.rows[0].count, 10)
   return {
     totalUsers: parseInt(usersCountResult.rows[0].count, 10),
     totalOrganizations: parseInt(orgsCountResult.rows[0].count, 10),
     totalPointsConsumed: Math.abs(parseInt(pointsConsumedResult.rows[0].sum || '0', 10)),
-    userGrowthTrend: buildCumulativeTrend(userDailyCounts, parseInt(userBaselineResult.rows[0].count, 10)),
-    tokenConsumptionTrend: buildDailyTrend(pointsDailyValues),
+    userGrowthBaseline,
+    userGrowthTrend: buildCumulativeTrend(dates, userDailyCounts, userGrowthBaseline),
+    tokenConsumptionTrend: buildDailyTrend(dates, pointsDailyValues),
   }
 }
 
@@ -195,13 +172,14 @@ export async function getAdminUsers() {
 
   if (!isDatabaseEnabled()) {
     const store = await readDevStore()
+    const registrationDates = getFirstMembershipDates(store.memberships)
     return {
       users: store.users.filter((user) => !isExcludedAdminEmail(user.email, excludedEmails)).map(u => ({
         id: u.id,
         email: u.email,
         phone: u.phone ?? null,
         name: u.name,
-        createdAt: new Date().toISOString(),
+        createdAt: registrationDates.get(u.id) ?? '',
         pointsBalance: store.pointAccounts.find(pa => pa.userId === u.id)?.balancePoints || 0,
       }))
     }

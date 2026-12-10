@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { getAdminDashboard, getAdminUsers, getAdminUsage } from '../admin-service.js'
 import { approveCocreateApplication, cocreateSearchSchema, grantCocreatePoints, searchCocreateApplications } from '../cocreate-service.js'
 import { AppError } from '../core/app-error.js'
-import { getAdminFeedbackInsights, updateAdminFeedbackStatus } from '../feedback-service.js'
+import { getAdminFeedbackInsights, listAdminFeedback, updateAdminFeedbackStatus } from '../feedback-service.js'
 import { sendSuccess } from '../http.js'
 import { authenticate, requirePlatformAdmin } from '../middleware/authenticate.js'
 import { getProductAnalytics } from '../analytics-service.js'
@@ -14,6 +14,13 @@ export const adminRouter = Router()
 const feedbackUpdateSchema = z.object({
   status: z.enum(['pending', 'reviewing', 'resolved', 'ignored']),
   adminNote: z.string().max(500, '管理员备注请控制在 500 字以内。').optional(),
+})
+const feedbackQueueSchema = z.object({
+  view: z.literal('queue'),
+  query: z.string().trim().max(254).default(''),
+  status: z.enum(['all', 'pending', 'reviewing', 'resolved', 'ignored']).default('all'),
+  type: z.enum(['all', 'bug', 'suggestion', 'experience', 'other']).default('all'),
+  page: z.coerce.number<string>().int().min(1).max(100_000).default(1),
 })
 const cocreateGrantSchema = z.strictObject({ idempotencyKey: z.uuidv4(), recipientUserId: z.uuidv4() })
 
@@ -74,9 +81,12 @@ adminRouter.get('/usage', async (req, res, next) => {
   }
 })
 
-adminRouter.get('/feedback', async (_req, res, next) => {
+adminRouter.get('/feedback', async (req, res, next) => {
   try {
-    const data = await getAdminFeedbackInsights()
+    res.setHeader('Cache-Control', 'no-store')
+    const data = req.query.view === 'queue'
+      ? await listAdminFeedback(feedbackQueueSchema.parse(req.query))
+      : await getAdminFeedbackInsights()
     res.json({ success: true, data })
   } catch (error) {
     next(error)

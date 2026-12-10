@@ -190,24 +190,28 @@ function buildTopKeywords(items: FeedbackItem[]) {
     .map(([keyword, count]) => ({ keyword, count }))
 }
 
-function buildFeedbackInsights(items: FeedbackItem[]) {
-  const sortedItems = sortFeedbackItems(items)
-  const trend = buildDailyTrend(sortedItems)
+function buildFeedbackOverview(items: FeedbackItem[]) {
   const sevenDaysAgo = new Date()
   sevenDaysAgo.setHours(0, 0, 0, 0)
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6)
   const sevenDayKey = toDateKey(sevenDaysAgo)
 
-  const overview = {
-    totalCount: sortedItems.length,
-    pendingCount: sortedItems.filter((item) => item.status === 'pending').length,
-    reviewingCount: sortedItems.filter((item) => item.status === 'reviewing').length,
-    resolvedCount: sortedItems.filter((item) => item.status === 'resolved').length,
-    ignoredCount: sortedItems.filter((item) => item.status === 'ignored').length,
-    last7DaysCount: sortedItems.filter((item) => toDateKey(item.createdAt) >= sevenDayKey).length,
-    bugCount: sortedItems.filter((item) => item.feedbackType === 'bug').length,
-    suggestionCount: sortedItems.filter((item) => item.feedbackType === 'suggestion').length,
+  return {
+    totalCount: items.length,
+    pendingCount: items.filter((item) => item.status === 'pending').length,
+    reviewingCount: items.filter((item) => item.status === 'reviewing').length,
+    resolvedCount: items.filter((item) => item.status === 'resolved').length,
+    ignoredCount: items.filter((item) => item.status === 'ignored').length,
+    last7DaysCount: items.filter((item) => toDateKey(item.createdAt) >= sevenDayKey).length,
+    bugCount: items.filter((item) => item.feedbackType === 'bug').length,
+    suggestionCount: items.filter((item) => item.feedbackType === 'suggestion').length,
   }
+}
+
+function buildFeedbackInsights(items: FeedbackItem[]) {
+  const sortedItems = sortFeedbackItems(items)
+  const trend = buildDailyTrend(sortedItems)
+  const overview = buildFeedbackOverview(sortedItems)
 
   const typeStats = (Object.keys(FEEDBACK_TYPE_LABELS) as UserFeedbackType[]).map((key) => ({
     key,
@@ -265,6 +269,30 @@ function buildFeedbackInsights(items: FeedbackItem[]) {
   }
 }
 
+const feedbackReadColumns = `
+  id::text,
+  organization_id::text,
+  user_id::text,
+  membership_id::text,
+  user_email,
+  user_name,
+  source,
+  feedback_type,
+  title,
+  content,
+  contact,
+  app_version,
+  client_platform,
+  page_context,
+  case_name,
+  status,
+  admin_note,
+  created_at::text,
+  updated_at::text,
+  handled_at::text,
+  handled_by_email
+`
+
 async function readAllFeedbackItems() {
   if (!isDatabaseEnabled()) {
     const store = await readDevStore()
@@ -298,30 +326,9 @@ async function readAllFeedbackItems() {
   }
 
   const result = await query<FeedbackRow>(`
-    SELECT
-      id::text,
-      organization_id::text,
-      user_id::text,
-      membership_id::text,
-      user_email,
-      user_name,
-      source,
-      feedback_type,
-      title,
-      content,
-      contact,
-      app_version,
-      client_platform,
-      page_context,
-      case_name,
-      status,
-      admin_note,
-      created_at::text,
-      updated_at::text,
-      handled_at::text,
-      handled_by_email
+    SELECT ${feedbackReadColumns}
     FROM user_feedback
-    ORDER BY created_at DESC
+    ORDER BY user_feedback.created_at DESC, user_feedback.id DESC
   `)
 
   return result.rows.map(mapFeedbackRow)
@@ -483,6 +490,54 @@ export async function createUserFeedback(
 export async function getAdminFeedbackInsights() {
   const items = await readAllFeedbackItems()
   return buildFeedbackInsights(items)
+}
+
+export async function listAdminFeedback(filters: {
+  query: string
+  status: 'all' | UserFeedbackStatus
+  type: 'all' | UserFeedbackType
+  page: number
+}) {
+  const pageSize = 25
+  const clampPage = (total: number) => Math.min(filters.page, Math.max(1, Math.ceil(total / pageSize)))
+  if (isDatabaseEnabled()) {
+    const matches = `
+      ($1 = 'all' OR status = $1)
+      AND ($2 = 'all' OR feedback_type = $2)
+      AND ($3 = '' OR strpos(lower(title), lower($3)) > 0 OR strpos(lower(content), lower($3)) > 0
+        OR strpos(lower(user_name), lower($3)) > 0 OR strpos(lower(user_email), lower($3)) > 0)
+    `
+    const parameters = [filters.status, filters.type, filters.query]
+    const { rows: [{ total, ...overview }] } = await query<{
+      total: number; totalCount: number; pendingCount: number; reviewingCount: number; resolvedCount: number
+    }>(`
+      SELECT COUNT(*)::int AS "totalCount",
+        COUNT(*) FILTER (WHERE status = 'pending')::int AS "pendingCount",
+        COUNT(*) FILTER (WHERE status = 'reviewing')::int AS "reviewingCount",
+        COUNT(*) FILTER (WHERE status = 'resolved')::int AS "resolvedCount",
+        COUNT(*) FILTER (WHERE ${matches})::int AS total
+      FROM user_feedback
+    `, parameters)
+    const page = clampPage(total)
+    const { rows } = await query<FeedbackRow>(`
+      SELECT ${feedbackReadColumns} FROM user_feedback
+      WHERE ${matches} ORDER BY user_feedback.created_at DESC, user_feedback.id DESC
+      LIMIT $4 OFFSET $5
+    `, [...parameters, pageSize, (page - 1) * pageSize])
+    return { overview, items: rows.map(mapFeedbackRow), total, page, pageSize }
+  }
+
+  const items = await readAllFeedbackItems()
+  const keyword = filters.query.toLowerCase()
+  const matches = items.filter(item =>
+    (filters.status === 'all' || item.status === filters.status)
+    && (filters.type === 'all' || item.feedbackType === filters.type)
+    && (!keyword || [item.title, item.content, item.userName, item.userEmail].some(value => value.toLowerCase().includes(keyword))),
+  )
+  const page = clampPage(matches.length)
+  const offset = (page - 1) * pageSize
+  const { totalCount, pendingCount, reviewingCount, resolvedCount } = buildFeedbackOverview(items)
+  return { overview: { totalCount, pendingCount, reviewingCount, resolvedCount }, items: matches.slice(offset, offset + pageSize), total: matches.length, page, pageSize }
 }
 
 export async function updateAdminFeedbackStatus(

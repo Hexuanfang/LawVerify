@@ -205,6 +205,11 @@ test('真实数据库写入、注册状态、管理员搜索和并发审核', { 
     SELECT a.balance_points FROM point_accounts a JOIN users u ON a.user_id = u.id
     WHERE u.email = 'lawyer@example.test'
   `)).rows[0].balance_points
+  const waiting = await list({ status: 'unrewarded', query: '13800138000', includeSummary: true })
+  assert.equal(waiting.total, 1)
+  assert.deepEqual(waiting.items.map((item: { id: string }) => item.id), [phone.id])
+  assert.equal(waiting.summary.totalPointsGranted, '0')
+  assert.equal((await list({ status: 'unrewarded', query: 'no-match' })).total, 0)
   const initialBalance = await balance()
   const firstKey = randomUUID()
   const awards = await Promise.all(Array.from({ length: 4 }, () => award(String(phone.id), firstKey)))
@@ -225,6 +230,9 @@ test('真实数据库写入、注册状态、管理员搜索和并发审核', { 
   const reloaded = (await list({ query: '13800138000' })).items[0]
   assert.equal(reloaded.canGrantPoints, true)
   assert.equal(reloaded.pointsGranted, '100000')
+  const awarded = await list({ status: 'unrewarded', query: '13800138000', includeSummary: true })
+  assert.equal(awarded.total, 0)
+  assert.equal(awarded.summary.totalPointsGranted, '100000')
   const ledger = await query<{ count: number; points: number }>(`
     SELECT count(*)::int AS count, sum(change_points)::int AS points
     FROM point_ledger_entries WHERE metadata->>'source' = 'cocreate_reward'

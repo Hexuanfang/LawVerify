@@ -208,6 +208,7 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
     'yuandian_case_vector_search__v2', 'yuandian_rh_qwal_search__v3', 'yuandian_search_authoritative_cases']
   if (provider === 'yuandian') allowedTools.push('yuandian_semantic_search_legal_articles', 'yuandian_search_legal_articles',
     'yuandian_get_legal_article_detail', 'yuandian_search_judicial_cases', 'yuandian_get_case_detail')
+  if (provider === 'pkulaw') allowedTools.push('search_cases')
   if (rpc.method === 'tools/call' && !allowedTools.includes(String(rpc.params?.name ?? ''))) {
     throw new AppError('仅允许已配置的法源检索和详情操作。', 403, 'MCP_TOOL_FORBIDDEN')
   }

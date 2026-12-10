@@ -21,7 +21,8 @@ const pkulawCaseSearchClient = createCaseSearchMcpClient({
     cause: ['cause_of_action', 'cause', 'causeOfActionText', '案由'],
     judgmentDate: ['decision_date', 'decisionDate', 'judgmentDate', '裁判日期'],
     factSummary: ['ascertain', 'caseFactSummary', '本院查明', '案情摘要'],
-    reasoningSummary: ['courtOpinion', 'reasoningSummary', '本院认为', '裁判理由'],
+    reasoningSummary: ['identified', 'courtOpinion', 'reasoningSummary', '本院认为', '裁判理由'],
+    resultSummary: ['referee_result', 'resultSummary', '判决结果', 'result', 'judgedResultDatabase', '判决主文'],
     sourceUrl: ['source', 'sourceUrl', 'url', 'link'],
   },
 })

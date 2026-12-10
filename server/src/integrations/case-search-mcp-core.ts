@@ -214,6 +214,11 @@ function flattenCandidateObjects(input: unknown): Record<string, unknown>[] {
   }
 
   const record = input as Record<string, unknown>
+  const caseGroups = [record.authoritative_cases, record.ordinary_cases].filter(Array.isArray)
+  if (caseGroups.length) {
+    return caseGroups.flatMap(flattenCandidateObjects)
+  }
+
   const arrayKeys = ['items', 'results', 'list', 'records', 'data', 'cases', 'hits', 'document', 'documents']
 
   for (const key of arrayKeys) {
@@ -539,12 +544,14 @@ export function createCaseSearchMcpClient(config: CaseSearchMcpProviderConfig) {
         },
       })
 
-      return extractToolPayload(result)
-        .flatMap((item) => {
-          const normalized = normalizeCaseItem(config, item)
-          return normalized ? [normalized] : []
-        })
-        .slice(0, limit)
+      const cases = new Map<string, KnowledgeCase>()
+      for (const item of extractToolPayload(result)) {
+        const normalized = normalizeCaseItem(config, item)
+        if (normalized && !cases.has(normalized.id)) {
+          cases.set(normalized.id, normalized)
+        }
+      }
+      return [...cases.values()].slice(0, limit)
     },
   }
 }

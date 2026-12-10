@@ -26,6 +26,7 @@ Object.assign(config, {
   LLM_VISION_BASE_URL: 'https://model.test.invalid/v1', LLM_VISION_API_KEY: 'test-secret', LLM_VISION_MODEL: 'fallback-model',
   EMBEDDING_BASE_URL: 'https://model.test.invalid/v1', EMBEDDING_API_KEY: 'test-secret', EMBEDDING_MODEL: 'test-embedding',
   YUANDIAN_MCP_URL: 'https://model.test.invalid/mcp', YUANDIAN_API_KEY: 'test-secret',
+  PKULAW_MCP_URL: 'https://model.test.invalid/mcp', PKULAW_API_KEY: 'test-secret',
 })
 globalThis.fetch = async (input, init) => {
   if (!String(input).startsWith('https://model.test.invalid')) return originalFetch(input, init)
@@ -150,7 +151,10 @@ try {
   for (const name of ['yuandian_get_legal_article_detail', 'yuandian_get_case_detail', 'yuandian_search_judicial_cases']) {
     assert.equal((await callMcp('yuandian', name)).status, 200)
   }
+  assert.equal((await callMcp('pkulaw', 'search_cases')).status, 200)
   const beforeBlockedTools = upstreamCalls
+  assert.equal((await callMcp('yuandian', 'search_cases')).status, 403)
+  assert.equal((await callMcp('wk', 'search_cases')).status, 403)
   assert.equal((await callMcp('pkulaw', 'yuandian_get_case_detail')).status, 403)
   assert.equal((await callMcp('yuandian', 'yuandian_authorize_cli')).status, 403)
   assert.equal(upstreamCalls, beforeBlockedTools)

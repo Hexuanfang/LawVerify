@@ -62,8 +62,30 @@ export function DesktopUpdateCard() {
     }))
 
     try {
-      const channel = options.channel ?? window.lawVerifyDesktop?.updateChannel ?? 'stable'
-      const latestRelease = await api.getLatestPublicRelease(channel)
+      const desktop = window.lawVerifyDesktop
+      const channel = options.channel ?? desktop?.updateChannel ?? 'stable'
+      const getRelease = async (requestedChannel: 'stable' | 'test') => {
+        const release = await api.getLatestPublicRelease(requestedChannel)
+        if (release && (release.platform !== desktop?.platform || release.arch !== desktop?.arch
+          || release.channel !== requestedChannel)) {
+          throw new Error('更新版本与当前设备或更新通道不匹配，请前往官网下载。')
+        }
+        return release
+      }
+      const [channelResult, stableResult] = await Promise.allSettled([
+        getRelease(channel),
+        desktop?.platform === 'darwin' && channel === 'test' ? getRelease('stable') : null,
+      ])
+      const channelRelease = channelResult.status === 'fulfilled' ? channelResult.value : null
+      const stableRelease = stableResult.status === 'fulfilled' ? stableResult.value : null
+      const latestRelease = stableRelease && (!channelRelease
+        || compareAppVersions(channelRelease.version, stableRelease.version) <= 0)
+        ? stableRelease : channelRelease
+      const hasNewerVersion = latestRelease !== null && compareAppVersions(__APP_VERSION__, latestRelease.version) < 0
+      if (!hasNewerVersion) {
+        if (channelResult.status === 'rejected') throw channelResult.reason
+        if (stableResult.status === 'rejected') throw stableResult.reason
+      }
       if (!latestRelease) {
         setAppUpdateState({
           status: 'unavailable', latestRelease: null, progress: null,
@@ -73,13 +95,6 @@ export function DesktopUpdateCard() {
         })
         return
       }
-      if (latestRelease.platform !== window.lawVerifyDesktop?.platform
-        || latestRelease.arch !== window.lawVerifyDesktop?.arch
-        || latestRelease.channel !== channel) {
-        throw new Error('更新版本与当前设备或更新通道不匹配，请前往官网下载。')
-      }
-      const hasNewerVersion = latestRelease && compareAppVersions(__APP_VERSION__, latestRelease.version) < 0
-
       setAppUpdateState({
         status: hasNewerVersion ? 'available' : 'up-to-date',
         latestRelease,

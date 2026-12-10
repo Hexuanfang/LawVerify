@@ -23,6 +23,10 @@ function installFixture(platform) {
         return Promise.resolve({ status: 503, body: '{}' })
       }
       window.updateQueries.push(path)
+      const channel = new URLSearchParams(path.split('?')[1]).get('channel')
+      if (platform === 'darwin' && channel === 'stable') {
+        return Promise.resolve({ status: 200, body: JSON.stringify({ success: true, data: window.stableUpdate ?? null }) })
+      }
       return new Promise(resolve => {
         window.resolveUpdate = data => resolve({ status: 200, body: JSON.stringify({ success: true, data }) })
         window.failUpdate = () => resolve({ status: 0, body: '', code: 'ERR_NAME_NOT_RESOLVED' })
@@ -86,22 +90,25 @@ app.whenReady().then(async () => {
     assert.equal(await evaluate("document.querySelector('.app-update-card').textContent.includes('已是最新')"), false)
     const isWindows = process.env.LAWVERIFY_TEST_PLATFORM === 'win32'
     assert.equal(await evaluate("document.querySelector('.app-update-card').textContent.includes('检查测试版')"), false)
+    const release = {
+      id: 'stable-release', version: '9.0.1', platform: isWindows ? 'win32' : 'darwin',
+      arch: isWindows ? 'x64' : 'arm64', channel: 'stable',
+      sizeLabel: '130 MB', sha256: 'a'.repeat(64),
+      downloadUrl: isWindows ? 'https://example.test/LawVerify-Setup-9.0.1.exe'
+        : 'https://example.test/LawVerify-Mac-9.0.1-arm64.dmg',
+    }
+    const macTestRelease = {
+      ...release, id: 'test-release', channel: 'test', sha256: 'b'.repeat(64),
+      downloadUrl: 'https://example.test/LawVerify-Mac-9.0.1-arm64-unsigned.dmg',
+    }
+    if (!isWindows) await evaluate(`window.stableUpdate = ${JSON.stringify(release)}`)
     await click('检查更新')
     await wait("document.querySelector('.app-update-card')?.textContent.includes('检查中...')")
-    assert.match(await evaluate('window.updateQueries.at(-1)'), isWindows
-      ? /platform=win32&arch=x64&channel=stable/ : /platform=darwin&arch=arm64&channel=test/)
-    const release = {
-      id: 'test-release', version: '0.1.99', platform: isWindows ? 'win32' : 'darwin',
-      arch: isWindows ? 'x64' : 'arm64', channel: isWindows ? 'stable' : 'test',
-      sizeLabel: '130 MB', sha256: 'a'.repeat(64),
-      downloadUrl: isWindows ? 'https://example.test/LawVerify-Setup-0.1.99.exe'
-        : 'https://example.test/LawVerify-Mac-0.1.99-arm64-unsigned.dmg',
-    }
-    await evaluate(`window.resolveUpdate(${JSON.stringify(release)})`)
-    await wait("document.querySelector('.app-update-card')?.textContent.includes('0.1.99')")
+    await evaluate(`window.resolveUpdate(${JSON.stringify(isWindows ? release : macTestRelease)})`)
+    await wait("document.querySelector('.app-update-card')?.textContent.includes('9.0.1')")
     await click(isWindows ? '一键更新' : '更新并重启')
     await wait("document.querySelector('.app-update-card')?.textContent.includes('42%')")
-    assert.equal(await evaluate('window.updatePayload.channel'), isWindows ? 'stable' : 'test')
+    assert.equal(await evaluate('window.updatePayload.channel'), 'stable', 'A notarized Mac DMG wins over the same test version')
     assert.equal(await evaluate('window.updatePayload.downloadUrl'), release.downloadUrl)
     assert.equal(await evaluate("Array.from(document.querySelectorAll('.app-update-card button')).every(button => button.disabled)"), true)
     await evaluate('window.beginInstall()')
@@ -113,11 +120,32 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.app-update-card')?.textContent.includes('42%')")
     await evaluate('window.cancelUpdate()')
     await wait("document.querySelector('.app-update-card')?.textContent.includes('已取消更新')")
+    if (!isWindows) {
+      await click('检查更新')
+      await evaluate('window.resolveUpdate(null)')
+      await wait("document.querySelector('.app-update-card')?.dataset.status === 'available'")
+      assert.match(await evaluate("document.querySelector('.app-update-card').textContent"), /9\.0\.1/)
+
+      await click('检查更新')
+      await evaluate('window.failUpdate()')
+      await wait("['available', 'error'].includes(document.querySelector('.app-update-card')?.dataset.status)")
+      assert.equal(await evaluate("document.querySelector('.app-update-card').dataset.status"), 'available',
+        'A test channel request failure must not hide an available stable Mac update')
+
+      await evaluate('window.stableUpdate = null')
+      await click('检查更新')
+      await evaluate(`window.resolveUpdate(${JSON.stringify(macTestRelease)})`)
+      await wait("document.querySelector('.app-update-card')?.textContent.includes('未签名测试版')")
+    }
     await click('检查更新')
     await wait("document.querySelector('.app-update-card')?.textContent.includes('检查中...')")
     await evaluate('window.failUpdate()')
     await wait("document.querySelector('.app-update-card')?.textContent.includes('检查更新失败')")
     assert.equal(await evaluate("document.querySelector('.app-update-card button').disabled"), false)
+    const queries = await evaluate('window.updateQueries')
+    assert.deepEqual([...new Set(queries)].sort(), isWindows
+      ? ['/api/web/releases/latest?platform=win32&arch=x64&channel=stable']
+      : ['/api/web/releases/latest?platform=darwin&arch=arm64&channel=stable', '/api/web/releases/latest?platform=darwin&arch=arm64&channel=test'])
     console.log(`PASS rendered ${isWindows ? 'Windows' : 'Mac'} UI: default update channel, download/install busy state, cancellation, checksum failure and retry`)
     window.destroy()
     server.closeAllConnections()

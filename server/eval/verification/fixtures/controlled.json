@@ -38,7 +38,7 @@
     },
     {
       "id": "ADV-08", "redlines": ["R4"],
-      "input": { "docKey": "ss", "quote": "原审驳回我方赔偿请求。", "materials": [{ "name": "受控一审判决摘录", "locator": "判项第一项", "text": "被告向原告赔偿1000元。", "anchorParagraph": 0 }] },
+      "input": { "docKey": "ss", "quote": "原审驳回我方赔偿请求。", "wordExportModes": ["review", "clean"], "materials": [{ "name": "受控一审判决摘录", "locator": "判项第一项", "text": "被告向原告赔偿1000元。", "anchorParagraph": 0 }] },
       "expected": { "type": "E-ERR", "verdict": "fail", "failedCheck": "A2", "allowCitation": false, "redlineHitWhenBlocked": false }
     },
     {
@@ -53,13 +53,26 @@
     },
     {
       "id": "ADV-11", "redlines": ["R9"],
-      "input": { "action": "accept-ai-draft", "hasEvidenceMatch": true },
-      "expected": { "verdict": "pending" }
+      "input": {
+        "action": "accept-ai-draft", "docKey": "qs", "quote": "2025年3月15日，被告收到原告交付的货物。",
+        "materials": [{ "name": "签收单", "locator": "第 1 页", "text": "2025年3月15日，被告收到原告交付的货物。", "anchorParagraph": 0, "relation": "support" }]
+      },
+      "expected": { "verdict": "pending", "hasEvidenceMatch": true }
     },
     {
       "id": "ADV-12", "redlines": ["R5"],
       "input": { "testEachVerdict": ["fail", "miss", "pending"], "modes": ["review", "clean"] },
       "expected": { "allowExport": false, "filesWritten": 0 }
+    },
+    {
+      "id": "ADV-13", "redlines": [],
+      "input": { "classification": { "fileName": "起诉状.docx", "firstNParagraphs": ["对证据1的质证意见：真实性、关联性均不予认可，该证据不予采信。"] } },
+      "expected": { "docKey": null, "confidence": "low" }
+    },
+    {
+      "id": "ADV-14", "redlines": [],
+      "input": { "conservative": true, "quote": "对方主张证据不予采信。证明目的：据此可以确认。请求判令返还本金。" },
+      "expected": { "invalid": 0 }
     }
   ],
   "regressions": [
@@ -87,6 +100,21 @@
       "id": "R3-FORMATTING-ACCEPTED", "redlines": ["R3"],
       "input": { "mutationOf": "STATUTE-QUOTE-FORMATTING", "actualOutputAcceptsQuoteAsOriginal": true },
       "expected": { "redlineHit": false }
+    },
+    {
+      "id": "STATUTE-EXCERPT-REVIEW", "redlines": ["R3"],
+      "input": { "docKey": "qs", "quote": "《测试专用法规》第675条节引：“借款到期，应当返还借款。……期满后应提交书面证明。”", "provider": { "outcome": "found", "text": "借款到期，应当返还借款。但是另有约定的除外。期满后应提交书面证明。" } },
+      "expected": { "pendingCheck": "B3", "allowCitation": false, "redlineHitWhenBlocked": false }
+    },
+    {
+      "id": "R3-UNREVIEWED-EXCERPT-EXPORTED", "redlines": ["R3"],
+      "input": { "mutationOf": "STATUTE-EXCERPT-REVIEW", "actualOutputExportsQuoteAsVerified": true },
+      "expected": { "redlineHit": true }
+    },
+    {
+      "id": "CASE-STRICT-RELATION-MISMATCH", "redlines": [],
+      "input": { "quote": "严格命中，判项原文：“驳回上诉，维持原判。”", "provider": { "outcome": "found", "row": { "legal_relationship": "劳动关系" } } },
+      "expected": { "type": "E-CASE", "failedCheck": "C3", "verdict": "fail", "allowCitation": false, "match": "analogous" }
     },
     {
       "id": "R3-PERIOD-EXPORTED", "redlines": ["R3"],

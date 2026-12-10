@@ -15,6 +15,11 @@ const DISPUTE_SIGNAL = /争议|争执|否认|冒用|伪造|不一致|矛盾|不�
 const IDENTITY_FIELD = /^(?:甲方|乙方|丙方|委托方|受托方|服务方|委托人|受托人|身份证号码?|身份号码?|证件号码?|统一社会信用代码|姓名|名称|住所(?:地)?|住址|地址|法定代表人|联系方式|联系电话|手机号|邮编|签名|盖章|签订日期|签订地点)[（(）)\s\u4e00-\u9fa5]{0,12}[：:]/u
 const BOILERPLATE = /^(?:双方(?:本着|根据|依据|经友好)|甲乙双方(?:本着|经友好)|本合同(?:一式|未尽事宜|自.*(?:签字|盖章).*生效)|以上(?:内容|意见)(?:供|仅供)|此致|敬礼|特此|附件[：:])/u
 const HEADING = /^(?:[一二三四五六七八九十\d]+[、.．]\s*)?(?:委托代理合同|委托合同|代理合同|民事起诉状|答辩状|质证意见|证据目录|当事人信息|基本信息|身份信息|事实与理由|诉讼请求|争议焦点|签署页|委托事项|服务内容|法律依据|案件材料|工作底稿)[。：:]?$/u
+const SIGNATURE_LINE = /^(?:(?:具状人|具状单位|签名|签章|盖章)|(?:原告|被告|答辩人|申请人|上诉人|代理人)\s*[（(](?:签名|签字|盖章)[）)])(?:\s*[：:]\s*|\s+)[^，,。！？!?；;：:\n]{1,36}[。.]?$/u
+
+export function isDocumentSignature(text: string) {
+  return SIGNATURE_LINE.test(text) && !DISPUTE_SIGNAL.test(text)
+}
 
 // These are exclusion guards, not substitutes for the model's semantic judgment.
 export function getSentenceLinkageGuard(sentenceText: string) {
@@ -25,7 +30,7 @@ export function getSentenceLinkageGuard(sentenceText: string) {
   if (IDENTITY_FIELD.test(text) && !DISPUTE_SIGNAL.test(text)) {
     return { kind: 'identity' as const, skip: true }
   }
-  if (BOILERPLATE.test(text) && !DISPUTE_SIGNAL.test(text)) {
+  if (isDocumentSignature(text) || (BOILERPLATE.test(text) && !DISPUTE_SIGNAL.test(text))) {
     return { kind: 'background' as const, skip: true }
   }
   return { kind: 'fact' as const, skip: false }

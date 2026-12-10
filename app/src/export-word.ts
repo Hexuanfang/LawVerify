@@ -312,7 +312,7 @@ function createDocument(context: WordExportContext, useWordComments: boolean) {
     const rows = buildVerificationRecordRows(context).map(row => [
       String(row.index),
       row.firstSentence,
-      String(row.sentenceCount),
+      row.claimType ?? '段落',
       row.status,
       String(row.linkedEvidenceCount),
       String(row.statuteCount),
@@ -320,7 +320,7 @@ function createDocument(context: WordExportContext, useWordComments: boolean) {
       row.commentSummary,
     ])
     paragraphs.push(buildTable(
-      ['段号', '段落首句', '句数', '核验状态', '已挂证据数', '法条引用数', '案例引用数', '批注摘要'],
+      ['段号', '主张原文', '类型', '核验状态', '已挂证据数', '法条引用数', '案例引用数', '批注摘要'],
       rows,
     ))
     for (const [index, paragraph] of certificate.paragraphs.entries()) {
@@ -487,6 +487,7 @@ export async function exportCertificateToWord(workspace: AppState, certificateId
     ...options,
     declarationComments,
     documentDiagnostics,
+    effectiveVerdicts: new Map(elements.map(item => [item.id, item.verdict])),
     calculationNotes,
     reportSections,
     options: { ...options.options, verificationRecord: options.options.verificationRecord || documentDiagnostics.length > 0

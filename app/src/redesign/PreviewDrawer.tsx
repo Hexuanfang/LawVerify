@@ -8,8 +8,9 @@ import {
 } from './components/ui/sheet'
 import { useApp } from './AppContext'
 import { CASE_MATCH_LABELS } from './caseResearchReport'
-import { fetchWithWorkspaceAccount, getEvidenceSourceUrl } from '../api'
+import { api, fetchWithWorkspaceAccount, getEvidenceSourceUrl } from '../api'
 import { isPlaceholderStatuteContent } from '../../../server/src/intelligence/statute-version'
+import { evidenceRegion, type EvidenceBox } from './evidenceRegion'
 
 const caseLevelLabels = {
   guiding: '指导性案例',
@@ -30,6 +31,23 @@ function highlightCaseExcerpt(text: string, keywords: string[]) {
 const PdfPreview = lazy(() =>
   import('../PdfPreview').then((module) => ({ default: module.PdfPreview })),
 )
+
+function ImagePreview({ url, name, box }: { url: string; name: string; box?: EvidenceBox }) {
+  const [size, setSize] = useState<number[]>()
+  const bounds = box?.space === 'normalized' ? box.bounds
+    : box?.space === 'pixel' && size ? box.bounds.map((value, index) => value / size[index % 2]) : undefined
+  const [x1, y1, x2, y2] = bounds ?? []
+  const highlight = bounds && bounds.every(value => value >= 0 && value <= 1)
+  return <div style={{ position: 'relative', width: 'fit-content', maxWidth: '100%' }}>
+    <img className="source-image" src={url} alt={name} onLoad={event => {
+      setSize([event.currentTarget.naturalWidth, event.currentTarget.naturalHeight])
+    }} />
+    {highlight && <span aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'none', left: `${x1 * 100}%`,
+      top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%`,
+      background: 'rgba(251, 191, 36, 0.28)', border: '2px solid #a16207' }} />}
+  </div>
+}
+
 function WordPreview({ url }: { url: string }) {
   const host = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
@@ -70,6 +88,25 @@ export function PreviewDrawer() {
   const evidence = source?.st === 'l1' ? app.workspace?.evidences.find(
     (item) => item.id === source?.targetId,
   ) : undefined
+  const evidenceId = evidence?.id
+  const artifact = evidence?.parsing?.artifactKey
+  const evidenceType = evidence?.type
+  const sourcePage = source?.page
+  const sourceQuote = source?.quote
+  const sourceLocator = source?.loc
+  const focusKey = JSON.stringify([evidenceId, artifact, sourcePage, sourceLocator, sourceQuote])
+  const [located, setLocated] = useState<{ key: string; page: number; box: EvidenceBox }>()
+  useEffect(() => {
+    if (!evidenceId || !artifact || (evidenceType !== 'pdf' && evidenceType !== 'image') || !sourceQuote) return
+    let active = true
+    void api.getEvidenceParsing(evidenceId).then(({ result }) => {
+      if (!active || !result) return
+      const region = evidenceRegion(result.blocks, result.engineVersion, sourceQuote, sourceLocator ?? '', sourcePage)
+      if (region) setLocated({ key: focusKey, ...region })
+    }).catch(() => { /* 无法回查区域时仍展示页码和摘录。 */ })
+    return () => { active = false }
+  }, [evidenceId, artifact, evidenceType, sourceQuote, sourcePage, sourceLocator, focusKey])
+  const focus = located?.key === focusKey ? located : undefined
   const law = isStatute ? app.workspace?.knowledgeStatutes.find(
     (item) =>
       item.id === source?.targetId ||
@@ -153,12 +190,14 @@ export function PreviewDrawer() {
                   <h2 id="evidence-preview-heading">原件预览</h2>
                   <a href={url} target="_blank" rel="noreferrer">打开原件 ↗</a>
                 </div>
+                {sourceLocator && <p>{sourceLocator}</p>}
+                {sourceQuote && <blockquote>{sourceQuote}</blockquote>}
                 <div className="pv-stage evidence-preview-content" role="region" aria-label="原件内容" tabIndex={0}>
                   <Suspense fallback={<p role="status">正在加载原件…</p>}>
                     {evidence.type === 'pdf' ? (
-                      <PdfPreview sourceUrl={url} name={evidence.name} />
+                      <PdfPreview key={focusKey} sourceUrl={url} name={evidence.name} sourcePage={focus?.page ?? sourcePage} box={focus?.box} />
                     ) : evidence.type === 'image' ? (
-                      <img className="source-image" src={url} alt={evidence.name} />
+                      <ImagePreview key={url} url={url} name={evidence.name} box={focus?.box} />
                     ) : evidence.type === 'word' && /\.docx$/i.test(evidence.fileName) ? (
                       <WordPreview url={url} />
                     ) : (

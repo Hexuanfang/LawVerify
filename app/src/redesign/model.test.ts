@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildProjects, paragraphElements } from './model.ts'
+import { buildProjects, needsVerification, paragraphElements } from './model.ts'
+import { evidenceRegion } from './evidenceRegion.ts'
 import { rewriteAnchor } from './rewriteAnchor.ts'
 
 const workspace: any = {
@@ -39,6 +40,58 @@ test('历史单链接能转换，未知评分保留为空', () => {
   assert.equal(elements[0].sources[0].targetId, 'ev')
   assert.equal(elements[0].conf, null)
   assert.equal(elements[0].verdict, 'warn')
+})
+
+test('核验卡保留同页原始坐标、显性反证及折叠材料，脏声明不沿用旧证据包', () => {
+  const paragraph = { id: 'p', text: '已交付五十万元。', verified: false }
+  const sources = [
+    { tier: 'l1', id: 'ev', name: '银行流水', locator: '第2页 · 区域1', quote: '已交付五十万元', page: 2 },
+    { tier: 'l1', id: 'ev', name: '银行流水', locator: '第2页 · 区域2', quote: '五十万元', page: 2 },
+    { tier: 'l1', id: 'counter', name: '撤销记录', locator: '第1页', quote: '已撤销', page: 1 },
+    { tier: 'l2', id: 'law', name: '测试法', locator: '第一条', quote: '法条原文' },
+  ]
+  const declaration = { id: 'claim', type: 'E-FACT', quote: paragraph.text, verdict: 'fail', checks: {}, sources,
+    location: { paragraphId: 'p', start: 0, end: paragraph.text.length }, evidencePack: { primary: [0, 1], corroborate: [], conflict: [2], context: [] } }
+  const verification = { inputKey: 'key', declarations: [declaration] }
+  const certificate = { ...workspace.certificates[0], verification }
+  const state = { ...workspace, certificates: [certificate], evidences: [...workspace.evidences, { id: 'counter', caseId: 'case' }] }
+  const [row] = paragraphElements(paragraph, state, 'document')
+  assert.deepEqual(row.evidencePack?.primary?.map(item => [item.loc, item.page]), [['第2页 · 区域1', 2], ['第2页 · 区域2', 2]])
+  assert.deepEqual(row.evidencePack?.conflict?.map(item => item.targetId), ['counter'])
+  assert.equal(row.evidencePack?.context[0][0].targetId, 'law')
+  const [dirty] = paragraphElements(paragraph, { ...state, certificates: [{ ...certificate, verification: {
+    ...verification, dirty: { paragraphIds: [], declarationIds: ['claim'] },
+  } }] }, 'document')
+  assert.equal(dirty.evidencePack, undefined)
+})
+
+test('受本次规则升级影响的旧核验需重跑，历史事实核验仍可读取', () => {
+  const oldDeclarations = [
+    ['ss', { type: 'E-FACT' }, true], ['proc', { type: 'E-PROC' }, true], ['qs', { type: 'E-CASE' }, true],
+    ['qs', { type: 'E-LAW', checks: { B3: { outcome: 'pass' } } }, true],
+    ['qs', { type: 'E-FACT' }, false],
+  ] as const
+  for (const profileVersion of ['1.2.0', '1.3.0']) {
+    for (const [docKey, declaration, expected] of oldDeclarations) {
+      const state = { ...workspace, certificates: [{ ...workspace.certificates[0], docKey,
+        verification: { inputKey: 'key', profileVersion, docKey, declarations: [
+          { ...declaration, review: { decision: 'confirmed' } },
+        ] } }] }
+      assert.equal(needsVerification(state, 'document'), expected)
+    }
+  }
+})
+
+test('原件高亮只使用唯一可信的区域，复用旧版及新版 OCR 的坐标尺度', () => {
+  const text = '交付发生在2025年3月15日'
+  const first = { page: 1, bbox: [100, 200, 300, 400], coordinateSpace: 'normalized', text }
+  const second = { ...first, page: 2 }
+  assert.equal(evidenceRegion([first, second], '3.0.0', text, ''), undefined)
+  assert.deepEqual(evidenceRegion([first, second], '3.0.0', text, '', 2), { page: 2,
+    box: { bounds: [0.1, 0.2, 0.3, 0.4], space: 'normalized' } })
+  const updated = { ...second, bbox: [0.2, 0.3, 0.4, 0.5] }
+  assert.deepEqual(evidenceRegion([updated], 'textualization-1.0', text, '', 2)?.box.bounds, updated.bbox)
+  assert.equal(evidenceRegion([updated], 'textualization-1.0', text, '', 1), undefined)
 })
 
 test('旧证据挂接的匹配分不作为声明核验置信度', () => {
@@ -107,6 +160,19 @@ test('确认清单行保留 A3 漏列警告，未确认仍阻断导出', () => {
   paragraph.verified = true
   assert.equal(paragraphElements(paragraph, state, 'document')[0].verdict, 'warn')
   assert.equal(wordExportReadiness(state, 'document').allowed, true)
+})
+
+test('主张级待人工判断进入工作台并阻断导出，结构段不生成旧版核验卡', () => {
+  const title = { id: 'heading', text: '民事起诉状', verified: false }
+  const paragraph = { id: 'p', text: '对此另有待查清的情况。', verified: false }
+  const unresolved = { id: 'u', quote: paragraph.text, reason: '请人工判断', verdict: 'pending',
+    location: { paragraphId: 'p', paragraphIndex: 1, start: 0, end: paragraph.text.length } }
+  const state = { ...workspace, certificates: [{ ...workspace.certificates[0], docKey: 'qs', paragraphs: [title, paragraph],
+    verification: { inputKey: 'key', declarations: [], unresolvedUnits: [unresolved] } }] }
+  assert.deepEqual(paragraphElements(title, state, 'document'), [])
+  assert.deepEqual(paragraphElements(paragraph, state, 'document').map(item => [item.id, item.verdict]), [['u', 'pending']])
+  assert.equal(wordExportReadiness(state, 'document').blocking, 1)
+  assert.equal(wordExportReadiness(state, 'document').allowed, false)
 })
 
 test('只给本稿唯一选段定位，重复文本和跨段选区不能用于改写', () => {

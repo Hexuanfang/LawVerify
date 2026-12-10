@@ -9,7 +9,7 @@ import { planLinkageParagraphBatches } from '../src/intelligence/linkage-batchin
 import './test-linkage-batching.mjs'
 import * as policy from '../src/intelligence/linkage-policy.ts'
 import { normalizeDocKey, profile as documentProfile } from '../src/intelligence/verification/profile.ts'
-import { parseModelDeclarationCandidates } from '../src/intelligence/verification/extract.ts'
+import { extractDeclarations, parseModelDeclarationCandidates } from '../src/intelligence/verification/extract.ts'
 import { confirmedDeclarationsForFullRecheck, invalidateVerification, mergeConfirmedDeclarations, verificationAuthorityKey } from '../src/intelligence/verification/review-state.ts'
 import { buildClaimUnits, buildClaimEvidenceMatches, buildEvidenceFragments } from '../src/intelligence/evidence-matching.ts'
 
@@ -36,12 +36,13 @@ test('全文重核保留已确认的有效锚点，材料、上游变化或待�
 
 // Exercise the actual service functions without loading databases, accounts or API keys.
 function loadFunctions(file, names, mocks = {}) {
+  const included = file === '../src/service.ts' ? [...names, 'resolvePropositionLink', 'propositionIdFromIntent'] : names
   const source = readFileSync(new URL(file, import.meta.url), 'utf8')
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const snippets = []
   function visit(node) {
-    if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) snippets.push(node.getText(ast).replace(/^export\s+/, ''))
-    if (ts.isVariableDeclaration(node) && names.includes(node.name?.text)) snippets.push(`const ${node.getText(ast)};`)
+    if (ts.isFunctionDeclaration(node) && included.includes(node.name?.text)) snippets.push(node.getText(ast).replace(/^export\s+/, ''))
+    if (ts.isVariableDeclaration(node) && included.includes(node.name?.text)) snippets.push(`const ${node.getText(ast)};`)
     ts.forEachChild(node, visit)
   }
   visit(ast)
@@ -52,7 +53,7 @@ function loadFunctions(file, names, mocks = {}) {
     planLinkageParagraphBatches,
     AbortController,
   }
-  const context = vm.createContext({ ...policy, normalizeDocKey, documentProfile, parseModelDeclarationCandidates, ...defaultMocks, ...mocks })
+  const context = vm.createContext({ ...policy, normalizeDocKey, documentProfile, extractDeclarations, parseModelDeclarationCandidates, ...defaultMocks, ...mocks })
   vm.runInContext(ts.transpileModule(
     snippets.join('\n') + '\nthis.exports={' + names.join(',') + '};',
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } },
@@ -78,7 +79,7 @@ test('材料解析阶段等待队列处理完成，返回被跳过文件及其�
   let started
   const { waitForVerificationMaterials } = loadFunctions(serviceFile, ['waitForVerificationMaterials'], {
     readWorkspace: async () => workspace,
-    supportsMineru: () => true,
+    supportsLocalParsing: () => true,
     startEvidenceParsing: async items => { started = Array.from(items, item => item.id) },
     delay: async () => {
       polls++

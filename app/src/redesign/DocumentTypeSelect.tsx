@@ -13,7 +13,7 @@ export function DocumentTypeSelect({ value, onChange, label, disabled }: {
   return <Select value={value ?? 'unclassified'} onValueChange={key => onChange(types.find(([id]) => id === key)?.[0] as DocKey | undefined)} disabled={disabled}>
     <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
     <SelectContent>
-      <SelectItem value="unclassified">通用核验 · 待分类</SelectItem>
+      <SelectItem value="unclassified">保守核验 · 待分类</SelectItem>
       {types.map(([key, { name }]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}
     </SelectContent>
   </Select>

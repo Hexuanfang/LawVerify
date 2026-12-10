@@ -1,6 +1,6 @@
 import type { AppState, CertificateParagraph } from '../types'
-import type { CaseVerification, Declaration } from '../../../server/src/intelligence/verification/protocol'
-import { mayConfirmDeclaration, reviewedVerdict } from '../../../server/src/intelligence/verification/review-status.ts'
+import type { CaseVerification, ClaimAnchor, Declaration } from '../../../server/src/intelligence/verification/protocol'
+import { mayConfirmDeclaration, requiresUpdatedVerification, reviewedVerdict } from '../../../server/src/intelligence/verification/review-status.ts'
 import profile from '../../../server/src/intelligence/verification/doc-element-profile.json' with { type: 'json' }
 
 export const DOCUMENT_TYPES = [
@@ -26,6 +26,7 @@ export type Source = {
   name: string
   loc: string
   quote: string
+  page?: number
   url?: string
   caseDetails?: NonNullable<CertificateParagraph['references']>[number]['caseDetails']
   reason?: string
@@ -45,6 +46,8 @@ export type ReviewElement = {
   conf: number | null
   reason: string
   sources: Source[]
+  evidencePack?: { primary?: Source[]; corroborate: Source[][]; conflict?: Source[]; context: Source[][] }
+  relatedAnchors?: (ClaimAnchor & { original: string })[]
   note: string
   verified: boolean
   sentenceIndex?: number
@@ -59,6 +62,7 @@ export type ReviewElement = {
 export function needsVerification(workspace: AppState, certificateId: string) {
   const certificate = workspace.certificates.find(item => item.id === certificateId)
   return !certificate?.linkageInputKey || Boolean(certificate.linkageStale)
+    || requiresUpdatedVerification(certificate.verification, certificate.docKey)
     || Boolean(certificate.verification && (certificate.verification.inputKey !== certificate.linkageInputKey || certificate.verification.dirty))
 }
 
@@ -67,14 +71,18 @@ function indexDocumentReview(workspace: AppState, certificateId: string) {
   const pendingVerification = needsVerification(workspace, certificateId)
   const materials = new Map(workspace.evidences.filter(item => item.caseId === certificate?.caseId).map(item => [item.id, item]))
   const verification = certificate?.verification
-  const current = verification && (!pendingVerification || verification.dirty) && verification.inputKey === certificate?.linkageInputKey
+  const current = verification && !requiresUpdatedVerification(verification, certificate?.docKey)
+    && (!pendingVerification || verification.dirty) && verification.inputKey === certificate?.linkageInputKey
     ? verification : undefined
   const claims = (workspace.claimUnits ?? []).filter(item => item.certificateId === certificateId)
   const claimIds = new Set(claims.map(item => item.id))
   return {
     pendingVerification, materials, verification: current,
+    paragraphsById: new Map(certificate?.paragraphs.map(item => [item.id, item.text])),
     dirty: new Set(current?.dirty?.declarationIds), dirtyParagraphs: new Set(current?.dirty?.paragraphIds),
     declarationsByParagraph: groupBy(current?.declarations ?? [], item => item.location.paragraphId),
+    relatedParagraphIds: new Set(current?.declarations.flatMap(item => (item.relatedLocations ?? []).map(location => location.paragraphId))),
+    unresolvedByParagraph: groupBy(current?.unresolvedUnits ?? [], item => item.location.paragraphId),
     claimsByParagraph: groupBy(claims, item => item.paragraphId),
     matchesByClaim: groupBy(claimIds.size ? (workspace.claimEvidenceMatches ?? []).filter(item => claimIds.has(item.claimUnitId)) : [], item => item.claimUnitId),
   }
@@ -93,20 +101,28 @@ export function paragraphElements(paragraph: CertificateParagraph, workspace: Ap
 function reviewParagraph(paragraph: CertificateParagraph, certificateId: string, context: ReturnType<typeof indexDocumentReview>): ReviewElement[] {
   if (!paragraph.text.trim()) return []
   const { pendingVerification, materials, verification, dirty, dirtyParagraphs,
-    declarationsByParagraph, claimsByParagraph, matchesByClaim } = context
+    declarationsByParagraph, claimsByParagraph, matchesByClaim, paragraphsById, relatedParagraphIds } = context
   if (verification) {
     const saved = declarationsByParagraph.get(paragraph.id) ?? []
     const declarations = saved.filter(item => !dirty.has(item.id) || paragraph.text.slice(item.location.start, item.location.end) === item.quote)
-    if (declarations.length) {
+    const unresolved: ReviewElement[] = (context.unresolvedByParagraph.get(paragraph.id) ?? []).flatMap(item => {
+      const { start, end, sentenceIndex } = item.location
+      if (paragraph.text.slice(start, end) !== item.quote) return []
+      return [{ id: item.id, paragraphId: paragraph.id, certificateId, start, end, sentenceIndex, quote: item.quote, src: 'l0',
+        type: '待人工判断主张', verdict: 'pending', conf: null, reason: item.reason, sources: [], note: '', verified: false, original: paragraph }]
+    })
+    if (declarations.length || unresolved.length || ((verification.unresolvedUnits || relatedParagraphIds.has(paragraph.id)) && !dirtyParagraphs.has(paragraph.id))) {
       const rows: ReviewElement[] = declarations.map(item => {
       const { start, end, sentenceIndex } = item.location
-      const sources: Source[] = item.sources.filter(source => {
-        if (source.tier !== 'l1') return true
-        const material = materials.get(source.id)
-        return material && source.version === (material.contentHash ?? material.sourceFingerprint) && (!material.parsing || material.parsing.status === 'ready')
-      }).map(source => ({
-        st: source.tier, targetId: source.id, name: source.name, loc: source.locator ?? '', quote: source.quote ?? '', url: source.url,
-      }))
+      const sources: Source[] = item.sources.flatMap(source => {
+        if (source.tier === 'l1') {
+          const material = materials.get(source.id)
+          if (!material || source.version !== (material.contentHash ?? material.sourceFingerprint)
+            || material.parsing && material.parsing.status !== 'ready') return []
+        }
+        return [{ st: source.tier, targetId: source.id, name: source.name, loc: source.locator ?? '', quote: source.quote ?? '',
+          url: source.url, ...(source.page && { page: source.page }) }]
+      })
       const stale = paragraph.text.slice(start, end) !== item.quote || sources.length !== item.sources.length
       const invalidated = dirty.has(item.id)
       const isManual = (id: string | undefined) => !!id && verification.manualReferences?.[id] === item.id
@@ -120,18 +136,43 @@ function reviewParagraph(paragraph: CertificateParagraph, certificateId: string,
           targetId: reference.targetId, name: reference.sourceTitle, loc: reference.locator, quote: reference.quote, url: reference.sourceUrl,
           caseDetails: reference.caseDetails, reason: reference.reason ?? '人工挂靠出处' }] : []),
       ]
-      const visibleSources = stale ? [] : [...manual, ...(invalidated ? [] : sources.filter(source =>
-        !manual.some(other => other.st === source.st && other.targetId === source.targetId && other.loc === source.loc && other.quote === source.quote)))]
+      const manualFor = (source: Source) => manual.find(other => other.st === source.st && other.targetId === source.targetId
+        && other.loc === source.loc && other.quote === source.quote)
+      const visibleSources = stale ? [] : [...manual, ...(invalidated ? [] : sources.filter(source => !manualFor(source)))]
+      let evidencePack: ReviewElement['evidencePack']
+      if (item.evidencePack && !stale && !invalidated) {
+        const assigned = new Set<Source>()
+        const group = (indexes: number[] = []) => indexes.flatMap(index => {
+          const source = sources[index]
+          if (!source) return []
+          const linked = manualFor(source)
+          assigned.add(linked ?? source)
+          return [linked ? { ...source, reason: linked.reason } : source]
+        })
+        const primary = group(item.evidencePack.primary)
+        const corroborate = item.evidencePack.corroborate.map(group).filter(values => values.length)
+        const conflict = group(item.evidencePack.conflict)
+        const context = item.evidencePack.context.map(group).filter(values => values.length)
+        evidencePack = { primary: primary.length ? primary : undefined, corroborate, conflict: conflict.length ? conflict : undefined,
+          context: [...context, ...visibleSources.filter(source => !assigned.has(source)).map(source => [source])] }
+      }
       const canConfirm = paragraph.verified && !verification.revision && !item.review && item.type !== 'E-LAW' && item.type !== 'E-CASE' && sources.length > 0
         && item.verdict === 'pending' && !Object.values(item.checks).some(check => ['pending', 'miss', 'fail'].includes(check.outcome))
       const verdict = stale || invalidated && !['fail', 'miss'].includes(item.verdict) ? 'pending'
         : canConfirm ? item.checks.A3?.outcome === 'warn' ? 'warn' : paragraph.note?.trim() ? 'note' : 'pass' : reviewedVerdict(item)
       const conf = !stale && !invalidated && item.review?.decision !== 'rejected' && item.confidenceCalibration
         && typeof item.conf === 'number' && item.conf >= 0 && item.conf <= 100 ? item.conf : null
+      const relatedAnchors = stale || invalidated ? [] : (item.relatedLocations ?? []).flatMap(location => {
+        const original = paragraphsById.get(location.paragraphId)
+        if (original === undefined || dirtyParagraphs.has(location.paragraphId)
+          || location.start < 0 || location.end <= location.start || location.end > original.length) return []
+        return [{ location, quote: original.slice(location.start, location.end), original }]
+      })
       return { id: item.id, paragraphId: paragraph.id, certificateId, start, end, sentenceIndex, quote: item.quote, src: visibleSources[0]?.st ?? 'l0',
         type: item.type, verdict, conf, reason: stale || invalidated ? '原文、来源或上游声明已变化，请重新核验。'
           : item.review?.decision === 'rejected' && verdict === 'pending' ? '律师已驳回，待重新核验。' : item.reason,
-        sources: visibleSources, ...(item.caseVerification && !stale && !invalidated && { caseVerification: item.caseVerification }),
+        sources: visibleSources, ...(evidencePack && { evidencePack }), ...(relatedAnchors.length && { relatedAnchors }),
+        ...(item.caseVerification && !stale && !invalidated && { caseVerification: item.caseVerification }),
         ...(stale ? {} : { declaration: item, verificationRevision: verification.revision ?? null }),
         domainReviewable: !stale && !invalidated && mayConfirmDeclaration(item), ignored: !invalidated && verdict === 'warn' && item.review?.ignored,
         note: !stale && !invalidated ? item.review?.note ?? (!verification.revision ? paragraph.note ?? '' : '') : '',
@@ -146,7 +187,7 @@ function reviewParagraph(paragraph: CertificateParagraph, certificateId: string,
         quote: paragraph.text, src: 'l0', type: '待重核正文', verdict: 'pending', conf: null, reason: '本段新增或修改的内容待重新核验。',
         sources: [], note: '', verified: false, original: paragraph,
       })
-      return rows
+      return [...rows, ...unresolved]
     }
   }
   const links = paragraph.links?.length

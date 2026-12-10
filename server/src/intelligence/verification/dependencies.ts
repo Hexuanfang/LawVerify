@@ -19,21 +19,24 @@ export function dependentDeclarationIds(declarations: Declaration[], changed: It
 export function applyDeclarationDependencies(declarations: Declaration[]): Declaration[] {
   const indexed = new Map<string, Declaration[]>()
   const byId = new Map(declarations.map(declaration => [declaration.id, declaration]))
-  const key = (item: Declaration) => item.location.sentenceIndex === undefined ? undefined : `${item.location.paragraphId}:${item.location.sentenceIndex}`
+  const key = ({ paragraphId, sentenceIndex }: Declaration['location']) =>
+    sentenceIndex === undefined ? undefined : `${paragraphId}:${sentenceIndex}`
   for (const item of declarations) {
-    const anchor = key(item)
-    if (anchor === undefined) continue
-    const group = indexed.get(anchor) ?? []
-    group.push(item)
-    indexed.set(anchor, group)
+    for (const anchor of new Set([item.location, ...(item.relatedLocations ?? [])].map(key))) {
+      if (anchor === undefined) continue
+      const group = indexed.get(anchor) ?? []
+      group.push(item)
+      indexed.set(anchor, group)
+    }
   }
   return declarations.map(item => {
     if (item.type !== 'E-LAW' && item.type !== 'E-CASE') return item
-    const anchor = key(item)
+    const anchor = key(item.location)
     const group = anchor === undefined ? [] : indexed.get(anchor) ?? []
     const edges = [...(item.dependencies ?? []), ...group.flatMap<{ id: string; check: CheckCode }>(source => {
       if (source.id === item.id) return []
-      if (source.type === 'E-FACT') return [{ id: source.id, check: item.type === 'E-LAW' ? 'B4' as const : 'C4' as const }]
+      if (source.type === 'E-FACT' && (item.type === 'E-CASE' || item.checks.B4 || !item.checks.B1))
+        return [{ id: source.id, check: item.type === 'E-LAW' ? 'B4' as const : 'C4' as const }]
       if (source.type === 'E-LAW' && item.type === 'E-CASE') return [{ id: source.id, check: 'C6' as const }]
       return []
     })]
@@ -48,9 +51,9 @@ export function applyDeclarationDependencies(declarations: Declaration[]): Decla
       if ((edge.check === 'B4' || edge.check === 'C4') && (!source || blocking.has(reviewedVerdict(source)))) {
         adjustment = edge.check === 'B4'
           ? { outcome: 'pending', reason: '依赖事实待核验，重新检查法律适配。' }
-          : { outcome: 'warn', reason: '依赖事实待核验，类案仅作近似参照。' }
+          : { outcome: caseVerification?.assertedStrict ? 'pending' : 'warn', reason: '依赖事实待核验，类案仅作近似参照。' }
       } else if (edge.check === 'C6' && (!source || source.checks.B2?.outcome !== 'pass')) {
-        adjustment = { outcome: 'warn', reason: '依赖法条的效力未通过，类案仅作近似参照。' }
+        adjustment = { outcome: caseVerification?.assertedStrict ? 'pending' : 'warn', reason: '依赖法条的效力未通过，类案仅作近似参照。' }
       }
       if (!adjustment) continue
       if (severity[adjustment.outcome] >= severity[checks[edge.check]?.outcome ?? 'not-applicable']) checks[edge.check] = adjustment

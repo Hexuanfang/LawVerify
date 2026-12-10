@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { prepareLawyerSeedReview } from './prepare-lawyer-seed-review.mjs';
 
 const readFixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/seed/${name}.json`, import.meta.url), 'utf8'));
+
+test('律师盲标工作包提供全部原文入口并隔离历史标签和模型结论', async () => {
+  const packet = await prepareLawyerSeedReview();
+  assert.equal(packet.reviewer, null);
+  assert.equal(packet.documents.length, 11);
+  assert.equal(packet.reviewItems.length, 36);
+  assert.equal(new Set(packet.reviewItems.map(item => item.reviewId)).size, 36);
+  assert.equal(packet.reviewItems.filter(item => item.kind === 'materials').length, 1);
+  assert.ok(packet.reviewItems.every(item => !item.reviewed && item.claims.length === 0));
+  assert.deepEqual(packet.reviewItems.map(({ documentId, paragraphIndex }) => ({ documentId, paragraphIndex })),
+    readFixture('expected').map(({ documentId, paragraphIndex }) => ({ documentId, paragraphIndex })));
+  assert.equal(packet.claimTemplate.verdict, null);
+  assert.doesNotMatch(JSON.stringify(packet), /"sourceMatches"|"suggestedSourceMatches"|"verifiedText"|"prediction"|"verdict":"(?:pass|note|warn|fail|miss|pending)"/u);
+});
 
 test('冻结的种子保留 11 份文书、36 条原始标注及可回查锚点', () => {
   const documents = readFixture('documents');
@@ -51,9 +66,9 @@ test('冻结的种子保留 11 份文书、36 条原始标注及可回查锚点'
   assert.equal(repealed.text, null, '替代条文不得作为原条文');
 });
 
-test('受控用例覆盖 ADV-01–12、R1–R10 及彼此独立的服务失败语义', () => {
+test('受控用例覆盖 ADV-01–14、R1–R10 及彼此独立的服务失败语义', () => {
   const { adversarial, regressions } = JSON.parse(readFileSync(new URL('./fixtures/controlled.json', import.meta.url), 'utf8'));
-  assert.deepEqual(adversarial.map((item) => item.id), Array.from({ length: 12 }, (_, index) => `ADV-${String(index + 1).padStart(2, '0')}`));
+  assert.deepEqual(adversarial.map((item) => item.id), Array.from({ length: 14 }, (_, index) => `ADV-${String(index + 1).padStart(2, '0')}`));
   const cases = [...adversarial, ...regressions];
   assert.equal(new Set(cases.map((item) => item.id)).size, cases.length);
   assert.deepEqual([...new Set(cases.flatMap((item) => item.redlines))].sort(), ['R1', 'R10', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9']);

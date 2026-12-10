@@ -20,7 +20,7 @@ const evidenceTreeOnly = process.env.LAWVERIFY_REDESIGN_EVIDENCE_TREE_ONLY === '
 const evidencePreviewOnly = process.env.LAWVERIFY_REDESIGN_EVIDENCE_PREVIEW_ONLY === '1'
 const reviewTodosOnly = process.env.LAWVERIFY_REDESIGN_REVIEW_TODOS_ONLY === '1'
 const caseDeleteOnly = process.env.LAWVERIFY_REDESIGN_CASE_DELETE_ONLY === '1'
-const directory = path.join(root, 'tmp', `redesign-qa-${Date.now()}-${randomUUID().slice(0, 8)}`)
+const directory = path.join(root, '..', '.work', 'app', `redesign-qa-${Date.now()}-${randomUUID().slice(0, 8)}`)
 fs.mkdirSync(directory, { recursive: true })
 app.setPath('userData', path.join(directory, 'electron-profile'))
 app.disableHardwareAcceleration()
@@ -1081,7 +1081,7 @@ app.whenReady().then(async () => {
     assert.match(caseText, /借款类案回归样本/)
     assert.match(reviewText, /500,000元/)
     assert.match(cleanText, /已核对原件，数字 123 不触发快捷键/)
-    assert.match(cleanText, /段落核验记录/)
+    assert.match(cleanText, /主张核验记录/)
     assert.doesNotMatch(cleanText, /批注：/)
     if (layoutOnly) {
       await clickText('.topbar button', '← 返回工作台')
@@ -1093,7 +1093,7 @@ app.whenReady().then(async () => {
       assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.document-selection-actions button')).map(button => button.textContent.trim())"), ['问 AI', '改写', '查法条', '查类案'])
       await evaluate(`(${bodyParagraphs}[0]).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:300,clientY:200}))`)
       await wait("document.querySelector('.workspace-document-menu [role=menuitem]')")
-      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.workspace-document-menu [role=menuitem]')).map(item => item.textContent.trim())"), ['引用选中内容问 AI', '改写', '查法条', '查类案', '局部重核'])
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.workspace-document-menu [role=menuitem]')).map(item => item.textContent.trim())"), ['编辑', '删除', '拆分', '合并', '引用选中内容问 AI', '改写', '查法条', '查类案', '局部重核'])
       await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))")
       await wait("!document.querySelector('.workspace-document-menu')")
       await selectDocumentText(selectedPrefix)
@@ -1355,7 +1355,7 @@ app.whenReady().then(async () => {
     const firstDocumentTab = await evaluate("Array.from(document.querySelectorAll('#pg-ws .doc-tab')).find(tab => tab.textContent.includes('测试起诉状')).textContent.trim()")
     await clickText('#pg-ws .doc-tab', firstDocumentTab)
     await wait("document.querySelector('#pg-ws .ctool h1')?.textContent === '测试起诉状'")
-    assert.equal(await evaluate("document.querySelector('[aria-label=\"当前文书类型\"]').textContent"), '通用核验 · 待分类')
+    assert.equal(await evaluate("document.querySelector('[aria-label=\"当前文书类型\"]').textContent"), '保守核验 · 待分类')
     await runWithWorkspaceAccount(account, async () => {
       const saved = await readWorkspace()
       const created = saved.cases.find(item => item.name === '新版回归测试案件')

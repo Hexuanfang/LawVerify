@@ -7,7 +7,7 @@ type LinkageParagraph = Record<string, unknown> & { paragraphId: string }
 
 function hasStageFields(item: Record<string, unknown>, stage: LinkageStage) {
   return stage === 'overview'
-    ? Array.isArray(item.sentenceFocus)
+    ? Array.isArray(item.units) || Array.isArray(item.sentenceFocus)
     : ['evidenceLinks', 'statuteIntents', 'caseIntents'].some(key => Array.isArray(item[key]))
 }
 
@@ -71,7 +71,8 @@ export async function requestLinkageParagraphBatch(options: LinkageBatchOptions 
   const paragraphs: LinkageParagraph[] = []
   for (const batch of batches) {
     options.onBatch?.(batch.paragraphIds)
-    const selectMessages = (paragraphIds: string[]) => batch.messages.map(message => {
+    // 补发单段时从原始消息取邻段，保留此前因同批而省略的上下文。
+    const selectMessages = (paragraphIds: string[]) => options.messages.map(message => {
       if (message.role !== 'user' || typeof message.content !== 'string') return message
       try {
         const payload = JSON.parse(message.content) as { paragraphs?: Array<{ paragraphId?: string }> }
@@ -104,7 +105,8 @@ export async function requestLinkageParagraphBatch(options: LinkageBatchOptions 
         const retryMessages = selectMessages([paragraphId])
         retryMessages.push({
           role: 'user',
-          content: `只返回 paragraphId="${paragraphId}" 的完整 JSON 对象，格式 {"paragraphs":[...]}。不要解释，不要 Markdown，不要重复原句；使用输入 sentenceIndex 定位，reason 简短，空关联用空数组。`,
+          content: `只返回 paragraphId="${paragraphId}" 的完整 JSON 对象，格式 {"paragraphs":[...]}。${batch.stage === 'overview'
+            ? '用输入句区间定位论证单元，主张摘录原文。' : '使用输入的 propositionId 挂接，reason 简短，空关联用空数组。'}`,
         })
         const retry = await createChatCompletion({
           messages: retryMessages,

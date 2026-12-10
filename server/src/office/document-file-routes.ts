@@ -6,6 +6,7 @@ import { AppError } from '../core/app-error.js'
 import { saveDocumentContent } from '../document-editing.js'
 import { documentText, parseDocument } from '../infrastructure/document-jobs.js'
 import { runExclusiveWorkspaceMutation } from '../infrastructure/workspace-lock.js'
+import { normalizeDocKey } from '../intelligence/verification/profile.js'
 import { boundedFileStorage, reserveUpload } from '../middleware/bounded-upload.js'
 import { importCertificate, sanitizeWorkspaceForClient } from '../service.js'
 import { readWorkspace, writeWorkspace } from '../store.js'
@@ -49,9 +50,13 @@ export function createDocumentFileRouter() {
         content = documentText(parsed)
         if (parsed.reviewRequired) throw new AppError(parsed.warnings[0] ?? '请检查旧版 Word 文书。', 422, 'DOCUMENT_REVIEW_REQUIRED')
       } else {
-        const parsed = await parseOfficeBytes(bytes, format, docKey === 'zj')
+        const explicitType = normalizeDocKey(docKey)
+        const parsed = await parseOfficeBytes(bytes, format, !explicitType || explicitType === 'zj')
         content = parsed.text
-        paragraphs = parsed.paragraphs
+        if (format !== 'docx' || explicitType === 'zj'
+          || parsed.paragraphs?.some(paragraph => 'evidenceCell' in paragraph && paragraph.evidenceCell)) {
+          paragraphs = parsed.paragraphs
+        }
       }
       if (!content.trim()) throw new AppError('文书没有可读取的正文。', 422, 'DOCUMENT_EMPTY_IMPORT')
       const imported = await runExclusiveWorkspaceMutation(async () => {

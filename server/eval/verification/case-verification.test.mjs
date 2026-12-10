@@ -5,6 +5,7 @@ import { extractDeclarations } from '../../src/intelligence/verification/extract
 import { applyDeclarationDependencies } from '../../src/intelligence/verification/dependencies.ts'
 import { classifyCaseSimilarity } from '../../src/intelligence/verification/case-context.ts'
 import { verifyLegalDeclarations } from '../../src/intelligence/verification/legal.ts'
+import { mayConfirmDeclaration } from '../../src/intelligence/verification/review-status.ts'
 
 const appeal = '（2023）京01民终17号'
 const first = '（2022）京0108民初28号'
@@ -92,6 +93,40 @@ test('C3 记录各要素的匹配、差异和缺项', async () => {
   assert.equal(item.checks.C3.outcome, 'warn')
   assert.match(item.checks.C3.reason, /案由未匹配。主体待核。关键事实匹配。争议匹配。/u)
   assert.equal(item.caseVerification.match, 'analogous')
+})
+
+test('即使四要素满足三项，法律关系不一致也只能类比，写成严格命中时拦截', async () => {
+  const differentRelation = { ...row, legal_relationship: '劳动关系' }
+  const provider = fixed([differentRelation])
+  const [analogous] = (await verify(`参照${appeal}判项原文：“${ruling}”`, provider)).cases
+  assert.equal(analogous.checks.C3.outcome, 'warn')
+  assert.match(analogous.checks.C3.reason, /法律关系不一致/u)
+  assert.equal(analogous.caseVerification.match, 'analogous')
+  const [strict] = (await verify(`严格命中${appeal}，判项原文：“${ruling}”`, provider)).cases
+  assert.equal(strict.checks.C3.outcome, 'fail')
+  assert.equal(strict.caseVerification.allowCitation, false)
+  const [inFollowingSentence] = (await verify(`参照${appeal}。该案与本案属严格命中。`, provider)).cases
+  assert.equal(inFollowingSentence.checks.C3.outcome, 'fail')
+  assert.equal(inFollowingSentence.caseVerification.allowCitation, false)
+  const [qualified] = (await verify(`${appeal}并非严格命中，仅作类比，判项原文：“${ruling}”`, provider)).cases
+  assert.equal(qualified.caseVerification.allowCitation, true)
+});
+
+test('严格命中依赖未核事实时阻断导出和人工直接放行', async () => {
+  const { evaluated } = await verify(`严格命中${appeal}，判项原文：“${ruling}”`)
+  const result = applyDeclarationDependencies(evaluated.map(item => item.type === 'E-FACT' ? { ...item, verdict: 'pending' } : item))
+    .find(item => item.type === 'E-CASE')
+  assert.equal(result.checks.C4.outcome, 'pending')
+  assert.equal(result.verdict, 'pending')
+  assert.equal(result.caseVerification.allowCitation, false)
+  assert.equal(mayConfirmDeclaration(result), false)
+})
+
+test('严格命中的裁判所依条文尚未核对时不能通过人工勾选放行', async () => {
+  const [result] = (await verify(`严格命中${appeal}。`, fixed([{ ...row, referenced_statutes: ['《民法典》第六百七十五条'] }]))).cases
+  assert.equal(result.caseVerification.match, 'strict')
+  assert.equal(result.checks.C6.outcome, 'pending')
+  assert.equal(mayConfirmDeclaration(result), false)
 })
 
 test('错误法院或裁判日期、判项反转、要旨冒充判项、普通案例升格均给 fail', async () => {

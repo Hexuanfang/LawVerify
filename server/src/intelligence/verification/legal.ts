@@ -8,6 +8,8 @@ import { quotedStatuteText } from './review-status.js'
 import { assessStatuteContext, hasVerifiedContractBreach, matchesProvisionGrounds, requestBasisChecks, supportsContractBreach } from './statute-context.js'
 import { statuteConflictChecks } from './statute-hierarchy.js'
 import { assessStatuteEffect, calendarDay, isOfficialStatuteSource, normalizeStatuteValidity, statuteTrack } from './statute-effect.js'
+import { normalizeDocKey, verificationChecks } from './profile.js'
+import { statuteCitationText } from './extract.js'
 
 export { classifyCaseSimilarity } from './case-context.js'
 
@@ -16,9 +18,29 @@ const titleKey = (value: string) => canonical(value).replace(/^中华人民共�
 const matchesLawTitle = (actual: string, requested: string) => titleKey(actual) === titleKey(requested)
   || titleKey(actual).replace(/\((?:19|20)\d{2}年?(?:修正|修订|修改)\)$/u, '') === titleKey(requested)
 
+const normalizeStatuteQuote = (value: string) => value.replace(/[\s，,]/gu, '')
+
 export function statuteQuoteMatches(quote: string, original: string) {
-  const normalize = (value: string) => value.replace(/[\s，,]/gu, '')
-  return normalize(quote) === normalize(original)
+  return normalizeStatuteQuote(quote) === normalizeStatuteQuote(original)
+}
+
+function statuteExcerptMatches(quote: string, original: string) {
+  const parts = normalizeStatuteQuote(quote).split(/…+|\.{3,}|．{3,}/u)
+  if (parts.length === 1) return false
+  const source = normalizeStatuteQuote(original)
+  const startsWithOmission = parts[0] === ''
+  const endsWithOmission = parts.at(-1) === ''
+  const excerpts = parts.slice(startsWithOmission ? 1 : 0, endsWithOmission ? -1 : undefined)
+  if (!excerpts.length || excerpts.some(part => !part)) return false
+  let nextStart = startsWithOmission ? 1 : 0
+  for (const [index, excerpt] of excerpts.entries()) {
+    const last = index === excerpts.length - 1
+    const start = last && !endsWithOmission ? source.length - excerpt.length : source.indexOf(excerpt, nextStart)
+    if (start < nextStart || (index === 0 && !startsWithOmission && start !== 0)
+      || !source.startsWith(excerpt, start)) return false
+    nextStart = start + excerpt.length + 1
+  }
+  return !endsWithOmission || nextStart <= source.length
 }
 
 const articleParts = /^(?:第)?([0-9零〇一二三四五六七八九十百千万两]+)条(?:之([0-9零〇一二三四五六七八九十百千万两]+))?(?:第([0-9零〇一二三四五六七八九十百千万两]+)款)?(?:第([0-9零〇一二三四五六七八九十百千万两]+)项)?$/u
@@ -32,7 +54,7 @@ function articleKey(value: string) {
 
 function factDates(text: string) {
   return text.split(/[，,。；;！？\n]/u).flatMap(clause => {
-    if (!/交付|转账|借条|借款|签订|续签|收货|付款|交货|还款|违约|届满|到期|履行|解除|立案|送达/u.test(clause)
+    if (!/交付|转账|借条|借款|签订|续签|收货|付款|交货|还款|违约|届满|到期|履行|解除|立案|送达|实施侵害|侵害行为发生|被侵害|受伤/u.test(clause)
       || /(?:发布|公布|施行|废止|修订)(?:于|日|之日|日期)?\s*(?:\d|$)/u.test(clause)) return []
     return [...clause.matchAll(/\d{4}[年./-]\d{1,2}[月./-]\d{1,2}日?(?!\d)/gu)]
       .map(item => calendarDay(item[0])).filter(value => value !== undefined)
@@ -40,10 +62,10 @@ function factDates(text: string) {
 }
 
 function statuteLocator(declaration: Declaration, paragraph: Pick<CertificateParagraph, 'text'>, declarations: Declaration[]) {
-  const citations = extractStatuteCitations(declaration.quote.normalize('NFKC'))
+  const quote = statuteCitationText(declaration.quote, paragraph.text, declaration.location.start).normalize('NFKC')
+  const citations = extractStatuteCitations(quote)
   const citation = citations[0]
   if (citations.length !== 1 || !citation?.number || !citation.raw.includes('第')) return undefined
-  const quote = declaration.quote.normalize('NFKC')
   const numberStart = quote.indexOf('第', quote.indexOf('》') + 1)
   const article_number = quote.slice(numberStart).replace(/\s/gu, '')
   if (!articleKey(article_number)) return undefined
@@ -176,16 +198,29 @@ function checkStatute(input: Declaration, paragraph: Pick<CertificateParagraph, 
     return { ...finish(), statuteVerification, ...(dependencies.length && { dependencies }) }
   }
   const tail = paragraph.text.slice(declaration.location.end)
-  const literal = quotedStatuteText(tail)?.[1]
+  const summary = /^\s*[：:]?\s*(?:[（(]\s*)?要旨归纳\s*(?:[）)]\s*)?[：:]\s*/u.exec(tail)
+  const summaryBody = summary ? tail.slice(summary[0].length) : ''
+  const quoted = quotedStatuteText(tail)
+  const literal = quoted?.[1]
+  if (summary && /^[^。；！？\n“‘「"]*[“‘「"]/u.test(summaryBody)) {
+    set('B3', 'fail', '要旨归纳应去掉引号，避免被误读为逐字引用。')
+    return { ...finish(), statuteVerification, ...(dependencies.length && { dependencies }) }
+  }
+  if (quoted && /^(?:\s*(?:[，,、：:]|以及|或者|及|或|和|并(?:称|规定|载明|明确)?|(?:还|又|另|同时)(?:称|规定|载明)))*\s*[“‘「"]/u.test(tail.slice(quoted[0].length))) {
+    set('B3', 'fail', '同一条款后有连续多段引文，请逐条标注出处，或在同一对引号内标明省略位置。')
+    return { ...finish(), statuteVerification, ...(dependencies.length && { dependencies }) }
+  }
   if (literal === undefined) {
-    const summary = /^\s*(?:[（(]\s*)?要旨归纳\s*(?:[）)]\s*)?[：:]\s*[^。；！？\s]/u.test(tail)
-    set('B3', summary ? 'warn' : 'miss', summary ? '已取得原文，标注为要旨归纳的内容需复核其含义。' : '文书只列条号，未发现可逐字核对的引文。')
+    const hasSummary = /^[^。；！？\s]/u.test(summaryBody)
+    set('B3', hasSummary ? 'warn' : 'miss', hasSummary ? '已取得原文，标注为要旨归纳的内容需复核其含义。' : '文书只列条号，未发现可逐字核对的引文。')
     return { ...finish(), statuteVerification, ...(dependencies.length && { dependencies }) }
   }
   const exact = statuteQuoteMatches(literal, item.text)
-  set('B3', exact ? 'pass' : 'fail', exact ? '引文与所定位条文一致。' : '引号内文字与所定位条文不符。')
+  const excerpt = !exact && statuteExcerptMatches(literal, item.text)
+  set('B3', exact ? 'pass' : excerpt ? 'pending' : 'fail', exact ? '引文与所定位条文一致。'
+    : excerpt ? '节引逐段与原文一致，请核对被省略的条件、例外及上下文后确认。' : '引号内文字与所定位条文不符。')
   return { ...finish(), statuteVerification, ...(dependencies.length && { dependencies }),
-    ...(!exact && { differences: [{ field: '引文', document: literal, source: item.text }] }) }
+    ...(!exact && { differences: [{ field: excerpt ? '节引与完整原文' : '引文', document: literal, source: item.text }] }) }
 }
 
 type LegalCertificate = { docKey?: string; paragraphs: Array<Pick<CertificateParagraph, 'id' | 'text'>> }
@@ -289,6 +324,26 @@ export async function verifyLegalDeclarations(certificate: LegalCertificate, dec
   adapter?: StatuteAdapter, signal?: AbortSignal, officialAdapter?: StatuteAdapter,
   caseAdapter = createWorkspaceCaseAdapter(workspace.knowledgeCases),
   { frozen, parallel = false }: { frozen?: ReadonlySet<string>; parallel?: boolean } = {}): Promise<Declaration[]> {
+  const docKey = normalizeDocKey(certificate.docKey)
+  const embedded = new Map<string, Declaration[]>()
+  const frozenLaws = new Set<string>()
+  for (const item of declarations) {
+    if (!item.embeddedLaws?.length) continue
+    embedded.set(item.id, item.embeddedLaws.map((anchor, index) => {
+      const id = `${item.id}:law:${index}`
+      const retained = frozen?.has(item.id)
+      if (retained) frozenLaws.add(id)
+      return {
+        id, type: 'E-LAW', ...anchor, quote: `${anchor.lawTitle ?? ''}${anchor.quote}`,
+        checks: Object.fromEntries(verificationChecks(docKey, 'E-LAW').map(code => [code,
+          retained && item.checks[code] || { outcome: 'pending', reason: '句内引用待核验。' }])),
+        sources: retained ? item.sources.filter(source => source.tier === 'l2') : [],
+        verdict: retained ? item.verdict : 'pending', reason: '句内引用待核验。', conf: null,
+      }
+    }))
+  }
+  const isFrozen = (id: string) => frozen?.has(id) || frozenLaws.has(id)
+  const allDeclarations = [...declarations, ...[...embedded.values()].flat()]
   const workspaceAdapter = workspaceStatuteAdapter(workspace.knowledgeStatutes)
   const primary = adapter ?? workspaceAdapter
   const official = officialAdapter ?? (adapter && workspace.knowledgeStatutes.length ? workspaceAdapter : undefined)
@@ -307,15 +362,24 @@ export async function verifyLegalDeclarations(certificate: LegalCertificate, dec
   const verify = async (declaration: Declaration) => {
     signal?.throwIfAborted()
     const paragraph = paragraphs.get(declaration.location.paragraphId)
-    if (declaration.type !== 'E-LAW' || !paragraph || frozen?.has(declaration.id)) return declaration
-    const locator = statuteLocator(declaration, paragraph, declarations)
+    if (declaration.type !== 'E-LAW' || !paragraph || isFrozen(declaration.id)) return declaration
+    const locator = statuteLocator(declaration, paragraph, allDeclarations)
     const tracks = locator && await lookup(locator)
     if (tracks?.result.outcome === 'found' && !tracks.conflicted) details.set(declaration.id, tracks.result.item)
-    const law = checkStatute(declaration, paragraph, declarations, certificate.docKey, locator, tracks)
-    return locator ? suggestReplacement(law, locator, declarations, certificate, paragraph.text, primary, workspaceAdapter, lookup, signal) : law
+    let law = checkStatute(declaration, paragraph, allDeclarations, certificate.docKey, locator, tracks)
+    if (docKey) {
+      const allowed = verificationChecks(docKey, 'E-LAW')
+      law = settle({ ...law, checks: Object.fromEntries(Object.entries(law.checks).filter(([code]) => allowed.includes(code as CheckCode))),
+        dependencies: law.dependencies?.filter(edge => allowed.includes(edge.check)) })
+    }
+    if (!docKey && declaration.checks.B1 && declaration.checks.B2 && !declaration.checks.B3) {
+      const { B1, B2 } = law.checks
+      return settle({ ...law, checks: { B1, B2 }, dependencies: undefined })
+    }
+    return locator ? suggestReplacement(law, locator, allDeclarations, certificate, paragraph.text, primary, workspaceAdapter, lookup, signal) : law
   }
-  if (parallel) checked.push(...await Promise.all(declarations.map(verify)))
-  else for (const declaration of declarations) checked.push(await verify(declaration))
+  if (parallel) checked.push(...await Promise.all(allDeclarations.map(verify)))
+  else for (const declaration of allDeclarations) checked.push(await verify(declaration))
   // 未冻结法条的位阶判定仍可能需要同句的已确认法条作为对照。
   if (frozen?.size && details.size) {
     const fresh = checked.filter(item => details.has(item.id))
@@ -331,18 +395,58 @@ export async function verifyLegalDeclarations(certificate: LegalCertificate, dec
   const conflicts = statuteConflictChecks(certificate.paragraphs, checked, details)
   const withHierarchy = checked.map(declaration => {
     const B5 = conflicts.get(declaration.id)
-    return B5 && !frozen?.has(declaration.id) ? settle({ ...declaration, checks: { ...declaration.checks, B5 } }) : declaration
+    return B5 && declaration.checks.B5 && !isFrozen(declaration.id) ? settle({ ...declaration, checks: { ...declaration.checks, B5 } }) : declaration
   })
-  const basisChecks = requestBasisChecks(withHierarchy)
-  const withBasis = withHierarchy.map((declaration): Declaration => {
+  const basisChecks = requestBasisChecks(withHierarchy, docKey)
+  const withBasis = withHierarchy.map((item): Declaration => {
+    if (isFrozen(item.id)) return item
+    const burden = basisChecks.proofBurden.get(item.id)
+    const declaration = burden || item.proofBurden ? { ...item, proofBurden: burden } : item
     const B6 = basisChecks.checks.get(declaration.id)
-    if (!B6 || frozen?.has(declaration.id)) return declaration
+    const requestBasis = basisChecks.tables.get(declaration.id)
+    if (!B6 && !requestBasis && !declaration.requestBasis) return declaration
+    if (declaration.type === 'E-LAW' && !declaration.checks.B6) return declaration
     const dependencies = [...(declaration.dependencies ?? []).filter(edge => edge.check !== 'B6'), ...(basisChecks.dependencies.get(declaration.id) ?? [])]
-    const next = { ...declaration, checks: { ...declaration.checks, B6 }, dependencies: dependencies.length ? dependencies : undefined }
+    const next = { ...declaration, checks: B6 ? { ...declaration.checks, B6 } : declaration.checks,
+      dependencies: dependencies.length ? dependencies : undefined, ...(declaration.type !== 'E-LAW' && { requestBasis }) }
+    if (!B6) return next
     if (declaration.type === 'E-LAW') return settle(next)
     if (B6.outcome === 'miss' && declaration.verdict !== 'fail') return { ...next, verdict: 'miss', reason: B6.reason }
     if (B6.outcome === 'warn' && ['pass', 'note'].includes(declaration.verdict)) return { ...next, verdict: 'warn', reason: B6.reason }
     return next
   })
-  return verifyCaseDeclarations(certificate, withBasis, caseAdapter, signal, { frozen, parallel })
+  const withCases = await verifyCaseDeclarations(certificate, withBasis, caseAdapter, signal, { frozen, parallel })
+  if (!embedded.size) return withCases
+  const byId = new Map(withCases.map(item => [item.id, item]))
+  const owners = new Map([...embedded].flatMap(([id, laws]) => laws.map(law => [law.id, id])))
+  return withCases.slice(0, declarations.length).map((item): Declaration => {
+    const laws = isFrozen(item.id) ? [] : (embedded.get(item.id) ?? []).flatMap(law => byId.get(law.id) ?? [])
+    const dependencies = item.dependencies?.flatMap(edge => {
+      const id = owners.get(edge.id) ?? edge.id
+      return id === item.id ? [] : [{ ...edge, id }]
+    })
+    if (item.requestBasis) item = { ...item, requestBasis: { ...item.requestBasis,
+      candidates: item.requestBasis.candidates.map(candidate => ({ ...candidate,
+        authorities: candidate.authorities.map(authority => ({ ...authority, declarationId: owners.get(authority.declarationId) ?? authority.declarationId })),
+      })) } }
+    if (!laws.length) return dependencies ? { ...item, dependencies } : item
+    const checks = { ...item.checks }
+    const sources = [...item.sources]
+    const edges = [...(dependencies ?? [])]
+    for (const law of laws) {
+      for (const code of Object.keys(law.checks) as CheckCode[]) {
+        const next = law.checks[code]!
+        if (next.outcome === 'not-applicable') continue
+        const prior = checks[code]
+        if (!prior || prior.outcome === 'not-applicable' || verdictPriority.indexOf(next.outcome) < verdictPriority.indexOf(prior.outcome)) checks[code] = next
+      }
+      for (const source of law.sources) if (!sources.some(prior => prior.tier === source.tier && prior.id === source.id)) sources.push(source)
+      for (const edge of law.dependencies ?? []) if (edge.id !== item.id && !edges.some(prior => prior.id === edge.id && prior.check === edge.check)) edges.push(edge)
+    }
+    const settled = settle({ ...item, checks, sources, dependencies: edges.length ? edges : undefined })
+    if (item.verdict !== 'note' && verdictPriority.indexOf(item.verdict) <= verdictPriority.indexOf(settled.verdict === 'note' ? 'pass' : settled.verdict)) {
+      return { ...settled, verdict: item.verdict, reason: item.reason }
+    }
+    return settled
+  })
 }

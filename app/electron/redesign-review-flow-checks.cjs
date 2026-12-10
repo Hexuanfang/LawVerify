@@ -308,7 +308,7 @@ module.exports.checkWordExport = async function checkWordExport({
       files.push(file)
       assert.equal(fs.readFileSync(file).subarray(0, 2).toString(), 'PK')
       const { value } = await extractRawText({ path: file })
-      assert.ok(value.includes(expectedText) && value.includes('段落核验记录'), `${label} 正文和核验报告应落入文件`)
+      assert.ok(value.includes(expectedText) && value.includes('主张核验记录'), `${label} 正文和核验报告应落入文件`)
       if (marker) assert.ok(value.includes(marker), `${label} 应保留 ${marker}`)
     }
     return files

@@ -1,4 +1,6 @@
 import type { CertificateExportContext } from './export-context'
+import { normalizeDocKey, profile } from '../../server/src/intelligence/verification/profile'
+import { reviewedVerdict } from '../../server/src/intelligence/verification/review-status'
 
 /* ------------------------------------------------------------------ */
 /* 声明文案                                                             */
@@ -6,7 +8,7 @@ import type { CertificateExportContext } from './export-context'
 
 /** 附录名称 */
 export const CATALOG_TITLE = '附录一　证据编号对照表'
-export const VERIFICATION_TITLE = '附录二　段落核验记录'
+export const VERIFICATION_TITLE = '附录二　主张核验记录'
 export const DECLARATION_TITLE = '附录三　AI 辅助与人工核验声明'
 
 /**
@@ -14,7 +16,7 @@ export const DECLARATION_TITLE = '附录三　AI 辅助与人工核验声明'
  * 待法务确认：以下文案为实施者起草，未经法务审阅，投产前需替换为律所正式版本。
  */
 export const DECLARATION_BODY: string[] = [
-  '本文件由 LawVerify 案件核验工作台辅助生成。系统对证据材料进行内容理解、句级关联与引用定位，'
+  '本文件由 LawVerify 案件核验工作台辅助生成。系统对证据材料进行内容理解、主张关联与引用定位，'
   + '并据此生成本文件的正文草稿与批注内容。',
   '系统输出的材料关联、引用定位与核验提示，仅为办案线索与检索结果，不构成对事实的认定，'
   + '亦不代表相应材料具有证明力。',
@@ -61,10 +63,11 @@ export interface VerificationRecordRow {
   index: number
   /** 段落首句（截断） */
   firstSentence: string
+  claimType?: string
   /** 句数 */
   sentenceCount: number
   /** 核验状态 */
-  status: '已核验' | '未核验'
+  status: string
   /** 已挂证据数 */
   linkedEvidenceCount: number
   /** 法条引用数 */
@@ -159,11 +162,34 @@ export function buildEvidenceCatalogRows(context: CertificateExportContext): Evi
 }
 
 /* ------------------------------------------------------------------ */
-/* 附录二：段落核验记录                                                 */
+/* 附录二：主张核验记录                                                 */
 /* ------------------------------------------------------------------ */
 
 export function buildVerificationRecordRows(context: CertificateExportContext): VerificationRecordRow[] {
   const paragraphs = context.certificate?.paragraphs ?? []
+  const verification = context.certificate?.verification
+  if (verification) {
+    const docKey = normalizeDocKey(verification.docKey)
+    const identity = docKey ? profile.profiles[docKey].identityElements : []
+    const labels = { pass: '通过', note: '通过·标注', warn: '预警', fail: '不通过', miss: '缺源', pending: '待核验' }
+    return [
+      ...verification.declarations.map(item => ({
+        index: item.location.paragraphIndex + 1, firstSentence: item.quote,
+        claimType: `${profile.elementTypes[item.type]}${identity.includes(item.type) ? '（必查）' : ''}`,
+        sentenceCount: item.location.sentenceRange ? item.location.sentenceRange[1] - item.location.sentenceRange[0] + 1 : 1,
+        status: labels[context.effectiveVerdicts?.get(item.id) ?? reviewedVerdict(item)],
+        linkedEvidenceCount: new Set(item.sources.filter(source => source.tier === 'l1').map(source => source.id)).size,
+        statuteCount: item.sources.filter(source => source.tier === 'l2').length,
+        caseCount: item.sources.filter(source => source.tier === 'l3').length,
+        commentSummary: item.review?.note || item.reason,
+      })),
+      ...(verification.unresolvedUnits ?? []).map(item => ({
+        index: item.location.paragraphIndex + 1, firstSentence: item.quote, claimType: '待人工判断主张',
+        sentenceCount: item.location.sentenceRange ? item.location.sentenceRange[1] - item.location.sentenceRange[0] + 1 : 1,
+        status: '待核验', linkedEvidenceCount: 0, statuteCount: 0, caseCount: 0, commentSummary: item.reason,
+      })),
+    ].sort((a, b) => a.index - b.index)
+  }
   return paragraphs.map((paragraph, index) => {
     const links = [...(paragraph.links ?? []), ...(paragraph.link ? [paragraph.link] : [])]
     const references = paragraph.references ?? []
@@ -211,6 +237,7 @@ export function buildDeclarationData(context: CertificateExportContext): Declara
       { label: '导出时间', value: formatDateTime(context.exportedAt ?? new Date()) },
       { label: '导出人', value: context.operator?.trim() || '未记录' },
       { label: '软件版本', value: context.appVersion || '未记录' },
+      ...(context.certificate.verification?.classificationRequired ? [{ label: '文书类型', value: '类型未确认' }] : []),
     ],
     stats: {
       totalParagraphs: paragraphs.length,

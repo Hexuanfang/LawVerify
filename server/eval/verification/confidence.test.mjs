@@ -70,7 +70,7 @@ test('同案多条不能扩大验证样本量，同案跨集合会被拒绝', ()
 })
 
 test('保存核验结果时写入已验证的概率来源，损坏的校准文件不产生分数', t => {
-  const root = fileURLToPath(new URL('../../../tmp/', import.meta.url))
+  const root = fileURLToPath(new URL('../../../.work/', import.meta.url))
   mkdirSync(root, { recursive: true })
   const directory = mkdtempSync(join(root, 'lawverify-confidence-'))
   const previousPath = env.VERIFICATION_CALIBRATION_FILE

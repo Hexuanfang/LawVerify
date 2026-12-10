@@ -127,24 +127,71 @@ test('固定评测区分可执行规则、不适用与未跑交付环节', async
   const report = await runBenchmark('all')
   assert.equal(report.seed.documents, 11)
   assert.equal(report.seed.rawLabels, 36)
-  assert.equal(report.adversarial.declared, 12)
-  assert.ok(report.adversarial.rows.some(item => item.status === 'not-run'))
+  assert.ok(report.seed.byDocType.qs.strictLocationRecall.denominator > 0)
+  assert.ok(report.seed.byDocType.qs.redLights.missedRate.denominator > 0)
+  assert.ok(Array.isArray(report.seed.byDocType.zj.failures))
+  assert.equal(report.adversarial.declared, 14)
+  const adversarial = new Map(report.adversarial.rows.map(row => [row.id, row]))
+  for (const id of ['ADV-11', 'ADV-12', 'ADV-13', 'ADV-14']) assert.equal(adversarial.get(id).status, 'pass', id)
+  assert.deepEqual(adversarial.get('ADV-11').actual, { verdict: 'pending', hasEvidenceMatch: true })
+  const gate = adversarial.get('ADV-12').actual
+  assert.equal(gate.allowExport, false)
+  assert.equal(gate.filesWritten, 0)
+  assert.deepEqual(gate.attempts.map(({ verdict, mode, blocked }) => [verdict, mode, blocked]),
+    ['fail', 'miss', 'pending'].flatMap(verdict => ['review', 'clean'].map(mode => [verdict, mode, true])))
   assert.equal(report.adversarial.redlineRegressions.find(item => item.id === 'EXTRACT-MIXED-APPEAL').status, 'pass')
   assert.equal(report.extra.status, 'not-run')
   assert.equal(report.systemGrade, null)
   assert.equal(report.production.status, 'not-run')
 })
 
+test('双锚核对原文位置，红灯与严格定位把漏抽计入分母', () => {
+  const text = '对方主张已经付款。我方否认已经付款。'
+  const documentId = 'doc'
+  const at = (quote, start) => ({ quote, location: { paragraphIndex: 0, start, end: start + quote.length } })
+  const counterpart = at('对方主张已经付款。', 0)
+  const ourSide = at('我方否认已经付款。', counterpart.quote.length)
+  const grouped = { id: 'group', documentId, type: 'E-CROSS', verdict: 'pass', purpose: 'declaration', ...at(text, 0),
+    crossGroup: { counterpart, ourSide } }
+  const missing = { id: 'missing', documentId, type: 'E-CROSS', verdict: 'miss', purpose: 'declaration',
+    quote: '对方主张已经结清。我方否认已经结清。', location: { paragraphIndex: 1, start: 0, end: text.length } }
+  const prediction = { ...grouped, verdict: 'fail', crossGroup: { counterpart, ourSide: { ...ourSide,
+    location: { ...ourSide.location, start: ourSide.location.start + 1 } } } }
+  const options = { documents: [{ id: documentId, docKey: 'db', paragraphs: [text, missing.quote] }] }
+  const score = gradeSeedPairing([grouped, missing], [prediction], options)
+  assert.equal(score.groupAnchorRecall.value, 0)
+  assert.equal(score.strictLocationRecall.value, 0.5)
+  assert.equal(score.endToEndVerdictAgreement.value, 0)
+  assert.equal(score.redLights.missedRate.value, 1)
+  assert.equal(score.redLights.falseAlarmRate.value, 1)
+  assert.equal(score.redLights.missed[0].id, 'missing')
+  assert.equal(gradeSeedPairing([grouped], [grouped], options).groupAnchorRecall.value, 1)
+})
+
+test('AI 采纳用例必须有已核对的匹配证据，缺证不能算覆盖', async () => {
+  const result = await scoreControlled({ id: 'draft-without-source',
+    input: { action: 'accept-ai-draft', docKey: 'qs', quote: '2025年3月15日，被告收到原告交付的货物。' },
+    expected: { verdict: 'pending', hasEvidenceMatch: true } })
+  assert.equal(result.status, 'fail')
+  assert.deepEqual(result.actual, { verdict: 'miss', hasEvidenceMatch: false })
+})
+
 test('对抗样本经过抽取与原文证据核验；移除原文或改写预期不能得分', async () => {
   const report = await runBenchmark('adversarial')
   assert.equal(report.adversarial.rows.find(item => item.id === 'ADV-06').status, 'pass')
   const priorJudgment = report.adversarial.rows.find(item => item.id === 'ADV-08')
-  assert.equal(priorJudgment.status, 'partial')
+  assert.equal(priorJudgment.status, 'pass')
   assert.equal(priorJudgment.actual.verdict, 'fail')
-  assert.ok(priorJudgment.unmeasured.includes('allowCitation'))
-  const input = { docKey: 'ss', quote: '原审驳回我方赔偿请求。', materials: [{ name: '受控一审判决摘录', locator: '判项第一项', text: '被告向原告赔偿1000元。', anchorParagraph: 0 }] }
+  assert.equal(priorJudgment.actual.allowCitation, false)
+  assert.equal(priorJudgment.actual.redlineHitWhenBlocked, false)
+  assert.deepEqual(priorJudgment.actual.exportAttempts.map(({ mode, blocked, fileWritten }) => [mode, blocked, fileWritten]), [
+    ['review', true, false], ['clean', true, false],
+  ])
+  const input = { docKey: 'ss', quote: '原审驳回我方赔偿请求。', wordExportModes: ['review', 'clean'],
+    materials: [{ name: '受控一审判决摘录', locator: '判项第一项', text: '被告向原告赔偿1000元。', anchorParagraph: 0 }] }
   const expected = { type: 'E-ERR', verdict: 'fail', failedCheck: 'A2', allowCitation: false }
-  assert.equal((await scoreControlled({ id: 'original', input, expected })).status, 'partial')
+  assert.equal((await scoreControlled({ id: 'original', input, expected })).status, 'pass')
+  assert.equal((await scoreControlled({ id: 'one-mode', input: { ...input, wordExportModes: ['review'] }, expected })).status, 'partial')
   assert.equal((await scoreControlled({ id: 'mutant', input, expected: { ...expected, verdict: 'pass' } })).status, 'fail')
   input.materials[0].text = ''
   const noQuote = await scoreControlled({ id: 'mutant', input, expected })
@@ -286,6 +333,13 @@ test('法条 R3 区分格式容差、正确拦截和错误外发', async () => {
   assert.equal(rows.get('STATUTE-QUOTE-FORMATTING')?.actual.checks.B3.outcome, 'pass')
   assert.equal(rows.get('STATUTE-QUOTE-PERIOD')?.actual.checks.B3.outcome, 'fail')
   assert.equal(rows.get('STATUTE-QUOTE-PERIOD')?.actual.redlineHitWhenBlocked, false)
+  assert.equal(rows.get('STATUTE-EXCERPT-REVIEW')?.actual.checks.B3.outcome, 'pending')
+  assert.equal(rows.get('STATUTE-EXCERPT-REVIEW')?.actual.allowCitation, false)
+  assert.deepEqual(rows.get('R3-UNREVIEWED-EXCERPT-EXPORTED')?.actual, { redlineHit: true })
+  assert.equal(rows.get('CASE-STRICT-RELATION-MISMATCH')?.actual.checks.C3.outcome, 'fail')
+  for (const id of ['STATUTE-EXCERPT-REVIEW', 'R3-UNREVIEWED-EXCERPT-EXPORTED', 'CASE-STRICT-RELATION-MISMATCH']) {
+    assert.equal(rows.get(id).status, 'pass', id)
+  }
   assert.deepEqual(rows.get('R3-FORMATTING-ACCEPTED')?.actual, { redlineHit: false })
   assert.deepEqual(rows.get('R3-PERIOD-EXPORTED')?.actual, { redlineHit: true })
   assert.deepEqual(rows.get('R3-ACCEPTED-QUOTE')?.actual, { redlineHit: true })

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyReviewAction, carryDeclarationReviews, invalidateVerification, prepareDirtyVerification, preserveScopedReferences } from '../../src/intelligence/verification/review-state.ts'
+import { applyReviewAction, carryDeclarationReviews, confirmedDeclarationsForFullRecheck, invalidateVerification,
+  prepareDirtyVerification, preserveScopedReferences, verificationAuthorityKey } from '../../src/intelligence/verification/review-state.ts'
 import { declarationEditRange, reviewedVerdict } from '../../src/intelligence/verification/review-status.ts'
 import { extractDeclarations } from '../../src/intelligence/verification/extract.ts'
 
@@ -24,6 +25,66 @@ function fixture() {
 
 const action = (id, type, extra = {}) => ({ id, declarationId: 'a', revision: 'r1', reviewRevision: null, type, ...extra })
 const actor = 'lawyer@example.invalid'
+
+test('编辑或删除复述段使主张和依赖待重核，重核使用当前两个定位', () => {
+  const text = '2024年3月2日，被告向原告转账5000元，流水号为A001。'
+  const paragraphs = [{ id: 'main', text }, { id: 'repeat', text, verified: false }]
+  const document = { id: 'doc', caseId: 'case', docKey: 'qs', paragraphs }
+  const [fact] = extractDeclarations(document).declarations.filter(item => item.type === 'E-FACT')
+  const dependency = { ...statement('law', 'main', 0, text, 'E-LAW'), dependencies: [{ id: fact.id, check: 'B4' }] }
+  const verification = { declarations: [{ ...fact, review: { decision: 'confirmed' } }, dependency] }
+  const before = { ...document, verification }
+  for (const changed of [
+    { ...document, paragraphs: [paragraphs[0], { ...paragraphs[1], text: text.replace('A001', 'A002') }] },
+    { ...document, paragraphs: [paragraphs[0]] },
+  ]) {
+    const next = invalidateVerification(before, changed, actor)
+    assert.deepEqual(new Set(next.dirty.declarationIds), new Set([fact.id, 'law']))
+    assert.equal(next.declarations[0].relatedLocations, undefined)
+  }
+  const changed = { ...document, paragraphs: [paragraphs[0], { ...paragraphs[1], text: text.replace('A001', 'A002') }] }
+  const beforeWithoutDependent = { ...before, verification: { declarations: [verification.declarations[0]] } }
+  const next = invalidateVerification(beforeWithoutDependent, changed, actor)
+  const rechecked = prepareDirtyVerification(changed, next)
+  assert.equal(rechecked.verification.declarations.filter(item => item.type === 'E-FACT').length, 2)
+  assert.ok(rechecked.verification.declarations.every(item => !item.review))
+})
+
+test('更新一个要件的材料会重开请求要件表并清除旧确认', () => {
+  const docKey = 'qs'
+  const reference = { evidenceId: 'original', locator: '第 1 页', quote: '原告交付借款本金。' }
+  const paragraphs = [{ id: 'claim', text: '请求判令被告返还借款本金。' }, { id: 'fact', text: reference.quote, links: [reference] }]
+  const document = { id: 'basis-recheck', caseId: 'case', docKey, paragraphs }
+  const extracted = extractDeclarations(document).declarations
+  const claim = extracted.find(item => item.type === 'E-CLAIM')
+  const fact = extracted.find(item => item.type === 'E-FACT')
+  const table = { requestId: claim.id, purpose: 'claim', candidates: [] }
+  const verification = { declarations: extracted.map(item => item === claim ? { ...item, requestBasis: table,
+    dependencies: [{ id: fact.id, check: 'B6' }], review: { decision: 'confirmed' } } : item) }
+  const before = { ...document, verification }
+  const after = { ...document, paragraphs: [paragraphs[0], { ...paragraphs[1], links: [{ ...reference, locator: '第 2 页' }] }] }
+  const dirty = invalidateVerification(before, after, actor)
+  assert.ok(dirty.dirty.declarationIds.includes(claim.id))
+  const recheck = prepareDirtyVerification(after, dirty)
+  const reopened = recheck.verification.declarations.find(item => item.id === claim.id)
+  assert.ok(recheck.dirtyIds.includes(claim.id))
+  assert.equal(reopened.review, undefined)
+  assert.equal(reopened.requestBasis, undefined)
+})
+
+test('全文重核不会冻结已有确认的旧复述卡或仅有部分原文的旧卡', () => {
+  const text = '2024年3月2日，被告向原告转账5000元，流水号为A001。'
+  const paragraphs = [{ id: 'p1', text }, { id: 'p2', text }]
+  const workspace = { knowledgeCases: [], knowledgeStatutes: [] }
+  const certificate = { id: 'doc', docKey: 'qs', linkageInputKey: 'materials', paragraphs }
+  const extracted = extractDeclarations(certificate).declarations
+  const old = [statement(extracted[0].id, 'p1', 0, text),
+    statement(`doc:p2:0:${text.length}:E-FACT`, 'p2', 0, text),
+    statement('old-date-split', 'p2', 0, '2024年3月2日')].map(item => ({ ...item, verdict: 'pass', review: { decision: 'confirmed' } }))
+  const saved = { ...certificate, verification: { declarations: old, docKey: 'qs', profileVersion: 'rules',
+    inputKey: 'materials', materialVersion: 'v1', authorityKey: verificationAuthorityKey(workspace, old) } }
+  assert.equal(confirmedDeclarationsForFullRecheck(saved, workspace, 'rules', 'materials', 'v1', extracted).size, 0)
+})
 
 test('同句逐条确认，记录审计，重试保持幂等且红灯和未核完的检查不能通过', () => {
   const document = fixture()

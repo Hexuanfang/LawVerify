@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import type { EvidenceBox } from './redesign/evidenceRegion'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
-export function PdfPreview({ sourceUrl, name }: { sourceUrl: string; name: string }) {
+export function PdfPreview({ sourceUrl, name, sourcePage, box }: { sourceUrl: string; name: string; sourcePage?: number; box?: EvidenceBox }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
-  const [page, setPage] = useState(1)
+  const [selection, setSelection] = useState<number>()
+  const locatedPage = Math.max(1, Math.min(sourcePage ?? 1, pdf?.numPages ?? Infinity))
+  const page = selection ?? locatedPage
   const [width, setWidth] = useState(500)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -16,7 +19,7 @@ export function PdfPreview({ sourceUrl, name }: { sourceUrl: string; name: strin
   useEffect(() => {
     let active = true
     setPdf(null)
-    setPage(1)
+    setSelection(undefined)
     setError('')
     setLoading(true)
     const task = getDocument({
@@ -74,7 +77,18 @@ export function PdfPreview({ sourceUrl, name }: { sourceUrl: string; name: strin
           canvas.height = staging.height
           canvas.style.width = `${width - 16}px`
           canvas.style.height = 'auto'
-          canvas.getContext('2d')?.drawImage(staging, 0, 0)
+          const context = canvas.getContext('2d')
+          context?.drawImage(staging, 0, 0)
+          if (context && box && page === sourcePage && box.space !== 'pixel') {
+            const rectangle = box.space === 'pdf' ? viewport.convertToViewportRectangle(box.bounds)
+              : box.bounds.map((value, index) => value * (index % 2 ? viewport.height : viewport.width))
+            const [x1, y1, x2, y2] = rectangle
+            context.fillStyle = 'rgba(251, 191, 36, 0.28)'
+            context.strokeStyle = '#a16207'
+            context.lineWidth = 2
+            context.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
+            context.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
+          }
         }
       } finally {
         staging.width = 0
@@ -92,7 +106,7 @@ export function PdfPreview({ sourceUrl, name }: { sourceUrl: string; name: strin
       active = false
       renderTask?.cancel()
     }
-  }, [pdf, page, width])
+  }, [pdf, page, width, sourcePage, box])
 
   useEffect(() => () => {
     const canvas = canvasRef.current
@@ -101,9 +115,9 @@ export function PdfPreview({ sourceUrl, name }: { sourceUrl: string; name: strin
 
   return <div className="pdf-preview" ref={hostRef}>
     <div className="pdf-preview-toolbar">
-      <button type="button" disabled={!pdf || page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button>
+      <button type="button" disabled={!pdf || page <= 1} onClick={() => setSelection(page - 1)}>上一页</button>
       <span>{page} / {pdf?.numPages ?? '-'}</span>
-      <button type="button" disabled={!pdf || page >= pdf.numPages} onClick={() => setPage(value => value + 1)}>下一页</button>
+      <button type="button" disabled={!pdf || page >= pdf.numPages} onClick={() => setSelection(page + 1)}>下一页</button>
     </div>
     {loading && !error ? <p role="status">正在读取原件...</p> : null}
     {error ? <p role="alert">{error}</p> : null}

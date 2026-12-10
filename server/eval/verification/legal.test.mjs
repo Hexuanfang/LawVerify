@@ -147,7 +147,7 @@ async function verifyDocument(texts, provisions = [loan], { facts = [], docKey =
   const certificate = { id: 'statute-rules', docKey, paragraphs: texts.map((text, index) => ({ id: `p${index}`, text })) }
   const { declarations } = extractDeclarations(certificate)
   const anchored = declarations.map(item => item.type === 'E-FACT' && facts.includes(item.quote) ? { ...item, verdict: 'pass',
-    sources: [{ tier: 'l1', name: '受控材料', id: 'material', locator: item.location.paragraphId }] } : item)
+    sources: [{ tier: 'l1', name: '受控材料', id: 'material', locator: item.location.paragraphId, quote: item.quote }] } : item)
   const adapter = createLegalStatuteAdapter(async request => failLookups ? { outcome: 'timeout' } : { items:
     provisions.filter(item => request.id ? request.id === item.id : request.law_name === item.law_name && request.article_number === item.article_number) })
   return verifyLegalDeclarations(certificate, anchored, { knowledgeStatutes: [], knowledgeCases: [] }, adapter)
@@ -216,6 +216,80 @@ test('已抽取但暂无分类规则的请求，全文缺法条时仍报告 B6',
     .filter(item => item.type === 'E-CLAIM')
   assert.equal(request.checks.B6.outcome, 'miss')
   assert.equal(request.verdict, 'miss')
+})
+
+test('请求要件逐项显示已核条文版本、已定位证据和缺口', async () => {
+  const request = '请求判令被告返还借款本金。'
+  const agreement = '2023年3月15日双方签订借款合同，约定借款本金50000元。'
+  const due = '还款期限已届满，被告未偿还借款。'
+  const result = await verifyDocument([request, agreement, due, cite(loan)], [loan], { facts: [agreement, due] })
+  const claim = result.find(item => item.type === 'E-CLAIM')
+  const [basis] = claim.requestBasis.candidates
+  assert.equal(claim.requestBasis.requestId, claim.id)
+  assert.equal(basis.kind, 'loan')
+  assert.equal(basis.authorityStatus, 'located')
+  assert.equal(basis.authorities[0].source.version, loan.version)
+  const requirements = Object.fromEntries(basis.requirements.map(item => [item.key, item]))
+  assert.equal(requirements.agreement.status, 'supported')
+  assert.equal(requirements.delivery.status, 'missing')
+  assert.equal(requirements.maturity.status, 'supported')
+  assert.equal(requirements.unpaid.status, 'supported')
+  const fact = result.find(item => item.type === 'E-FACT' && item.quote === due)
+  assert.deepEqual(requirements.maturity.factIds, [fact.id])
+  assert.deepEqual(requirements.maturity.evidence, fact.sources)
+  assert.ok(claim.dependencies.some(edge => edge.id === fact.id && edge.check === 'B6'))
+  assert.equal(requirements.delivery.burden.party, 'plaintiff')
+  assert.equal(requirements.unpaid.burden, undefined)
+  const contractFact = result.find(item => item.type === 'E-FACT' && item.quote === agreement)
+  assert.equal(contractFact.proofBurden[0].basis.article, '民诉法解释第九十一条第一项')
+})
+
+test('不能借用其他请求的材料，也不能用无原文的出处证明构成要件', async () => {
+  const paid = '原告已经交付货物。'
+  const result = await verifyDocument(['请求判令被告返还借款本金。', `请求判令被告支付货款。${paid}`, cite(loan)], [loan], { facts: [paid] })
+  const [claim, saleClaim] = result.filter(item => item.type === 'E-CLAIM')
+  assert.equal(claim.requestBasis.candidates[0].requirements.find(item => item.key === 'delivery').status, 'missing')
+  assert.equal(saleClaim.requestBasis.candidates[0].requirements.find(item => item.key === 'delivery').status, 'supported')
+  const [uncertain] = await verifyRequest({ request: '请求判令被告返还借款本金', provision: loan,
+    fact: { quote: '原告已经交付借款本金', verdict: 'pass', sources: [{ tier: 'l1', id: 'loan-contract', locator: '第1页' }] } })
+  assert.equal(uncertain.requestBasis.candidates[0].requirements.find(item => item.key === 'delivery').status, 'pending')
+})
+
+test('区分还款和免息抗辩，保留缺源与民事证明标准待核', async () => {
+  const paid = '答辩人已经偿还借款本金50000元。'
+  const waived = '原告曾口头同意免除剩余利息。'
+  const denied = '答辩人并未偿还借款。'
+  const unrelated = '原告称答辩人已经偿还借款。'
+  const result = await verifyDocument([paid, waived, denied, unrelated], [], { docKey: 'db' })
+  const defenses = result.filter(item => item.requestBasis?.purpose === 'defense')
+  assert.deepEqual(defenses.map(item => item.requestBasis.candidates[0].kind).sort(), ['repayment-defense', 'waiver-defense'])
+  for (const item of defenses) {
+    const [candidate] = item.requestBasis.candidates
+    assert.equal(candidate.authorityStatus, 'missing')
+    assert.equal(candidate.requirements[0].status, 'pending')
+    assert.equal(item.proofBurden[0].party, 'defendant')
+    assert.equal(item.proofBurden[0].basis.article, '民诉法解释第九十一条第二项')
+    assert.equal(item.proofBurden[0].standard.article, '民诉法解释第一百零八条')
+  }
+})
+
+test('侵权和合同效力请求分别提示待查要件并保留明确写出的主备位', async () => {
+  const injury = '被告实施侵害行为，造成原告人身损害。'
+  const result = await verifyDocument(['主位请求赔偿侵权损失。', '备位请求确认借款合同无效。', injury], [], { facts: [injury] })
+  const tables = result.filter(item => item.type === 'E-CLAIM').map(item => item.requestBasis)
+  assert.deepEqual(tables.map(table => table.order), ['primary', 'alternative'])
+  const [tort, invalidity] = tables.map(table => table.candidates[0])
+  assert.equal(tort.kind, 'tort')
+  assert.equal(tort.requirements.find(item => item.key === 'causation').status, 'missing')
+  assert.equal(invalidity.kind, 'invalid-contract')
+  assert.equal(invalidity.requirements.find(item => item.key === 'invalidity').status, 'missing')
+  const provision = { ...loan, article_number: '第一千一百六十五条',
+    text: '行为人因过错侵害他人民事权益造成损害的，应当承担侵权责任。' }
+  const dated = '2023年3月15日被告实施侵害行为，造成原告医疗费损失5000元。'
+  const checked = await verifyDocument(['请求赔偿侵权损失。', dated, cite(provision)], [provision], { facts: [dated] })
+  const claim = checked.find(item => item.type === 'E-CLAIM')
+  assert.equal(claim.requestBasis.candidates[0].authorityStatus, 'located')
+  assert.equal(claim.checks.B6.outcome, 'pending')
 })
 
 test('B4 跨段关联唯一请求和已核事实，保留所用事实声明的依赖', async () => {
@@ -435,6 +509,49 @@ test('B3 句号差异阻断审阅版与清洁版 Word 的共用导出入口', as
     URL.createObjectURL = oldCreateObjectURL
   }
 })
+
+test('明示节引按原文顺序核对，省略例外必须人工核验，错序或改字继续阻断', async () => {
+  const source = '请求可以支持。但是，超过法定期限的除外。人民法院应当审查。';
+  const document = { ...statute, articles: [{ ...article, plainText: source }] };
+  for (const caseItem of [
+    { phrase: '节引：“请求可以支持。……人民法院应当审查。”', outcome: 'pending' },
+    { phrase: '：“……人民法院应当审查。”', outcome: 'pending' },
+    { phrase: '：“人民法院应当审查。……请求可以支持。”', outcome: 'fail' },
+    { phrase: '：“请求必须支持。……人民法院应当审查。”', outcome: 'fail' },
+    { phrase: '要旨归纳：“请求必须支持。”', outcome: 'fail' },
+    { phrase: '要旨归纳：该条规定“请求必须支持。”', outcome: 'fail' },
+    { phrase: `：“${source}”及“伪造的规则。”`, outcome: 'fail' },
+    { phrase: '节引：“请求可以支持。……人民法院应当审查。”，并称“伪造的规则。”', outcome: 'fail' },
+  ]) {
+    const [result] = await verify([make('E-LAW', law)], `${law}${caseItem.phrase}`, [document]);
+    assert.equal(result.checks.B3.outcome, caseItem.outcome, caseItem.phrase);
+    assert.equal(result.sources[0].quote, source);
+    assert.ok(['pending', 'fail'].includes(result.verdict));
+  }
+});
+
+test('有已核买卖合同的单项欠款请求分别核对价款和逾期损失依据', async () => {
+  const request = '请求判令支付欠款及逾期付款损失。';
+  const contract = '2024年3月10日签订钢材购销合同，已交付货物，约定货款576000元，到期未支付货款。';
+  const breach = { ...sale, id: 'breach', article_number: '第五百七十七条',
+    text: '当事人一方不履行合同义务或者履行合同义务不符合约定的，应当承担继续履行、采取补救措施或者赔偿损失等违约责任。' };
+  const check = async (fact = contract, provisions = [sale, breach], facts = [fact], otherRequest) => {
+    const texts = [fact, request, otherRequest, ...provisions.map(cite)].filter(Boolean);
+    return (await verifyDocument(texts, provisions, { facts })).find(item => item.type === 'E-CLAIM' && item.quote === request);
+  };
+  const covered = await check();
+  assert.deepEqual(covered.requestBasis.candidates.map(item => item.kind), ['sale', 'breach']);
+  assert.equal(covered.checks.B6.outcome, 'pass');
+  const partial = await check(contract, [sale]);
+  assert.equal(partial.checks.B6.outcome, 'warn');
+  assert.deepEqual(partial.requestBasis.candidates.map(item => item.authorityStatus), ['located', 'missing']);
+  for (const uncertain of [
+    await check(contract, [sale, breach], []),
+    await check('另案' + contract),
+    await check('2024年3月10日签订借款合同。'),
+    await check(contract, [sale, breach], [contract], '请求判令返还借款本金。'),
+  ]) assert.deepEqual(uncertain.requestBasis.candidates, []);
+});
 
 test('可识别的旧法不被默认当现行，新法期失效与时点不明分开', async () => {
   const text = `2025年3月2日交付。${law}：“测试原文。”`

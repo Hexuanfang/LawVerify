@@ -12,7 +12,7 @@ import { applyConfidenceCalibration, readConfidenceCalibration } from './confide
 import { normalizeDocKey, profile } from './profile.js'
 import type { DeclarationEditAction, DeclarationReferenceEdit, DeclarationSource, VerificationAudit, VerificationResult } from './protocol.js'
 import { applyReviewAction, declarationReviewIsCurrent, prepareDirtyVerification, reviewActionSchema, verificationAuthorityKey } from './review-state.js'
-import { declarationEditRange, reviewedVerdict } from './review-status.js'
+import { declarationEditRange, requiresUpdatedVerification, reviewedVerdict } from './review-status.js'
 
 export function documentMaterialKey(workspace: WorkspaceState, caseId: string) {
   return linkageMaterialFingerprint(workspace.evidences.filter(item => item.caseId === caseId),
@@ -134,6 +134,7 @@ export function saveDeclarationReview(certificateId: string, paragraphId: string
     const document = workspace.certificates.find(item => item.id === certificateId)
     const result = document?.verification
     if (!document || !result) throw new AppError('当前文书需要先完成结构化核验。', 409, 'REVIEW_CONFLICT')
+    if (requiresUpdatedVerification(result, document.docKey)) throw new AppError('核验规则已更新，请先重新核验整份文书。', 409, 'REVIEW_CONFLICT')
     const actor = reviewActor(workspace)
     if (result.audit?.some(item => item.id === action.id && item.paragraphId === paragraphId)) {
       applyReviewAction(result, action.declarationId, action, actor)

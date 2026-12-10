@@ -3,10 +3,11 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { Document, Packer, Paragraph, TextRun } from 'docx'
+import { Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun } from 'docx'
+import { extractDeclarations } from '../src/intelligence/verification/extract.ts'
 import { env } from '../src/config/env.ts'
 
-const dataDir = fileURLToPath(new URL(`../../tmp/local-document-${randomUUID()}`, import.meta.url))
+const dataDir = fileURLToPath(new URL(`../../.work/local-document-${randomUUID()}`, import.meta.url))
 env.WORKSPACE_DATA_DIR = dataDir
 const { officeFormat, officePath, officeRoot, parseOfficeBytes } = await import('../src/office/files.ts')
 
@@ -45,6 +46,20 @@ test('本地导入文书后可保存正文并下载更新后的原格式文件',
       assert.equal((await parseOfficeBytes(Buffer.from(await download.arrayBuffer()), format)).text.trim(), '修改后的正文')
     }
     assert.equal((await readdir(officeRoot())).length, 12, '三个文书各应有两版文件和基线')
+    const rows = [['证据编号', '证据名称', '证据来源', '证明对象'], ['1', '借条', '原告提供', '借款合意']]
+      .map(row => new TableRow({ children: row.map(text => new TableCell({ children: [new Paragraph(text)] })) }))
+    const list = await Packer.toBuffer(new Document({ sections: [{ children: [new Table({ rows })] }] }))
+    const upload = new FormData()
+    upload.set('caseId', 'local-document-case')
+    upload.set('file', new Blob([list]), '卷内材料一.docx')
+    const response = await fetch(`${base}/documents/import`, { method: 'POST', body: upload })
+    assert.equal(response.status, 200)
+    const { certificate } = await response.json()
+    assert.equal(certificate.docKey, 'zj')
+    const { declarations } = extractDeclarations(certificate)
+    assert.deepEqual(declarations.map(item => [item.type, item.quote, item.location.row, item.location.column]), [
+      ['E-EVID', '借条', 2, 2], ['E-PURP', '借款合意', 2, 4],
+    ])
     const deletion = await fetch(`${base}/cases/local-document-case`, { method: 'DELETE' })
     assert.equal(deletion.status, 200)
     assert.deepEqual(await readdir(officeRoot()), [], '删除案件应回收历版文书副本和基线')

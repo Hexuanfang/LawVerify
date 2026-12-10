@@ -1,4 +1,5 @@
 export type DocKey = 'qs' | 'db' | 'zj' | 'zz' | 'dlc' | 'ss' | 'zs' | 'lsh' | 'flyj' | 'proc'
+export type DocumentClassification = { docKey?: DocKey; confidence: 'high' | 'medium' | 'low'; reason: string; candidates: DocKey[] }
 export type ElementType = 'E-SUBJ' | 'E-CLAIM' | 'E-FACT' | 'E-CALC' | 'E-EVID' | 'E-PURP' | 'E-LAW' | 'E-CASE' | 'E-FOCUS' | 'E-PROC' | 'E-CROSS' | 'E-ERR'
 export type CheckCode = `A${1 | 2 | 3 | 4 | 5}` | `B${1 | 2 | 3 | 4 | 5 | 6}` | `C${1 | 2 | 3 | 4 | 5 | 6 | 7}`
 export type VerificationVerdict = 'pass' | 'note' | 'warn' | 'miss' | 'fail' | 'pending'
@@ -10,6 +11,7 @@ export interface DeclarationLocation {
   paragraphId: string
   paragraphIndex: number
   sentenceIndex?: number
+  sentenceRange?: [number, number]
   start: number
   end: number
   row?: number
@@ -24,7 +26,24 @@ export interface DeclarationSource {
   quote?: string
   url?: string
   version?: string
+  page?: number
 }
+
+/** 每组用声明 sources 中的下标保存首选出处及可回查的原始定位。 */
+export type EvidencePack = {
+  primary?: number[]
+  corroborate: number[][]
+  conflict?: number[]
+  context: number[][]
+}
+
+export type ClaimAnchor = { quote: string; location: DeclarationLocation }
+export type CrossGroup = {
+  counterpart: ClaimAnchor
+  ourSide: ClaimAnchor
+  stance: 'deny' | 'admit' | 'partial' | 'silent' | 'reframe'
+}
+export type UnresolvedArgument = ClaimAnchor & { id: string; verdict: 'pending'; reason: string }
 
 export interface DocumentDiagnostic {
   code: 'A3'
@@ -70,6 +89,7 @@ export interface CaseVerification {
   detailOutcome: string
   checkedAt: string
   allowCitation: boolean
+  assertedStrict?: boolean
   name?: string
   court?: string
   judgmentDate?: string
@@ -87,15 +107,46 @@ export interface CaseVerification {
   documents?: Array<{ id: string; caseNumber: string; provider: string; url: string }>
 }
 
+export type ProofBurden = {
+  party: 'plaintiff' | 'defendant'
+  issue: string
+  basis: { article: string; version: string; url: string }
+  standard: { label: string; article: string; version: string; url: string }
+}
+
+export type RequestBasis = {
+  requestId: string
+  purpose: 'claim' | 'defense'
+  order?: 'primary' | 'alternative'
+  candidates: Array<{
+    kind: 'loan' | 'sale' | 'interest' | 'breach' | 'appeal' | 'tort' | 'invalid-contract' | 'repayment-defense' | 'waiver-defense'
+    label: string
+    authorityStatus: 'located' | 'pending' | 'missing'
+    authorities: Array<{ declarationId: string; source: DeclarationSource }>
+    requirements: Array<{
+      key: string
+      label: string
+      status: 'supported' | 'pending' | 'missing'
+      factIds: string[]
+      evidence: DeclarationSource[]
+      burden?: ProofBurden
+    }>
+  }>
+}
+
 export interface Declaration {
   id: string
   type: ElementType
   quote: string
   location: DeclarationLocation
+  relatedLocations?: DeclarationLocation[]
   factKinds?: FactKind[]
+  crossGroup?: CrossGroup
+  embeddedLaws?: Array<ClaimAnchor & { lawTitle?: string }>
   verdict: VerificationVerdict
   checks: Partial<Record<CheckCode, { outcome: CheckOutcome; reason: string }>>
   sources: DeclarationSource[]
+  evidencePack?: EvidencePack
   reason: string
   conf: number | null
   confidenceCalibration?: {
@@ -113,6 +164,8 @@ export interface Declaration {
   verifiedText?: string
   verifiedSources?: DeclarationSource[]
   calculation?: VerificationCalculation
+  requestBasis?: RequestBasis
+  proofBurden?: ProofBurden[]
   review?: DeclarationReview
 }
 
@@ -164,6 +217,7 @@ export interface VerificationResult {
   inputKey: string
   docKey?: DocKey
   classificationRequired: boolean
+  unresolvedUnits?: UnresolvedArgument[]
   declarations: Declaration[]
   skippedMaterials?: SkippedVerificationMaterial[]
   documentDiagnostics?: DocumentDiagnostic[]

@@ -1,5 +1,6 @@
 import { setImmediate } from 'node:timers/promises'
 import { buildEvidenceChunkIndex, buildEvidenceChunks, rankEvidenceChunks, type EvidenceChunk } from './evidence-retrieval.js'
+import { paymentReferences } from './payment-evidence.js'
 
 type EvidenceExcerpt = { locator: string; text: string }
 type EvidenceDocument = { id: string; number: string; name: string; fragments: EvidenceExcerpt[] }
@@ -35,6 +36,7 @@ function extractFields(text: string) {
       .map(match => match.slice(1).map(Number).join('-'))),
     amounts: new Set([...normalized.matchAll(/([+-]?\d+(?:\.\d+)?)(万|千)?元/gu)]
       .map(([, value, unit]) => normalizeAmount(value, unit))),
+    paymentReferences: paymentReferences(text),
   }
 }
 
@@ -55,6 +57,7 @@ function fieldMatch(query: Fields, candidate: Fields) {
   const hasOverlap = (left: Set<string>, right: Set<string>) => [...left].some(value => right.has(value))
   return (hasOverlap(query.amounts, candidate.amounts) ? 0.008 : 0)
     + (hasOverlap(query.dates, candidate.dates) ? 0.008 : 0)
+    + (hasOverlap(query.paymentReferences, candidate.paymentReferences) ? 1 / RANK_FUSION_CONSTANT + 0.024 : 0)
 }
 
 function takeDistinct<T>(lists: T[][], limit: number) {

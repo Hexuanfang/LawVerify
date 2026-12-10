@@ -2,6 +2,7 @@ import { openArrayBuffer } from 'mammoth/lib/zipfile.js'
 import { parseFromString, type XmlNode } from 'mammoth/lib/xml/xmldom.js'
 import type { CertificateParagraph } from '../domain.js'
 import { AppError } from '../core/app-error.js'
+import { evidenceNameHeader, evidencePurposeHeader } from '../intelligence/verification/evidence-table.js'
 import type { EvidenceCell } from '../intelligence/verification/protocol.js'
 
 type Block = Pick<CertificateParagraph, 'id' | 'text' | 'richText'>
@@ -54,8 +55,8 @@ export async function readOfficeDocxBlocks(bytes: Buffer, preserveTableCells = f
     if (!rows.length || rows.some(row => row.length !== rows[0].length) || ['gridSpan', 'vMerge', 'tbl'].some(name => table.getElementsByTagNameNS(wordNamespace, name).length)) continue
     const cells = rows.map(row => row.map(cell => children(cell, 'p')))
     const header = cells[0].map(parts => parts.map(paragraphText).join(''))
-    const evidence = header.findIndex(label => /^(?:证据(?:名称|材料)?|材料名称)$/u.test(label))
-    const purpose = header.findIndex(label => /^(?:证明目的|拟证明事实|证明内容)$/u.test(label))
+    const evidence = header.findIndex(label => evidenceNameHeader.test(label))
+    const purpose = header.findIndex(label => evidencePurposeHeader.test(label))
     if (evidence < 0 || purpose < 0) continue
     for (const [row, values] of cells.entries()) for (const [column, parts] of values.entries()) {
       for (const part of parts) cellByParagraph.set(part, { row: row + 1, column: column + 1,

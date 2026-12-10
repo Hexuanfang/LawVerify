@@ -3,12 +3,15 @@ import { matchesFilter, STATUS_NAMES, type ReviewElement } from './model.ts'
 
 type ReviewState = { elements: ReviewElement[]; selected: string; filter: string }
 export type ReviewTargetBlock = { blockId: string; text: string; offset?: number; separator?: string }
+export type ClaimLocatorTarget = 'counterpart' | 'ourSide' | number
 type Highlight = {
   layer: SuperDocVisualHandle
   targets: TextAddress[]
   title: string
   className: string
   hit: boolean
+  anchors?: Partial<Record<'counterpart' | 'ourSide', TextAddress>>
+  related: (TextAddress | undefined)[]
 }
 
 export function reviewTextTargets(original: string, quote: string, start: number, end: number,
@@ -60,8 +63,12 @@ export function createReviewHighlights(editor: SuperDoc, onClick: (id: string) =
       for (const element of review.elements) {
         const blocks = paragraphs.get(element.paragraphId)
         if (!blocks) continue
-        const targets = reviewTextTargets(element.original.text, element.quote, element.start, element.end, blocks)
-        if (!targets.length) continue
+        const primary = reviewTextTargets(element.original.text, element.quote, element.start, element.end, blocks)
+        if (!primary.length) continue
+        const related = (element.relatedAnchors ?? []).map(({ original, quote, location }) => reviewTextTargets(
+          original, quote, location.start, location.end, paragraphs.get(location.paragraphId) ?? [],
+        ))
+        const targets = [...primary, ...related.flat()]
         visible.add(element.id)
         const hit = matchesFilter(element.verdict, review.filter)
         const selected = review.selected === element.id
@@ -75,7 +82,13 @@ export function createReviewHighlights(editor: SuperDoc, onClick: (id: string) =
             const old = previous.targets[index]
             return old.blockId === target.blockId && old.range.start === target.range.start && old.range.end === target.range.end
           })
-        highlights.set(element.id, { layer, targets, title, className, hit })
+        const group = element.declaration?.crossGroup
+        const anchors: Highlight['anchors'] = {}
+        if (group) for (const side of ['counterpart', 'ourSide'] as const) {
+          const { quote, location } = group[side]
+          anchors[side] = reviewTextTargets(element.original.text, quote, location.start, location.end, blocks)[0]
+        }
+        highlights.set(element.id, { layer, targets, title, className, hit, anchors, related: related.map(targets => targets[0]) })
         if (!unchanged) layer.replace(targets.map(target => ({ target, className: `${className} ${layer.id}` })))
       }
       for (const [id, highlight] of highlights) {
@@ -86,8 +99,9 @@ export function createReviewHighlights(editor: SuperDoc, onClick: (id: string) =
         highlights.delete(id)
       }
     },
-    async locate(id: string) {
-      const target = highlights.get(id)?.targets[0]
+    async locate(id: string, side?: ClaimLocatorTarget) {
+      const highlight = highlights.get(id)
+      const target = typeof side === 'number' ? highlight?.related[side] : side ? highlight?.anchors?.[side] : highlight?.targets[0]
       if (target) await viewport.scrollIntoView({ target, block: 'center', behavior: 'instant' })
     },
     dispose() {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const prototypePath = 'docs/lawverify-视觉交付/src/data/cases.js';
-const prototypeUrl = new URL(`../../../${prototypePath}`, import.meta.url);
+const prototypeUrl = new URL('./fixtures/seed/prototype-cases.mjs', import.meta.url);
 const output = new URL('./fixtures/seed/', import.meta.url);
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length && args[0] !== '--check')) {

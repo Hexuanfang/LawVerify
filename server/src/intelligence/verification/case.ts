@@ -4,6 +4,7 @@ import { articleIndex, extractStatuteCitations, hasCaseNumberFormat, normalizeCa
 import type { CaseVerification, CheckCode, CheckOutcome, Declaration, DeclarationSource } from './protocol.js'
 import { assessCaseContext, caseText } from './case-context.js'
 import { calendarDay } from './statute-effect.js'
+import { statuteCitationText } from './extract.js'
 
 type CaseAdapter = ReturnType<typeof createLegalCaseAdapter>
 type CaseLookup = { queryOutcome: string; result: CaseDetailResult; alternatives?: CaseVerification['documents'] }
@@ -152,7 +153,8 @@ function reviewedRelations(item: CaseDetail): CaseVerification['relatedCases'] {
     ...(related.relation === 'prior' && correction && { correction }) }))
 }
 
-function checkCase(declaration: Declaration, paragraph: string, declarations: Declaration[], docKey: string | undefined, lookup: CaseLookup | undefined) {
+function checkCase(declaration: Declaration, paragraphs: Map<string, string>, declarations: Declaration[], docKey: string | undefined, lookup: CaseLookup | undefined) {
+  const paragraph = paragraphs.get(declaration.location.paragraphId) ?? ''
   const checks = { ...declaration.checks }
   const set = (code: CheckCode, outcome: CheckOutcome, reason: string) => { checks[code] = { outcome, reason } }
   const sources: DeclarationSource[] = []
@@ -204,7 +206,8 @@ function checkCase(declaration: Declaration, paragraph: string, declarations: De
   const unmatchedStatutes = new Set(referenced)
   const lawDependencies = declarations.flatMap(other => {
     if (other.type !== 'E-LAW') return []
-    const matching = statuteKeys(other.quote).filter(key => referenced.has(key))
+    const citedText = statuteCitationText(other.quote, paragraphs.get(other.location.paragraphId) ?? '', other.location.start)
+    const matching = statuteKeys(citedText).filter(key => referenced.has(key))
     for (const key of matching) unmatchedStatutes.delete(key)
     return matching.length ? [{ id: other.id, check: 'C6' as const }] : []
   })
@@ -222,13 +225,21 @@ function checkCase(declaration: Declaration, paragraph: string, declarations: De
   const located = !!passage?.locator && !!passage.text
   set('C2', !item.court || date === undefined ? 'miss' : located ? 'pass' : 'warn', located && item.court && date !== undefined
     ? '法院、裁判日期及原文位置可回查。' : '法院、裁判日期或精确原文位置未齐。')
-  const assertedStrict = /严格命中/u.test(`${prefix}${phrase}`)
-  const matched = context.matched
-  set('C3', matched >= 3 ? 'pass' : matched === 2 ? 'warn' : assertedStrict && context.comparable >= 3 ? 'fail' : 'pending',
-    `匹配 ${matched} 项，可比对 ${context.comparable} 项。${context.accuracyReason}`)
+  const following = paragraph.slice(declaration.location.end + tail.length)
+    .match(/^[。；！？\n]\s*((?:前述|上述|以上|该)(?:案件|案例|裁判|判决|案)[^。；！？\n]*)/u)?.[1] ?? ''
+  const matchDescription = `${prefix} ${phrase} ${following}`.replace(/(?:不能|不可|不宜|未能)(?:认定|视为|构成)?(?:为)?严格命中|(?:并非|不是|不属于|非|未)严格命中/gu, '')
+  const assertedStrict = /严格命中/u.test(matchDescription)
+  if (assertedStrict) verification.assertedStrict = true
+  const { matched, comparable, relationScore } = context
+  const relationReason = relationScore === 1 ? '法律关系一致。' : relationScore === 0 ? '法律关系不一致，最多作近似类比。' : '法律关系尚待核实。'
+  const accuracy = relationScore === 0 ? (assertedStrict ? 'fail' : 'warn')
+    : assertedStrict && comparable >= 3 && matched < 3 ? 'fail'
+      : matched >= 3 && relationScore === 1 ? 'pass' : matched >= 2 && !assertedStrict ? 'warn' : 'pending'
+  set('C3', accuracy, `匹配 ${matched} 项，可比对 ${comparable} 项。${relationReason}${context.accuracyReason}`)
   const estimated = context.similarity
   const match = estimated?.match === 'strict' && (matched < 3 || item.relies_on_repealed_law) ? 'analogous' : estimated?.match
-  if (match) set('C4', match === 'irrelevant' || (assertedStrict && match !== 'strict') ? 'fail' : match === 'strict' ? 'pass' : 'warn',
+  if (assertedStrict && relationScore === undefined && match !== 'irrelevant') set('C4', 'pending', '法律关系尚未核实，不能按严格命中使用。')
+  else if (match) set('C4', match === 'irrelevant' || (assertedStrict && match !== 'strict') ? 'fail' : match === 'strict' ? 'pass' : 'warn',
     match === 'irrelevant' ? '相关性低于 0.50，当前案例不适合作正文依据。' : match === 'strict' ? '五维相关性及准确性满足严格命中条件。'
       : assertedStrict ? '详情仅支持近似类比，正文将其称为严格命中。' : '现有要素只支持近似类比。')
 
@@ -356,7 +367,7 @@ export async function verifyCaseDeclarations(certificate: CaseCertificate, decla
     signal?.throwIfAborted()
     if (frozen?.has(declaration.id)) return declaration
     const lookup = hasCaseNumberFormat(normalizeCaseNumber(declaration.quote)) ? await lookupCase(declaration.quote) : undefined
-    const checked = checkCase(declaration, paragraphs.get(declaration.location.paragraphId) ?? '', declarations, certificate.docKey, lookup)
+    const checked = checkCase(declaration, paragraphs, declarations, certificate.docKey, lookup)
     return reviewLaterCases(checked, lookupCase)
   }
   const cases: Declaration[] = []

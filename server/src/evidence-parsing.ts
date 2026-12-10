@@ -20,7 +20,7 @@ const admission = createSemaphore(8)
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const now = () => new Date().toISOString()
 
-export function supportsMineru(evidence: Evidence) {
+export function supportsLocalParsing(evidence: Evidence) {
   const supported = supportsDocumentParsing(evidence.fileName, evidence.sourceMimeType)
   return supported && Boolean(evidence.storageKey || evidence.sourceDataUrl || evidence.previewDataUrl)
 }
@@ -141,7 +141,7 @@ async function performParsing(evidenceId: string, options: EvidenceParsingOption
   const captured = await runExclusiveWorkspaceMutation(async () => {
     const workspace = await readWorkspace()
     const evidence = workspace.evidences.find(item => item.id === evidenceId)
-    if (!evidence || !supportsMineru(evidence)) return { evidence, run: false }
+    if (!evidence || !supportsLocalParsing(evidence)) return { evidence, run: false }
     if (!options.force && evidence.parsing?.sourceKey === sourceKey(evidence)) {
       if (['review_required', 'failed'].includes(evidence.parsing.status)) return { evidence, run: false }
       if (evidence.parsing.status === 'ready' && (evidence.parsing.reviewedAt || await readArtifact(evidence))) return { evidence, run: false }

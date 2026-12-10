@@ -9,7 +9,7 @@ import { applyDeclarationDependencies } from '../intelligence/verification/depen
 import { verifyEvidence } from '../intelligence/verification/evidence.js'
 import { extractDeclarations } from '../intelligence/verification/extract.js'
 import { normalizeDocKey, profile } from '../intelligence/verification/profile.js'
-import { invalidateVerification } from '../intelligence/verification/review-state.js'
+import { invalidateVerification, relocateClaim } from '../intelligence/verification/review-state.js'
 import type { CheckCode, Declaration, DeclarationLocation, VerificationResult } from '../intelligence/verification/protocol.js'
 import { verifyLegalDeclarations } from '../intelligence/verification/legal.js'
 
@@ -70,7 +70,14 @@ function reanchor(item: Declaration, before: CertificateParagraph, after: Certif
     return { ...item.location, paragraphIndex }
   }
   // 法条时点、案例上下文和表格定位可能依赖同段其他内容。
-  if (item.type === 'E-LAW' || item.type === 'E-CASE' || item.location.row !== undefined) return undefined
+  if (item.type === 'E-LAW' || item.type === 'E-CASE' || item.embeddedLaws?.length || item.location.row !== undefined) return undefined
+  if (item.location.sentenceRange) {
+    const moved = relocateClaim(item, before.text, after.text, paragraphIndex)
+    if (!moved?.location.sentenceRange) return undefined
+    const readRange = (paragraph: CertificateParagraph, [first, last]: [number, number]) =>
+      getLinkageSentences(paragraph.text).slice(first, last + 1).map(sentence => sourcesForSentence(paragraph, sentence.sentenceIndex, sentence.sentenceText))
+    return isDeepStrictEqual(readRange(before, item.location.sentenceRange), readRange(after, moved.location.sentenceRange)) ? moved.location : undefined
+  }
   const oldSentences = sentenceSpans(before)
   const original = oldSentences.find(sentence => start >= sentence.start && end <= sentence.end)
   if (!original || oldSentences.filter(sentence => sentence.sentenceText === original.sentenceText).length !== 1) return undefined
@@ -126,11 +133,17 @@ export function markAssistantVerificationPending(certificate: Certificate, parag
   const oldToNew = new Map<string, string>()
   const merged = extracted.declarations.map(item => {
     const old = retained.get(anchorKey(item.type, item.location))
-    if (hasCurrentBaseline && old?.quote === item.quote) {
-      oldToNew.set(old.id, item.id)
-      return { ...old, id: item.id }
-    }
     const targeted = item.location.paragraphId === paragraphId
+      || item.relatedLocations?.some(location => location.paragraphId === paragraphId)
+      || old?.relatedLocations?.some(location => location.paragraphId === paragraphId)
+    const editedOccurrence = targeted && Boolean(old?.relatedLocations?.length || item.relatedLocations?.length)
+      && (!previous || prior.get(paragraphId)?.text !== target.text)
+    if (hasCurrentBaseline && old?.quote === item.quote && !editedOccurrence
+      && (!item.relatedLocations?.length || old.aiOrigin === item.aiOrigin)
+      && isDeepStrictEqual(old.relatedLocations, item.relatedLocations)) {
+      oldToNew.set(old.id, item.id)
+      return { ...old, id: item.id, crossGroup: item.crossGroup, embeddedLaws: item.embeddedLaws }
+    }
     if (targeted || hasCurrentBaseline) dirty.add(item.id)
     if (!targeted) return item
     return { ...item, reason: rewriteReason, checks: Object.fromEntries(Object.keys(item.checks).map(code => [code, { outcome: 'pending', reason: rewriteReason }])) }
@@ -181,7 +194,7 @@ export function markAssistantVerificationPending(certificate: Certificate, parag
   return { hasCurrentBaseline, dirtyIds: [...dirty], editedParagraphIds: [paragraphId], verification: {
     ...review, dirty: dirtyState,
     version: 1, profileVersion: profile.version, inputKey, docKey: extracted.docKey,
-    classificationRequired: extracted.classificationRequired, declarations,
+    classificationRequired: extracted.classificationRequired, unresolvedUnits: extracted.unresolvedUnits, declarations,
   } }
 }
 
@@ -195,9 +208,10 @@ export async function recheckAssistantDeclarations(certificate: Certificate, mar
   const evidence = verifyEvidence(doc, verification.declarations, workspace, dirty)
   let declarations = evidence.declarations
 
-  const lawParagraphs = new Set(declarations.filter(item => dirty.has(item.id) && item.type === 'E-LAW').map(item => item.location.paragraphId))
+  const lawParagraphs = new Set(declarations.filter(item => dirty.has(item.id) && (item.type === 'E-LAW' || item.embeddedLaws?.length))
+    .map(item => item.location.paragraphId))
   const lawContext = declarations.filter(item => item.type !== 'E-CASE'
-    && (item.type !== 'E-LAW' || dirty.has(item.id) || !lawParagraphs.has(item.location.paragraphId)))
+    && ((item.type !== 'E-LAW' && !item.embeddedLaws?.length) || dirty.has(item.id) || !lawParagraphs.has(item.location.paragraphId)))
   const laws = await verifyLegalDeclarations({ docKey: doc.docKey, paragraphs: doc.paragraphs.filter(item => lawParagraphs.has(item.id)) },
     lawContext, workspace, statuteAdapter, signal, officialStatuteAdapter)
   const byLaw = new Map(laws.map(item => [item.id, item]))

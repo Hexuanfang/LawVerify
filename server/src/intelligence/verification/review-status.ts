@@ -1,8 +1,15 @@
-import type { Declaration, VerificationVerdict } from './protocol.js'
+import type { Declaration, VerificationResult, VerificationVerdict } from './protocol.js'
+
+export function requiresUpdatedVerification(verification?: VerificationResult, docKey?: string) {
+  if (!verification || !['1.2.0', '1.3.0'].includes(verification.profileVersion)) return false
+  return ['ss', 'proc', 'cx'].includes(docKey ?? verification.docKey ?? '') || verification.declarations.some(item =>
+    item.type === 'E-CASE' || ((item.type === 'E-LAW' || item.embeddedLaws?.length) && item.checks?.B3))
+}
 
 export function mayConfirmDeclaration(item: Declaration) {
   if (item.verdict === 'fail' || item.verdict === 'miss'
     || Object.values(item.checks).some(check => check.outcome === 'fail' || check.outcome === 'miss')) return false
+  if (item.caseVerification?.assertedStrict && (item.caseVerification.match !== 'strict' || item.checks.C6?.outcome !== 'pass')) return false
   const tier = item.type === 'E-LAW' ? 'l2' : item.type === 'E-CASE' ? 'l3' : 'l1'
   return item.sources.some(source => source.tier === tier && source.quote?.trim() && source.locator?.trim())
 }
@@ -15,7 +22,7 @@ export function reviewedVerdict(item: Declaration): VerificationVerdict {
 }
 
 export function quotedStatuteText(value: string) {
-  return /^\s*(?:[：:,，]|规定|载明|指出|判决|裁定)*\s*[“‘「"]([^”’」"]+)[”’」"]/u.exec(value)
+  return /^(?:\s*(?:[：:,，]|规定|载明|指出|判决|裁定|[（(]?节引[）)]?))*\s*[“‘「"]([^”’」"]+)[”’」"]/u.exec(value)
 }
 
 export function declarationEditRange(text: string, item: Declaration, action: 'adopt' | 'delete') {

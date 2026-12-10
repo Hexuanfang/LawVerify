@@ -23,9 +23,17 @@ export const declarationEditSchema = reviewActionSchema.pick({ id: true, declara
 export const declarationReferenceSchema = declarationEditSchema.omit({ type: true })
   .extend({ sourceIds: z.array(z.string().uuid()).max(500) })
 
+export function verificationAuthorityScope(declarations: Declaration[]) {
+  return {
+    usesStatutes: declarations.some(item => item.type === 'E-LAW' || item.embeddedLaws?.length),
+    usesCases: declarations.some(item => item.type === 'E-CASE'),
+  }
+}
+
 export function verificationAuthorityKey(workspace: Pick<WorkspaceState, 'knowledgeStatutes' | 'knowledgeCases'>, declarations: Declaration[]) {
-  const statutes = declarations.some(item => item.type === 'E-LAW') ? workspace.knowledgeStatutes : []
-  const cases = declarations.some(item => item.type === 'E-CASE') ? workspace.knowledgeCases : []
+  const { usesStatutes, usesCases } = verificationAuthorityScope(declarations)
+  const statutes = usesStatutes ? workspace.knowledgeStatutes : []
+  const cases = usesCases ? workspace.knowledgeCases : []
   return createHash('sha256').update(JSON.stringify([statutes, cases])).digest('hex')
 }
 
@@ -35,7 +43,7 @@ export function declarationReviewIsCurrent(paragraph: CertificateParagraph, decl
 }
 
 export function confirmedDeclarationsForFullRecheck(certificate: Certificate, workspace: Pick<WorkspaceState, 'knowledgeCases' | 'knowledgeStatutes'>,
-  profileVersion: string, inputKey: string, materialVersion: string) {
+  profileVersion: string, inputKey: string, materialVersion: string, extracted?: Declaration[]) {
   const previous = certificate.verification
   if (!previous || previous.profileVersion !== profileVersion || previous.docKey !== certificate.docKey
     || previous.inputKey !== inputKey || certificate.linkageInputKey !== inputKey
@@ -46,9 +54,28 @@ export function confirmedDeclarationsForFullRecheck(certificate: Certificate, wo
   const dirtyParagraphs = new Set(previous.dirty?.paragraphIds)
   const dirty = new Set(previous.dirty?.declarationIds)
   const known = new Set(previous.declarations.map(item => item.id))
+  const fresh = extracted && new Map(extracted.map(item => [item.id, item]))
+  const groupedLocations = new Map<string, Declaration['location'][]>()
+  for (const item of extracted ?? []) {
+    if (!item.relatedLocations?.length) continue
+    for (const location of [item.location, ...item.relatedLocations]) {
+      const key = `${item.type}:${location.paragraphId}`
+      const locations = groupedLocations.get(key) ?? []
+      locations.push(location)
+      groupedLocations.set(key, locations)
+    }
+  }
   for (const declaration of previous.declarations) {
     const paragraph = paragraphs.get(declaration.location.paragraphId)
+    const next = fresh?.get(declaration.id)
+    const { paragraphId, start, end } = declaration.location
+    const folded = !next && groupedLocations.get(`${declaration.type}:${paragraphId}`)
+      ?.some(location => start < location.end && location.start < end)
     if (!paragraph || dirtyParagraphs.has(paragraph.item.id) || !declarationReviewIsCurrent(paragraph.item, declaration)
+      || folded
+      || declaration.relatedLocations?.some(location => !paragraphs.has(location.paragraphId) || dirtyParagraphs.has(location.paragraphId))
+      || (fresh && (declaration.relatedLocations?.length || next?.relatedLocations?.length)
+        && (!isDeepStrictEqual(declaration.relatedLocations, next?.relatedLocations) || declaration.aiOrigin !== next?.aiOrigin))
       || declaration.dependencies?.some(edge => !known.has(edge.id))) dirty.add(declaration.id)
   }
   const affected = dependentDeclarationIds(previous.declarations, dirty)
@@ -130,7 +157,8 @@ export function applyReviewAction(result: VerificationResult, declarationId: str
 function comparableBasis(item: Declaration) {
   const { paragraphId, start, end, row, column } = item.location
   const outcomes = Object.entries(item.checks).map(([code, check]) => [code, check.outcome]).sort()
-  return [item.type, item.quote, paragraphId, start, end, row, column, item.sources, item.dependencies,
+  return [item.type, item.quote, paragraphId, start, end, row, column, item.relatedLocations, item.aiOrigin, item.crossGroup, item.embeddedLaws,
+    item.sources, item.dependencies, item.requestBasis, item.proofBurden,
     item.statuteVerification?.applicability, item.caseVerification?.effect, item.caseVerification?.match, item.verdict, outcomes]
 }
 
@@ -154,14 +182,21 @@ export function carryDeclarationReviews(previous: VerificationResult | undefined
 function relevantSources(paragraph: CertificateParagraph, sentenceIndex?: number, bindings?: Record<string, string>, declarationId?: string) {
   const links = paragraph.links?.length ? paragraph.links : paragraph.link ? [paragraph.link] : []
   return [...links, ...(paragraph.references ?? [])]
-    .filter(source => sentenceIndex === undefined || source.sentenceIndex === undefined || source.sentenceIndex === sentenceIndex)
+    .filter(source => source.propositionId && declarationId ? source.propositionId === declarationId
+      : sentenceIndex === undefined || source.sentenceIndex === undefined || source.sentenceIndex === sentenceIndex)
     .filter(source => !declarationId || !source.id || !bindings?.[source.id] || bindings[source.id] === declarationId)
-    .map(({ sentenceIndex: _index, sentenceText: _text, ...source }) => source)
+    .map(({ sentenceIndex: _index, sentenceText: _text, propositionId: _propositionId, ...source }) => source)
 }
 
 function reanchor(item: Declaration, before: CertificateParagraph, after: CertificateParagraph, paragraphIndex: number, certificateId: string) {
   const { start, end, sentenceIndex, row, column } = item.location
   if (!declarationReviewIsCurrent(before, item) || ((row !== undefined || column !== undefined) && before.richText !== after.richText)) return undefined
+  if (item.location.sentenceRange || item.crossGroup || item.embeddedLaws?.length) {
+    const relocated = relocateClaim(item, before.text, after.text, paragraphIndex)
+    if (!relocated) return undefined
+    const { start: nextStart, end: nextEnd } = relocated.location
+    return { ...relocated, id: nextStart === start ? item.id : `${certificateId}:${after.id}:${nextStart}:${nextEnd}:${item.type}` }
+  }
   if (before.text === after.text) return { ...item, location: { ...item.location, paragraphIndex } }
   if (sentenceIndex === undefined) return undefined
   const old = getLinkageSentences(before.text)
@@ -193,13 +228,39 @@ function nearbyUnchangedDeclarations(items: Declaration[], before: string, after
   })
   return items.flatMap(item => {
     const { start, end } = item.location
-    const shift = end <= prefix ? 0 : start >= before.length - suffix ? after.length - before.length : undefined
+    const related = [item.crossGroup?.counterpart, item.crossGroup?.ourSide, ...(item.embeddedLaws ?? [])]
+      .flatMap(anchor => anchor?.location.paragraphId === item.location.paragraphId ? [anchor.location] : [])
+    const first = Math.min(start, ...related.map(location => location.start))
+    const last = Math.max(end, ...related.map(location => location.end))
+    const shift = last <= prefix ? 0 : first >= before.length - suffix ? after.length - before.length : undefined
     if (shift === undefined || before.slice(start, end) !== item.quote || after.slice(start + shift, end + shift) !== item.quote) return []
     if (before.indexOf(item.quote) !== start || before.indexOf(item.quote, start + 1) !== -1
       || after.indexOf(item.quote) !== start + shift || after.indexOf(item.quote, start + shift + 1) !== -1) return []
-    const sentence = spans.find(span => span.start <= start + shift && span.end >= end + shift)
-    return sentence ? [{ item, start: start + shift, end: end + shift, sentence }] : []
+    const sentence = spans.find(span => span.start <= start + shift && span.end > start + shift)
+    const lastSentence = spans.find(span => span.start < end + shift && span.end >= end + shift)
+    if (!sentence || !lastSentence || (lastSentence.sentenceIndex - sentence.sentenceIndex
+      !== (item.location.sentenceRange ? item.location.sentenceRange[1] - item.location.sentenceRange[0] : 0))) return []
+    return [{ item, start: start + shift, end: end + shift, sentence, lastSentence }]
   })
+}
+
+export function relocateClaim(item: Declaration, before: string, after: string, paragraphIndex: number): Declaration | undefined {
+  const [anchor] = nearbyUnchangedDeclarations([item], before, after)
+  if (!anchor) return undefined
+  const shift = anchor.start - item.location.start
+  const sentenceShift = anchor.sentence.sentenceIndex - (item.location.sentenceIndex ?? anchor.sentence.sentenceIndex)
+  const locate = (location: Declaration['location']): Declaration['location'] => ({ ...location,
+    paragraphIndex, start: location.start + shift, end: location.end + shift,
+    sentenceIndex: location.sentenceIndex === undefined ? undefined : location.sentenceIndex + sentenceShift,
+    sentenceRange: location.sentenceRange ? [location.sentenceRange[0] + sentenceShift, location.sentenceRange[1] + sentenceShift] : undefined,
+  })
+  return { ...item, location: locate(item.location),
+    ...(item.crossGroup && { crossGroup: { ...item.crossGroup,
+      counterpart: { ...item.crossGroup.counterpart, location: locate(item.crossGroup.counterpart.location) },
+      ourSide: { ...item.crossGroup.ourSide, location: locate(item.crossGroup.ourSide.location) },
+    } }),
+    ...(item.embeddedLaws && { embeddedLaws: item.embeddedLaws.map(law => ({ ...law, location: locate(law.location) })) }),
+  }
 }
 
 export function preserveScopedReferences(before: Certificate, next: Certificate) {
@@ -212,18 +273,20 @@ export function preserveScopedReferences(before: Certificate, next: Certificate)
     if (!original || original.text === paragraph.text) return paragraph
     const anchors = new Map(nearbyUnchangedDeclarations(verification.declarations.filter(item => item.location.paragraphId === paragraph.id),
       original.text, paragraph.text).map(item => [item.item.id, item]))
-    const retain = <T extends { id?: string; sentenceIndex?: number; sentenceText?: string }>(old: T[], current: T[]) => {
+    const retain = <T extends { id?: string; sentenceIndex?: number; sentenceText?: string; propositionId?: string }>(old: T[], current: T[]) => {
       const retained = [...current]
       for (const source of old) {
         const id = source.id && bindings[source.id]
         const anchor = id && anchors.get(id)
         if (!source.id || !anchor) continue
-        const located = { ...source, sentenceIndex: anchor.sentence.sentenceIndex, sentenceText: anchor.sentence.sentenceText }
+        const nextId = anchor.start === anchor.item.location.start ? anchor.item.id
+          : `${next.id}:${paragraph.id}:${anchor.start}:${anchor.end}:${anchor.item.type}`
+        const located = { ...source, sentenceIndex: anchor.sentence.sentenceIndex, sentenceText: anchor.sentence.sentenceText,
+          ...(source.propositionId ? { propositionId: nextId } : {}) }
         const currentIndex = retained.findIndex(item => item.id === source.id)
         if (currentIndex < 0) retained.push(located)
         else retained[currentIndex] = located
-        bindings[source.id] = anchor.start === anchor.item.location.start ? anchor.item.id
-          : `${next.id}:${paragraph.id}:${anchor.start}:${anchor.end}:${anchor.item.type}`
+        bindings[source.id] = nextId
       }
       return retained
     }
@@ -251,7 +314,8 @@ export function invalidateVerification(before: Certificate, after: Certificate, 
   const paragraphIds = new Set(result.dirty?.paragraphIds)
   for (const { item, index } of nextParagraphs.values()) {
     const old = oldParagraphs.get(item.id)
-    if (!old || old.text !== item.text || before.paragraphs[index]?.id !== item.id || !isDeepStrictEqual(relevantSources(old), relevantSources(item))) paragraphIds.add(item.id)
+    if (!old || old.text !== item.text || old.aiOrigin !== item.aiOrigin || before.paragraphs[index]?.id !== item.id
+      || !isDeepStrictEqual(relevantSources(old), relevantSources(item))) paragraphIds.add(item.id)
     if (old && old.text !== item.text) for (const anchor of nearbyUnchangedDeclarations(byParagraph.get(item.id) ?? [], old.text, item.text)) matched.set(anchor.item.id, anchor)
   }
   const idMap = new Map<string, string>()
@@ -271,7 +335,15 @@ export function invalidateVerification(before: Certificate, after: Certificate, 
       anchored = { ...item, id, location: { ...item.location, start, end, paragraphIndex: entry.index, sentenceIndex: sentence.sentenceIndex } }
     }
     idMap.set(item.id, anchored.id)
-    if ((old.text !== entry.item.text && (item.type === 'E-LAW' || item.type === 'E-CASE'))
+    if (item.relatedLocations?.length) {
+      const retained = item.relatedLocations.filter(location =>
+        nextParagraphs.has(location.paragraphId) && !paragraphIds.has(location.paragraphId))
+      if (retained.length !== item.relatedLocations.length) {
+        changed.add(item.id)
+        anchored = { ...anchored, relatedLocations: retained.length ? retained : undefined }
+      }
+    }
+    if ((old.text !== entry.item.text && (item.type === 'E-LAW' || item.type === 'E-CASE' || item.embeddedLaws?.length))
       || !isDeepStrictEqual(relevantSources(old, item.location.sentenceIndex, result.manualReferences, item.id),
       relevantSources(entry.item, anchored.location.sentenceIndex, bindings, item.id))) changed.add(item.id)
     return anchored
@@ -296,7 +368,7 @@ export function reopenAuthorityContext(declarations: Declaration[], changed: Dec
   const legalBasisChanged = changed.some(item => ['E-FACT', 'E-LAW', 'E-CLAIM'].includes(item.type))
   const caseContextChanged = changed.filter(item => ['E-FACT', 'E-LAW', 'E-CLAIM', 'E-FOCUS', 'E-PROC'].includes(item.type))
   for (const item of declarations) {
-    if (legalBasisChanged && (item.type === 'E-LAW' || item.type === 'E-CLAIM')) dirty.add(item.id)
+    if (legalBasisChanged && (item.type === 'E-LAW' || item.type === 'E-CLAIM' || item.embeddedLaws?.length)) dirty.add(item.id)
     if (item.type === 'E-CASE' && caseContextChanged.some(source => source.location.paragraphIndex <= item.location.paragraphIndex)) dirty.add(item.id)
   }
 }
@@ -312,7 +384,14 @@ export function prepareDirtyVerification(certificate: Certificate, verification:
   const draft = extractDeclarations(certificate, anchored.map(item => ({
     paragraphId: item.location.paragraphId, quote: item.quote, start: item.location.start, type: item.type, factKinds: item.factKinds,
   })))
-  reopenAuthorityContext(draft.declarations, draft.declarations.filter(item => !retained.has(item.id)), dirty)
+  const changed = draft.declarations.filter(item => {
+    const old = retained.get(item.id)
+    if (!old) return true
+    if (isDeepStrictEqual(old.relatedLocations, item.relatedLocations)) return false
+    dirty.add(item.id)
+    return true
+  })
+  reopenAuthorityContext(draft.declarations, changed, dirty)
   const affected = dependentDeclarationIds(verification.declarations, dirty)
   const declarations = draft.declarations.map(item => {
     const existing = retained.get(item.id)
@@ -325,5 +404,5 @@ export function prepareDirtyVerification(certificate: Certificate, verification:
     throw new AppError('局部重核无法保留既有声明定位，请核验整份文书。', 409, 'LOCAL_RECHECK_UNAVAILABLE')
   }
   return { hasCurrentBaseline: true, dirtyIds: declarations.filter(item => affected.has(item.id)).map(item => item.id),
-    verification: { ...verification, declarations, docKey: draft.docKey, classificationRequired: draft.classificationRequired } }
+    verification: { ...verification, declarations, docKey: draft.docKey, classificationRequired: draft.classificationRequired, unresolvedUnits: draft.unresolvedUnits } }
 }

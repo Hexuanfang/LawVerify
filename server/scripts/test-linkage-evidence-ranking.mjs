@@ -4,6 +4,7 @@ import { loadProductionFunctions } from '../eval/v2/production-adapter.mjs'
 import { env } from '../src/config/env.ts'
 import { withModelRedaction } from '../src/integrations/model-redaction.ts'
 import { splitEvidenceTextIntoPages } from '../src/intelligence/evidence-retrieval.ts'
+import { extractDeclarations } from '../src/intelligence/verification/extract.ts'
 
 const sentence = (sentenceText, sentenceIndex = 0) => ({ sentenceText, sentenceIndex, priority: 'normal' })
 const material = (id, text, locator = '第 1 页') => ({ id, number: `E${id.padStart(2, '0')}`,
@@ -132,12 +133,13 @@ test('生产联动在整体理解之后发起候选检索并把命中片段送�
     text: evidence.ocrText, locator: '第 9 页', summary: '' }] }
   const { analyzeCertificateAutoLinksWithLlm } = loadProductionFunctions([
     'analyzeCertificateAutoLinksWithLlm', 'normalizeAutoLinkSignalList', 'normalizeAutoLinkEvidenceIntents',
-    'normalizeAutoLinkStatuteIntents', 'normalizeAutoLinkCaseIntents', 'uniqueStrings',
+    'normalizeAutoLinkStatuteIntents', 'normalizeAutoLinkCaseIntents', 'propositionIdFromIntent', 'uniqueStrings',
     'buildLinkageEvidenceCandidates', 'getMeaningfulEvidenceText', 'isPlaceholderEvidenceText', 'getLatestEvidenceInsight',
     'summarizeEvidenceForAutoLinkPrompt', 'inferEvidenceSemanticSignals', 'EVIDENCE_SEMANTIC_ALIAS_PATTERNS',
     'normalizeSemanticPhrase', 'isWeakSemanticAlias', 'summarizeForPrompt',
   ], {
     isLlmConfigured: () => true,
+    extractDeclarations,
     isEmbeddingConfigured: () => true,
     env: { AI_GATEWAY_MODE: 'cloud' },
     getEmbeddingBatchSize: () => 16,
@@ -149,7 +151,7 @@ test('生产联动在整体理解之后发起候选检索并把命中片段送�
     rankLinkageEvidence: async (inputs, documents, options, signal) => {
       calls.push('ranking')
       assert.equal(inputs.length, 1)
-      assert.equal(inputs[0].sentences.length, 1)
+      assert.equal(inputs[0].sentences.length, 2)
       assert.equal(inputs[0].sentences[0].sentenceIndex, 0)
       assert.equal(options.maxQueries, 16)
       assert.equal(options.maxPassages, 16)
@@ -165,10 +167,14 @@ test('生产联动在整体理解之后发起候选检索并把命中片段送�
       assert.equal(payload.evidenceCandidates.length, 1)
       assert.equal(payload.evidenceCandidates[0].evidenceNumber, 'E01')
       assert.deepEqual(payload.evidenceCandidates[0].fragmentSnippets, [{ locator: '第 9 页', summary: evidence.ocrText }])
-      return { paragraphs: [{ paragraphId: p.id, evidenceLinks: [], statuteIntents: [], caseIntents: [] }] }
+      const proposition = payload.overview.propositions.find(item => item.quote === '已完成分期付款。')
+      assert.ok(proposition?.id)
+      return { paragraphs: [{ paragraphId: p.id, evidenceLinks: [{ propositionId: proposition.id, evidenceNumber: 'E01',
+        reason: '同一笔分期付款', relation: 'support', quoteHint: evidence.ocrText }], statuteIntents: [], caseIntents: [] }] }
     },
   })
-  await analyzeCertificateAutoLinksWithLlm(workspace, { caseId: 'case', paragraphs: [p] }, [evidence], null)
+  const result = await analyzeCertificateAutoLinksWithLlm(workspace, { id: 'doc', caseId: 'case', paragraphs: [p] }, [evidence], null)
+  assert.match(result.get(p.id).evidenceLinks[0].propositionId, /^doc:p:/u)
   assert.deepEqual(calls, ['overview', 'ranking', 'links'])
 })
 

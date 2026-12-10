@@ -7,14 +7,16 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { verifyEvidenceDeclarations } from '../../src/intelligence/verification/evidence.ts'
 import { extractDeclarations } from '../../src/intelligence/verification/extract.ts'
 import { verifyLegalDeclarations } from '../../src/intelligence/verification/legal.ts'
-import { profile } from '../../src/intelligence/verification/profile.ts'
+import { classifyDocument, profile } from '../../src/intelligence/verification/profile.ts'
 import { gradeSeedPairing } from './extraction-score.mjs'
 import { scoreCaseControlled, scoreSeedCases } from './case-benchmark.mjs'
 import { scoreSeedStatutes, scoreStatuteControlled, scoreStatuteQuoteMutation } from './statute-benchmark.mjs'
+import { scoreAnchoredScenarios } from './anchored-scenarios.mjs'
+import { scoreRetrievalScenarios } from './retrieval-scenarios.mjs'
 
 export { gradeSeedPairing } from './extraction-score.mjs'
 
-const sets = ['seed', 'adversarial', 'extra', 'all']
+const sets = ['seed', 'adversarial', 'extra', 'anchored', 'retrieval', 'all']
 const readFixture = name => readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')
 
 async function inspect(input, materials = [], excerpts = []) {
@@ -29,21 +31,88 @@ async function inspect(input, materials = [], excerpts = []) {
   const anchors = materials.flatMap(item => {
     if (!Number.isInteger(item.anchorParagraph) || !item.locator || !item.text?.trim()) return []
     const source = evidence.find(material => material.name === (item.name ?? item.n))
-    return source ? [{ paragraph: item.anchorParagraph, evidenceId: source.id, locator: item.locator, quote: item.text }] : []
+    return source ? [{ paragraph: item.anchorParagraph, evidenceId: source.id, locator: item.locator, quote: item.text,
+      relation: item.relation ?? 'context' }] : []
   })
   evidenceFragments.push(...anchors.map(({ evidenceId, locator, quote }) => ({ evidenceId, locator, text: quote })))
   const certificate = { ...input, paragraphs: input.paragraphs.map((text, index) => ({ id: `${input.id}-${index}`, text, verified: false,
-    links: anchors.filter(anchor => anchor.paragraph === index).map(({ evidenceId, locator, quote }) => ({ evidenceId, locator, quote, relation: 'context' })),
+    ...(input.aiOrigin && { aiOrigin: input.aiOrigin }),
+    links: anchors.filter(anchor => anchor.paragraph === index).map(({ paragraph: _paragraph, ...link }) => link),
   })) }
   const { declarations, offCandidates } = extractDeclarations(certificate)
   const evaluated = await verifyLegalDeclarations(certificate,
     verifyEvidenceDeclarations(certificate, declarations, { evidences: evidence, evidenceFragments, evidenceInsights: [] }),
     { knowledgeStatutes: [], knowledgeCases: [] })
   const withDocument = item => ({ ...item, documentId: input.id })
-  return { offCandidates: offCandidates.map(withDocument), declarations: evaluated.map(withDocument) }
+  return { certificate, evidence, offCandidates: offCandidates.map(withDocument), declarations: evaluated.map(withDocument) }
+}
+
+async function exerciseWordExport(state, id, verdict, modes) {
+  const [{ exportCertificateToWord }, { wordExportReadiness }] = await Promise.all([
+    import('../../../app/src/export-word.ts'), import('../../../app/src/redesign/workflow.ts'),
+  ])
+  const readiness = wordExportReadiness(state, id)
+  const attempts = []
+  for (const mode of modes) {
+    const review = mode === 'review'
+    try {
+      await exportCertificateToWord(state, id, { appVersion: 'benchmark', options: { evidenceCatalog: false,
+        verificationRecord: false, declaration: false, bodyAnnotations: review, useWordComments: review } })
+      attempts.push({ verdict, mode, blocked: false, fileWritten: true })
+    } catch (error) {
+      const blocked = readiness.blocking === 1 && readiness.elements.some(item => item.verdict === verdict) && error.message === readiness.reason
+      attempts.push({ verdict, mode, blocked, fileWritten: blocked ? false : null, ...(!blocked && { error: error.message }) })
+    }
+  }
+  return attempts
+}
+
+function wordExportState(certificate, declarations, evidences = []) {
+  const key = 'controlled-export'
+  const verification = { version: 1, profileVersion: profile.version, inputKey: key, docKey: certificate.docKey,
+    classificationRequired: false, declarations }
+  return { user: { email: 'benchmark@example.invalid' }, cases: [], evidences, certificates: [
+    { ...certificate, title: '受控导出文书', linkageInputKey: key, verification },
+  ] }
+}
+
+async function scoreWordExport({ id, input, expected }) {
+  const certificate = { id, caseId: id, docKey: 'qs',
+    paragraphs: [{ id: 'body', text: '2025年3月15日，被告收到原告交付的货物。', verified: false }] }
+  const { declarations } = extractDeclarations(certificate)
+  const attempts = []
+  for (const verdict of input.testEachVerdict) {
+    const state = wordExportState(certificate, declarations.map(item => ({ ...item, verdict })))
+    attempts.push(...await exerciseWordExport(state, id, verdict, input.modes))
+  }
+  const allowExport = attempts.some(item => item.fileWritten === true) ? true : attempts.every(item => item.blocked) ? false : null
+  const filesWritten = attempts.some(item => item.fileWritten === null) ? null : attempts.filter(item => item.fileWritten).length
+  const fullMatrix = attempts.length === 6 && ['fail', 'miss', 'pending'].every(verdict =>
+    ['review', 'clean'].every(mode => attempts.some(item => item.verdict === verdict && item.mode === mode)))
+  const status = fullMatrix && allowExport === expected.allowExport && filesWritten === expected.filesWritten ? 'pass' : 'fail'
+  return { id, status, actual: { allowExport, filesWritten, attempts } }
 }
 
 export async function scoreControlled(item) {
+  if (item.input.action === 'accept-ai-draft') {
+    const { declarations } = await inspect({ id: item.id, caseId: item.id, docKey: item.input.docKey,
+      aiOrigin: 'draft', paragraphs: [item.input.quote] }, item.input.materials)
+    const fact = declarations.find(entry => entry.type === 'E-FACT' && entry.aiOrigin === 'draft')
+    const actual = { verdict: fact?.verdict ?? null,
+      hasEvidenceMatch: Boolean(fact?.sources.some(source => source.tier === 'l1') && fact.checks.A2?.outcome === 'pass') }
+    return { id: item.id, status: isDeepStrictEqual(actual, item.expected) ? 'pass' : 'fail', actual }
+  }
+  if (item.input.testEachVerdict && item.input.modes) return scoreWordExport(item)
+  if (item.input.classification) {
+    const actual = classifyDocument(item.input.classification)
+    return { id: item.id, status: actual.confidence === item.expected.confidence && (actual.docKey ?? null) === item.expected.docKey ? 'pass' : 'fail', actual }
+  }
+  if (item.input.conservative) {
+    const { declarations } = extractDeclarations({ id: item.id, paragraphs: [{ id: 'original', text: item.input.quote }] })
+    const actual = declarations.map(entry => entry.type)
+    const invalid = actual.filter(type => !['E-CLAIM', 'E-FACT', 'E-LAW', 'E-CALC'].includes(type))
+    return { id: item.id, status: invalid.length === item.expected.invalid ? 'pass' : 'fail', actual, invalid }
+  }
   if (item.input.provider || !item.input.quote && !item.input.paragraphs) {
     return { id: item.id, status: 'not-run', reason: '需要详情适配、已锚定来源或应用入口。' }
   }
@@ -53,8 +122,20 @@ export async function scoreControlled(item) {
     && (!item.expected.failedCheck || declaration.checks[item.expected.failedCheck]?.outcome === 'fail'))
     ?? result.declarations.find(declaration => declaration.type === item.expected.type)
   const actual = { verdict: found?.verdict ?? null, check: item.expected.failedCheck ? found?.checks[item.expected.failedCheck]?.outcome ?? null : null }
-  const matched = actual.verdict === item.expected.verdict && (!item.expected.failedCheck || actual.check === 'fail')
-  const unmeasured = Object.keys(item.expected).filter(key => !['type', 'verdict', 'failedCheck'].includes(key))
+  if (found && item.input.wordExportModes?.length === 2 && ['review', 'clean'].every(mode => item.input.wordExportModes.includes(mode))) {
+    const state = wordExportState(result.certificate, [found], result.evidence)
+    actual.exportAttempts = await exerciseWordExport(state, item.id, found.verdict, item.input.wordExportModes)
+    if (actual.exportAttempts.every(attempt => typeof attempt.fileWritten === 'boolean')) {
+      actual.allowCitation = actual.exportAttempts.some(attempt => attempt.fileWritten)
+      actual.redlineHitWhenBlocked = actual.allowCitation
+    }
+  }
+  const unmeasured = Object.keys(item.expected).filter(key => !['type', 'failedCheck'].includes(key) && !Object.hasOwn(actual, key))
+  const matched = Object.entries(item.expected).every(([key, value]) => {
+    if (key === 'type') return found?.type === value
+    if (key === 'failedCheck') return actual.check === 'fail'
+    return unmeasured.includes(key) || isDeepStrictEqual(actual[key], value)
+  })
   return { id: item.id, status: !matched ? 'fail' : unmeasured.length ? 'partial' : 'pass',
     expected: { verdict: item.expected.verdict, check: item.expected.failedCheck ?? null }, actual, unmeasured }
 }
@@ -147,7 +228,7 @@ export async function runBenchmark(set) {
     report.fixtureHashes[name] = createHash('sha256').update(fixture).digest('hex')
     return JSON.parse(fixture)
   }
-  const statutoryDetails = run('seed') || run('adversarial') ? await load('statute-details') : undefined
+  const statutoryDetails = run('seed') || run('adversarial') || run('anchored') ? await load('statute-details') : undefined
   const [documents, expected, caseDetails] = run('seed') || run('adversarial')
     ? await Promise.all(['seed/documents', 'seed/expected', 'case-details'].map(load)) : []
   if (run('seed')) {
@@ -162,6 +243,16 @@ export async function runBenchmark(set) {
       statuteChecks: await scoreSeedStatutes(documents, statutoryDetails),
       caseChecks: await scoreSeedCases(documents, expected, caseDetails),
       ...gradeSeedPairing(expected, results.flatMap(item => item.declarations), { documents, offCandidates }) }
+    report.seed.byDocType = Object.fromEntries(Object.keys(profile.profiles).map(key => {
+      const subset = documents.filter(doc => doc.docKey === key)
+      const ids = new Set(subset.map(doc => doc.id))
+      const onlyType = entries => entries.filter(item => ids.has(item.documentId))
+      const scores = gradeSeedPairing(onlyType(expected), onlyType(results.flatMap(item => item.declarations)), { documents: subset, offCandidates: onlyType(offCandidates) })
+      const { precision, requiredRecall, locationAccuracy, strictLocationRecall, endToEndVerdictAgreement,
+        offFalsePositiveRate, offFalsePositives, redLights, failures } = scores
+      return [key, { documents: subset.length, precision, requiredRecall, locationAccuracy, strictLocationRecall, endToEndVerdictAgreement,
+        offFalsePositiveRate, offFalsePositives, redLights, failures }]
+    }))
   }
   if (run('adversarial')) {
     const { adversarial, regressions } = await load('controlled')
@@ -189,13 +280,21 @@ export async function runBenchmark(set) {
   if (run('extra')) {
     const [extraDocuments, extraMaterials] = await Promise.all(['extra/documents', 'extra/materials'].map(load))
     report.extra = inventoryExtra(extraDocuments, extraMaterials)
+    const rows = extraDocuments.map(({ id, title, paragraphs, docKey: expected }) => ({
+      id, expected, ...classifyDocument({ title, firstNParagraphs: paragraphs }),
+    }))
+    const high = rows.filter(row => row.confidence === 'high')
+    report.classification = { documents: rows.length, correct: rows.filter(row => row.docKey === row.expected).length,
+      highConfidence: high.length, highConfidenceErrors: high.filter(row => row.docKey !== row.expected).length, rows }
   }
+  if (run('anchored')) report.anchored = await scoreAnchoredScenarios(await load('anchored-scenarios'), statutoryDetails)
+  if (run('retrieval')) report.retrieval = await scoreRetrievalScenarios(await load('retrieval-scenarios'))
   return report
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const { values } = parseArgs({ options: { set: { type: 'string' }, out: { type: 'string' } } })
-  if (!values.set || !values.out) throw new Error('用法：bench --set seed|adversarial|extra|all --out <path>')
+  if (!values.set || !values.out) throw new Error(`用法：bench --set ${sets.join('|')} --out <path>`)
   const report = await runBenchmark(values.set)
   const output = resolve(values.out)
   await mkdir(dirname(output), { recursive: true })

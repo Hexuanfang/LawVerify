@@ -15,13 +15,16 @@ import { ContextMenu } from 'radix-ui'
 import { BrandHome } from './Home'
 import { EssentialDialogs } from './EssentialDialogs'
 import { DocumentPaper } from './DocumentPaper'
+import type { DocumentContextMenuItem } from './documentContextEdits'
 import { useApp } from './AppContext'
 import { DocumentTypeSelect } from './DocumentTypeSelect'
+import { normalizeDocKey, profile as verificationProfile } from '../../../server/src/intelligence/verification/profile'
 import { WorkspaceMaterials } from './WorkspaceMaterials'
 import { ReviewTodos } from './ReviewTodos'
 import { ReviewSentence } from './ReviewSentence'
 import { documentBadge } from './reviewOverview'
 import type { DocumentSelection } from './documentSelection'
+import type { ClaimLocatorTarget } from './reviewHighlights'
 
 const loadCaseMemory = () => import('./CaseMemory')
 const loadWorkspaceAssistant = () => import('./WorkspaceAssistant')
@@ -75,6 +78,9 @@ function DocumentHeader({ paneControls }: { paneControls: ReactNode }) {
   const app = useApp()
   const project = app.project!
   const certificate = app.certificate
+  const docKey = normalizeDocKey(certificate?.docKey)
+  const claimLimit = docKey ? verificationProfile.profiles[docKey].splitHints?.granularity?.max : undefined
+  const claimCount = certificate?.verification?.declarations.length ?? 0
   return <header className="workspace-document-header">
     <div className="workspace-doc-strip">
       {paneControls}
@@ -99,7 +105,7 @@ function DocumentHeader({ paneControls }: { paneControls: ReactNode }) {
     {certificate && <div className="ctool workspace-document-heading">
       <h1 className="sr-only">{certificate.title}</h1>
       {certificate.linkageStale && <span className="workspace-stale">待重核</span>}
-      <DocumentTypeSelect value={certificate.docKey} disabled={app.busy} label="当前文书类型" onChange={async docKey => {
+      <DocumentTypeSelect value={docKey} disabled={app.busy} label="当前文书类型" onChange={async docKey => {
         if (await app.prepareDocument()) {
           void app.run(async () => { await api.classifyCertificate(certificate.id, docKey) }, '文书类型已保存，请重新核验')
         }
@@ -112,6 +118,17 @@ function DocumentHeader({ paneControls }: { paneControls: ReactNode }) {
         </DropdownMenuContent>
       </DropdownMenu>
     </div>}
+    {certificate && !certificate.docKey && <p className="workspace-stale" role="status">
+      {certificate.verification?.classificationRequired
+        ? `文书类型未确认，已按保守模式抽取 ${certificate.verification.declarations.length} 条，请选择文书类型并重新核验。`
+        : '文书类型未确认，请选择文书类型。'}
+    </p>}
+    {certificate?.documentClassification?.confidence === 'medium' && <p className="workspace-stale" role="status">
+      {certificate.documentClassification.reason}
+    </p>}
+    {claimLimit !== undefined && claimCount > claimLimit && <p className="workspace-stale" role="status">
+      本文书抽取了 {claimCount} 条主张，超过该类型的 {claimLimit} 条粒度上限。
+    </p>}
   </header>
 }
 
@@ -132,9 +149,11 @@ export function Workspace() {
   const [memoryCase, setMemoryCase] = useState<string | null>(null)
   const [documentSelection, setDocumentSelection] = useState<AssistantSelection & { documentId: string; left?: number; top?: number }>()
   const [contextSelection, setContextSelection] = useState<AssistantSelection>()
+  const [contextActions, setContextActions] = useState<DocumentContextMenuItem[]>([])
   const main = useRef<HTMLElement>(null)
   const review = useRef<HTMLElement>(null)
   const clearDocumentSelection = useRef<(() => void) | null>(null)
+  const locateDocumentClaim = useRef<((id: string, side: ClaimLocatorTarget) => void) | null>(null)
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const assistantWasOpen = useRef(false)
   const { busy, certificate, element, setAssistantRequest, assistantRequest } = app
@@ -252,8 +271,10 @@ export function Workspace() {
               </div>
             )} />
             <ContextMenu.Root key={documentId} onOpenChange={open => { if (open) setContextSelection(selection) }}>
-              <ContextMenu.Trigger asChild><div className="workspace-document-body">
-                <DocumentPaper onSelectionChange={updateSelection} onClearSelectionReady={clear => { clearDocumentSelection.current = clear }} onReviewSelect={id => {
+              <ContextMenu.Trigger asChild><div className="workspace-document-body" onContextMenuCapture={() => setContextActions([])}>
+                <DocumentPaper onSelectionChange={updateSelection} onClearSelectionReady={clear => { clearDocumentSelection.current = clear }}
+                  onContextActionsChange={setContextActions}
+                  onClaimLocatorReady={locate => { locateDocumentClaim.current = locate }} onReviewSelect={id => {
                   if (id) {
                     setBackgroundAssistantRequest(assistantRequest)
                     if (narrow) setReviewPane({ selected: id, open: true })
@@ -262,6 +283,10 @@ export function Workspace() {
                 }} />
               </div></ContextMenu.Trigger>
               <ContextMenu.Portal><ContextMenu.Content className="new-case-menu workspace-document-menu">
+                {contextActions.map(({ label, disabled, select }) => <ContextMenu.Item key={label}
+                  className="context-action data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+                  disabled={busy || disabled} onSelect={select}>{label}</ContextMenu.Item>)}
+                {contextActions.length > 0 && <ContextMenu.Separator className="mx-1 my-1 h-px bg-border" />}
                 <ContextMenu.Item className="context-action" disabled={busy}
                   onSelect={() => ask(contextSelection ? selectionActions[0][2] : undefined, contextSelection)}>
                   {contextSelection ? '引用选中内容问 AI' : '打开 AI 助手'}
@@ -293,11 +318,12 @@ export function Workspace() {
                 <ReviewTodos key={documentId} hasResults={hasReviewResults} onOpen={openReview}
                   detail={element && <section className="review-detail" aria-labelledby="review-sentence-heading">
                     <header className="review-pane-head review-detail-bar">
-                      <h2 id="review-sentence-heading" ref={detailHeading} tabIndex={-1}>本句核验</h2>
+                      <h2 id="review-sentence-heading" ref={detailHeading} tabIndex={-1}>主张核验</h2>
                       <button type="button" className="btn-txt" onClick={clearReview}>返回待办</button>
                     </header>
                     <div className="review-sentence-body">
-                      <ReviewSentence key={`${element.id}:${element.verificationRevision ?? ''}`} element={element} onOpen={openReview} />
+                       <ReviewSentence key={`${element.id}:${element.verificationRevision ?? ''}`} element={element} onOpen={openReview}
+                         onLocate={side => locateDocumentClaim.current?.(element.id, side)} />
                     </div>
                   </section>} />
               </TabsContent>

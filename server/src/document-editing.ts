@@ -55,7 +55,17 @@ export function rebuildParagraphs(current: CertificateParagraph[], blocks: Conte
     if (!sentence || (source.sentenceText && source.sentenceText !== sentence.sentenceText)) return null
     const matches = destinations.get(sentence.sentenceText)
     if (oldCounts.get(sentence.sentenceText) !== 1 || matches?.length !== 1) return null
-    return matches[0]
+    const target = matches[0]
+    const quote = source.propositionQuote
+    if (!quote || !source.propositionId) return { ...target, propositionId: source.propositionId }
+    if (target.paragraph.id !== paragraph.id) return null
+    const start = paragraph.text.indexOf(quote)
+    const nextStart = target.paragraph.text.indexOf(quote)
+    const oldAnchor = /:(\d+):(\d+):(E-[A-Z]+)$/u.exec(source.propositionId)
+    if (start < 0 || nextStart < 0 || !oldAnchor || Number(oldAnchor[1]) !== start || Number(oldAnchor[2]) !== start + quote.length
+      || paragraph.text.indexOf(quote, start + 1) >= 0 || target.paragraph.text.indexOf(quote, nextStart + 1) >= 0) return null
+    const propositionId = source.propositionId.slice(0, oldAnchor.index) + `:${nextStart}:${nextStart + quote.length}:${oldAnchor[3]}`
+    return { ...target, propositionId }
   }
   for (const original of current) {
     if (next.some(paragraph => paragraph.id === original.id && paragraph.text === original.text)) continue
@@ -63,7 +73,7 @@ export function rebuildParagraphs(current: CertificateParagraph[], blocks: Conte
       const target = relocate(original, link)
       if (target) {
         target.paragraph.links ??= []
-        target.paragraph.links.push({ ...link, sentenceIndex: target.sentenceIndex, sentenceText: target.sentenceText })
+        target.paragraph.links.push({ ...link, propositionId: target.propositionId, sentenceIndex: target.sentenceIndex, sentenceText: target.sentenceText })
         target.paragraph.link = target.paragraph.links[0]
       }
     }
@@ -71,7 +81,7 @@ export function rebuildParagraphs(current: CertificateParagraph[], blocks: Conte
       const target = relocate(original, reference)
       if (target) {
         target.paragraph.references ??= []
-        target.paragraph.references.push({ ...reference, sentenceIndex: target.sentenceIndex, sentenceText: target.sentenceText })
+        target.paragraph.references.push({ ...reference, propositionId: target.propositionId, sentenceIndex: target.sentenceIndex, sentenceText: target.sentenceText })
       }
     }
   }

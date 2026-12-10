@@ -13,6 +13,7 @@ import { Input } from './components/ui/input'
 import { Textarea } from './components/ui/textarea'
 import { needsVerification, statementRanges, type ReviewElement, type Source } from './model'
 import { currentReviewFinding, reviewStatusLabel } from './reviewOverview'
+import type { ClaimLocatorTarget } from './reviewHighlights'
 import { VERIFICATION_ACTION_LABELS, verificationImpacts } from './verificationMemory'
 
 const checkLabels: Record<CheckOutcome, string> = {
@@ -20,7 +21,9 @@ const checkLabels: Record<CheckOutcome, string> = {
 }
 type Mode = 'edit' | 'adopt' | 'note' | 'manual' | 'relink' | 'delete'
 
-export function ReviewSentence({ element, onOpen }: { element: ReviewElement; onOpen: (id: string) => void }) {
+export function ReviewSentence({ element, onOpen, onLocate }: {
+  element: ReviewElement; onOpen: (id: string) => void; onLocate?: (side: ClaimLocatorTarget) => void
+}) {
   const app = useApp()
   const [mode, setMode] = useState<Mode>()
   const [draft, setDraft] = useState('')
@@ -35,7 +38,9 @@ export function ReviewSentence({ element, onOpen }: { element: ReviewElement; on
   const checks = Object.entries(finding?.checks ?? {}).sort(([a], [b]) => a.localeCompare(b)) as
     [CheckCode, { outcome: CheckOutcome; reason: string }][]
   const applicable = checks.filter(([, check]) => check.outcome !== 'not-applicable')
-  const [source, ...moreSources] = element.sources
+  const [legacySource, ...moreSources] = element.sources
+  const pack = element.evidencePack
+  const source = pack ? pack.primary?.[0] : legacySource
   const suggestion = finding && declarationEditRange(element.original.text, finding, 'adopt')
   const canDelete = element.verdict === 'miss' && finding && declarationEditRange(element.original.text, finding, 'delete')
   const canConfirm = element.declaration ? !!element.domainReviewable
@@ -55,6 +60,11 @@ export function ReviewSentence({ element, onOpen }: { element: ReviewElement; on
   const caseRows = caseCitations([element], app.workspace?.knowledgeCases ?? [])
   const index = certificate?.paragraphs.findIndex(paragraph => paragraph.id === element.paragraphId) ?? -1
   const category = profile.elementTypes[element.type as keyof typeof profile.elementTypes] ?? element.type
+  const caseSide = app.workspace?.cases.find(item => item.id === certificate?.caseId)?.basicInfo?.ourSide
+  const partyName = (party: 'plaintiff' | 'defendant') => {
+    const name = party === 'plaintiff' ? '原告' : '被告'
+    return caseSide ? `${party === caseSide ? '我方' : '对方'}（${name}）` : name
+  }
   const location = index >= 0 ? `第 ${index + 1} 段` : '正文'
   const differences = finding?.differences ?? (!element.declaration && !certificate?.linkageStale && element.verdict === 'fail' && source?.quote
     ? [{ field: '原文', document: element.quote, source: source.quote }] : [])
@@ -97,22 +107,93 @@ export function ReviewSentence({ element, onOpen }: { element: ReviewElement; on
             if (applicable.length) open('manual')
             else void submit(() => app.confirm(element))
           } } : undefined
-  const renderSource = (entry: Source, key?: number) => <button type="button" key={key} className="review-result-source"
+  const renderSource = (entry: Source, key?: number, location = entry.loc) => <button type="button" key={key} className="review-result-source"
     onClick={() => app.setDrawer(entry)}>
-    <span><b>{entry.name}</b><small>{entry.loc}{entry.reason === '人工挂靠出处' && ' · 人工关联'}</small></span>
+    <span><b>{entry.name}</b><small>{location}{entry.reason === '人工挂靠出处' && ' · 人工关联'}</small></span>
     <span aria-hidden="true">↗</span>
   </button>
+  const renderGroup = ([entry, ...anchors]: Source[], label?: string) => {
+    if (!entry) return null
+    const onSamePage = anchors.length > 0 && entry.page !== undefined
+      && anchors.every(anchor => anchor.targetId === entry.targetId && anchor.page === entry.page)
+    return <div>
+      {renderSource(entry, undefined, onSamePage ? `第 ${entry.page} 页 · ${anchors.length + 1} 处摘录` : entry.loc)}
+      {anchors.length > 0 && <details className="review-result-details">
+        <summary>{label ?? '其余原文定位'}（{anchors.length}）</summary>
+        {anchors.map((item, index) => renderSource(item, index))}
+      </details>}
+    </div>
+  }
 
   return <div className="review-sentence">
     <div className="review-result-status" data-verdict={element.verdict}>{reviewStatusLabel(element)}</div>
     <p className="review-result-conclusion">{manualNote ? `人工核验 · ${manualNote}` : element.reason || '已完成核验。'}</p>
+    {finding?.crossGroup && <section aria-label="回应原文定位">
+      {(['counterpart', 'ourSide'] as const).map(side => <div key={side}>
+        <button type="button" className="btn-txt" onClick={() => onLocate?.(side)}>{side === 'counterpart' ? '定位对方主张' : '定位我方回应'}</button>
+        <blockquote>{finding.crossGroup![side].quote}</blockquote>
+      </div>)}
+    </section>}
+    {Boolean(element.relatedAnchors?.length) && <section aria-label="同一主张的其他原文位置">
+      <h3>其他原文位置</h3>
+      {element.relatedAnchors?.map(({ location, quote }, index) => <div key={`${location.paragraphId}:${location.start}`}>
+        <button type="button" className="btn-txt" onClick={() => onLocate?.(index)}>定位第 {location.paragraphIndex + 1} 段</button>
+        <blockquote>{quote}</blockquote>
+      </div>)}
+    </section>}
+    {finding?.requestBasis && <section aria-label={finding.requestBasis.purpose === 'defense' ? '抗辩要件' : '请求权要件'}>
+      <h3>{finding.requestBasis.purpose === 'defense' ? '抗辩要件' : '请求权要件'}</h3>
+      {finding.requestBasis.order && <p>{finding.requestBasis.order === 'primary' ? '主位请求' : '备位请求'}</p>}
+      {finding.requestBasis.candidates.length === 0 && <p>请求权路径待核。</p>}
+      {finding.requestBasis.candidates.map(candidate => <div key={candidate.kind}>
+        <h4>{candidate.label}</h4>
+        {candidate.authorityStatus === 'located' ? <ul>
+          {candidate.authorities.map(({ declarationId, source }) => <li key={`${declarationId}:${source.id}`}>
+            {source.name} {source.locator}（{source.version}）
+            {app.elements.some(item => item.id === declarationId) && declarationId !== element.id
+              && <button type="button" className="btn-txt" onClick={() => onOpen(declarationId)}>查看引文</button>}
+          </li>)}
+        </ul> : <p>{candidate.authorityStatus === 'pending' ? '条文或版本待核。' : '缺少可核对的条文。'}</p>}
+        {candidate.requirements.length > 0 && <table className="review-result-diff">
+          <thead><tr><th scope="col">要件</th><th scope="col">证据状态</th><th scope="col">事实和出处</th></tr></thead>
+          <tbody>{candidate.requirements.map(requirement => <tr key={requirement.key}>
+            <th scope="row">{requirement.label}</th>
+            <td>
+              {requirement.status === 'supported' ? '已有定位' : requirement.status === 'pending' ? '待核出处' : '缺待证事实'}
+              {requirement.burden && <div>举证方 · {partyName(requirement.burden.party)}</div>}
+            </td>
+            <td>
+              {requirement.factIds.map(id => {
+                const fact = app.elements.find(item => item.id === id)
+                return fact && id !== element.id && <div key={id}><button type="button" className="btn-txt" onClick={() => onOpen(id)}>{fact.quote}</button></div>
+              })}
+              {requirement.evidence.map((entry, index) => <div key={index}>{entry.name} · {entry.locator}</div>)}
+            </td>
+          </tr>)}</tbody>
+        </table>}
+        {candidate.requirements.find(item => item.burden)?.burden?.standard && <p>证明标准待复核 · 民事一般证明标准（高度可能性）</p>}
+      </div>)}
+    </section>}
+    {finding?.proofBurden?.map(({ party, issue, basis, standard }) => <section key={`${party}:${basis.article}`} aria-label="举证责任">
+      <h3>举证方 · {partyName(party)}</h3>
+      <p>{issue}</p>
+      <p>{standard.label} · 待复核</p>
+      <a href={basis.url} target="_blank" rel="noreferrer">{basis.article}、{standard.article}（{basis.version}）</a>
+    </section>)}
     {differences.length > 0 && <table className="review-result-diff" aria-label="核验差异">
       <thead><tr><th scope="col">核对项</th><th scope="col">文书</th><th scope="col">原材料</th></tr></thead>
       <tbody>{differences.map(({ field, document, source }, index) => <tr key={index}>
         <th scope="row">{field}</th><td>{document}</td><td>{source}</td>
       </tr>)}</tbody>
     </table>}
-    {source ? <section aria-label="出处"><h3>出处</h3>{renderSource(source)}</section>
+    {pack ? <>
+      {pack.primary && <section aria-label="主出处"><h3>主出处</h3>{renderGroup(pack.primary)}</section>}
+      {pack.corroborate.length > 0 && <section aria-label="佐证"><h3>佐证</h3>
+        {pack.corroborate.map((group, index) => <div key={index}>{renderGroup(group)}</div>)}
+      </section>}
+      {pack.conflict && <section aria-label="反证"><h3>反证</h3>{renderGroup(pack.conflict, '其余反证')}</section>}
+      {!pack.primary && !pack.conflict && <p className="review-result-meta">暂无主出处</p>}
+    </> : source ? <section aria-label="出处"><h3>出处</h3>{renderSource(source)}</section>
       : <p className="review-result-meta">暂无可回查出处</p>}
     {suggestion && <p className="review-result-advice">建议改为：{suggestion.replacement}
       {/[。！？.!?]$/u.test(suggestion.replacement.trimEnd()) ? ' ' : '。'}改声明后可局部重核。</p>}
@@ -149,7 +230,8 @@ export function ReviewSentence({ element, onOpen }: { element: ReviewElement; on
       <p>{category} · {location}{element.conf !== null && ` · 置信度 ${element.conf}%`}</p>
       <blockquote>{element.quote}</blockquote>
       {source?.quote && <blockquote>{source.quote}</blockquote>}
-      {moreSources.map(renderSource)}
+      {pack ? pack.context.map((group, index) => <div key={index}>{renderGroup(group)}</div>)
+        : moreSources.map((item, index) => renderSource(item, index))}
       {dependencies.map(({ check, sourceId, source, reason }) => <p key={`${sourceId}:${check}`}>
         {profile.dimensionChecks[check]} · {reason}
         {source && <button type="button" className="btn-txt" onClick={() => onOpen(source.id)}>查看关联声明</button>}
@@ -174,7 +256,7 @@ export function ReviewSentence({ element, onOpen }: { element: ReviewElement; on
         <form onSubmit={event => { event.preventDefault(); void submit(saveText) }}>
           <header>
             <DialogTitle>{noteMode ? '律师批注' : '修改声明'}</DialogTitle>
-            <DialogDescription>{noteMode ? '批注会显示在本句核验结果和审阅版 Word 中。' : `${location} · 保存后局部重核`}</DialogDescription>
+            <DialogDescription>{noteMode ? '批注会显示在主张核验结果和审阅版 Word 中。' : `${location} · 保存后局部重核`}</DialogDescription>
           </header>
           <div className="review-wide-editor-body">
             <details><summary>查看原文</summary><blockquote>{element.quote}</blockquote></details>
@@ -233,7 +315,7 @@ function ReviewReferenceForm({ element, onClose }: { element: ReviewElement; onC
     if (busy || !materials.some(item => item.id === sourceId) || !locator.trim() || !quote.trim()) return
     const paragraph = element.original
     const sentence = element.sentenceIndex === undefined ? undefined : statementRanges(paragraph.text)[element.sentenceIndex]
-    if (element.sentenceIndex !== undefined && (!sentence || element.start < sentence.start || element.end > sentence.end)) {
+    if (!element.declaration?.location.sentenceRange && element.sentenceIndex !== undefined && (!sentence || element.start < sentence.start || element.end > sentence.end)) {
       setError('当前声明无法精确定位，请重新打开后再关联出处。')
       return
     }
@@ -250,6 +332,7 @@ function ReviewReferenceForm({ element, onClose }: { element: ReviewElement; onC
       if (!await app.prepareDocument()) return
       const saved = await app.saveReferences(element, { links: [...links, {
         id: crypto.randomUUID(), evidenceId: sourceId, locator: locator.trim(), quote: quote.trim(),
+        propositionId: element.declaration?.id, propositionQuote: element.declaration?.quote,
         sentenceIndex: element.sentenceIndex, sentenceText: sentence?.text ?? element.quote, relation: 'context', note: '人工挂靠出处',
       }] })
       if (saved) onClose()

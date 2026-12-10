@@ -17,11 +17,12 @@ import { locateRewriteSelection, validateRewritePreview } from './intelligence/v
 import { verifyEvidence } from './intelligence/verification/evidence.js'
 import { verifyLegalDeclarations } from './intelligence/verification/legal.js'
 import { createVerificationSources } from './integrations/verification-sources.js'
-import { normalizeDocKey, profile as documentProfile } from './intelligence/verification/profile.js'
+import { classifyDocument, normalizeDocKey, profile as documentProfile } from './intelligence/verification/profile.js'
 import type { SkippedVerificationMaterial } from './intelligence/verification/protocol.js'
-import { carryDeclarationReviews, confirmedDeclarationsForFullRecheck, declarationEditSchema, declarationReferenceSchema, invalidateVerification, mergeConfirmedDeclarations, preserveScopedReferences, verificationAuthorityKey } from './intelligence/verification/review-state.js'
+import { requiresUpdatedVerification } from './intelligence/verification/review-status.js'
+import { carryDeclarationReviews, confirmedDeclarationsForFullRecheck, declarationEditSchema, declarationReferenceSchema, invalidateVerification, mergeConfirmedDeclarations, preserveScopedReferences, verificationAuthorityKey, verificationAuthorityScope } from './intelligence/verification/review-state.js'
 import { documentMaterialKey, recheckDirtyDeclarations, recordVerification, sameVerificationDocument, saveDeclarationReview, validateDeclarationEdit, validateDeclarationReferences, verificationMaterialVersion } from './intelligence/verification/workspace-review.js'
-import { approveEvidenceParsing, cancelCaseEvidenceParsing, ensureEvidenceParsed, sortEvidenceParsingBatch, supportsMineru } from './evidence-parsing.js'
+import { approveEvidenceParsing, cancelCaseEvidenceParsing, ensureEvidenceParsed, sortEvidenceParsingBatch, supportsLocalParsing } from './evidence-parsing.js'
 import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { rankCases } from './intelligence/legal-verification.js'
@@ -181,10 +182,9 @@ const evidenceUnderstandingLimiter = createSemaphore(
     ? Math.min(env.EVIDENCE_UNDERSTANDING_LLM_CONCURRENCY, env.CLOUD_AI_MAX_CONCURRENCY)
     : env.EVIDENCE_UNDERSTANDING_LLM_CONCURRENCY)
 const backgroundEvidenceProcessingQueue = new Map<string, { account: string | null; caseId: string }>()
-// 案件记忆重建的延迟合并：材料分批上传时，连续多批共用一次重建，
-// 避免每传完一批就把案件记忆重建一遍（每次都是一次模型调用）。
-const pendingMemoryRebuilds = new Map<string, { revision: number; notes: string[] }>()
-let memoryRebuildTimer: ReturnType<typeof setTimeout> | undefined
+// 目录同步完成后等待最后的解析和理解，随后直接生成整案记忆。
+const closingMemoryBatches = new Map<string, number>()
+const memoryRebuilds = new Map<string, { revision: number; notes: string[]; timer?: ReturnType<typeof setTimeout> }>()
 let backgroundEvidenceProcessingActive = false
 let backgroundEvidenceProcessingTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -222,22 +222,41 @@ function queueBackgroundEvidenceProcessing(caseId: string, evidenceIds: string[]
   }
 }
 
+function isEvidenceParsingPending(evidence: Evidence) {
+  return evidence.type !== 'other' && (evidence.parsing?.status === 'queued' || evidence.parsing?.status === 'processing'
+    || (!evidence.parsing && evidence.summaryStatus !== 'ready' && supportsLocalParsing(evidence)))
+}
+
+function needsBackgroundEvidenceSummary(material: Evidence) {
+  return material.type !== 'other'
+    && !['review_required', 'failed'].includes(material.parsing?.status ?? '')
+    && (!supportsLocalParsing(material) || material.parsing?.status === 'ready')
+    && material.summaryStatus !== 'ready' && material.summaryStatus !== 'failed'
+}
+
 // 解析队列独立运行，不占用模型请求配额。单份完成即可进入现有理解队列。
 async function startEvidenceParsing(evidences: Evidence[]) {
   for (const { id: evidenceId } of await sortEvidenceParsingBatch(evidences)) {
     void ensureEvidenceParsed(evidenceId, { batchSize: evidences.length }).then(async evidence => {
-      if (evidence?.parsing?.status !== 'ready') return
-      const latest = await readWorkspace()
-      const folder = latest.cases.find(item => item.id === evidence.caseId)
-      if (!folder || folder.agent?.autoAnalyze === false) return
-      await runExclusiveWorkspaceMutation(async () => {
+      if (!evidence?.parsing) return
+      const caseId = evidence.caseId
+      const key = JSON.stringify([getCurrentWorkspaceAccount(), caseId])
+      if (evidence.parsing.status !== 'ready' && !closingMemoryBatches.has(key)) return
+      const shouldQueue = await runExclusiveWorkspaceMutation(async () => {
         const current = await readWorkspace()
-        const owner = current.cases.find(item => item.id === evidence.caseId)
-        if (!owner || !current.evidences.some(item => item.id === evidenceId)) return
+        const owner = current.cases.find(item => item.id === caseId)
+        const material = current.evidences.find(item => item.id === evidenceId)
+        if (!owner || owner.agent?.autoAnalyze === false || !material?.parsing || material.parsing.revision !== evidence.parsing?.revision) return false
+        if (material.parsing?.status !== 'ready') {
+          return closingMemoryBatches.has(key) && ['review_required', 'failed'].includes(material.parsing?.status ?? '')
+        }
+        if (material.summaryStatus === 'ready' || material.summaryStatus === 'failed') return false
+        if (closingMemoryBatches.has(key) && owner.agent?.task?.evidenceIds.includes(evidenceId)) return true
         markCaseAgentQueued(owner, [evidenceId])
         await writeWorkspace(current)
+        return true
       })
-      queueBackgroundEvidenceProcessing(evidence.caseId, [evidenceId])
+      if (shouldQueue) queueBackgroundEvidenceProcessing(caseId, [evidenceId])
     }).catch(() => { /* 解析状态由解析模块记录，工作区关闭时留待下次重试。 */ })
   }
 }
@@ -245,7 +264,8 @@ async function startEvidenceParsing(evidences: Evidence[]) {
 async function rebuildCaseMemoryAfterBackgroundProcessing(caseId: string, revision: number) {
   const workspace = await readWorkspace()
   const caseFolder = workspace.cases.find((item) => item.id === caseId) ?? null
-  if (!caseFolder) {
+  if (!caseFolder || caseFolder.agent?.autoAnalyze === false
+    || caseFolder.agent?.task?.revision !== revision || caseFolder.agent.task.status !== 'processing') {
     return
   }
 
@@ -257,29 +277,40 @@ async function rebuildCaseMemoryAfterBackgroundProcessing(caseId: string, revisi
     return
   }
 
-  const perform = async () => {
-    await rebuildCaseContextMemory(workspace, caseFolder, caseEvidences)
-    await rebuildCaseStrategy(workspace, caseFolder)
-    const latest = await readWorkspace()
-    const current = latest.cases.find(c => c.id === caseId)
-    const originalPosition = caseFolder.agent?.position?.version ?? 0
-    if (!current || current.agent?.task?.revision !== revision
-      || current.agent.autoAnalyze === false
-      || current.name !== caseFolder.name || current.description !== caseFolder.description
-      || (current.agent.position?.version ?? 0) !== originalPosition
-      || objectiveInputKey(latest.evidences.filter(e => e.caseId === caseId), latest.evidenceInsights.filter(i => i.caseId === caseId))
-        !== objectiveInputKey(caseEvidences, workspace.evidenceInsights.filter(i => i.caseId === caseId))) {
-      throw new Error('材料或代理立场已变化，正在重新梳理。')
-    }
-    latest.caseContextMemories = [
-      ...latest.caseContextMemories.filter(m => m.caseId !== caseId),
-      ...workspace.caseContextMemories.filter(m => m.caseId === caseId),
-    ]
-    current.agent!.strategy = caseFolder.agent?.strategy
-    await writeWorkspace(latest)
-  }
+  const originalPosition = caseFolder.agent?.position?.version ?? 0
   const existing = getLatestCaseContextMemory(workspace, caseId)
-  const key = caseObjectiveInputKey(caseFolder, caseEvidences, workspace.evidenceInsights.filter(i => i.caseId === caseId))
+  const key = currentCaseMemoryKey(workspace, caseFolder)
+  const perform = async () => {
+    const { agentContext: _agentContext, ...memory } = await rebuildCaseContextMemory(workspace, caseFolder, caseEvidences)
+    // 先发布当前版本的客观记忆，核验无需等待依赖代理立场的策略生成。
+    const stored = await runExclusiveWorkspaceMutation(async () => {
+      const latest = await readWorkspace()
+      const current = latest.cases.find(c => c.id === caseId)
+      if (!current || current.agent?.task?.revision !== revision || current.agent.autoAnalyze === false
+        || currentCaseMemoryKey(latest, current) !== key) {
+        throw new Error('材料或代理立场已变化，正在重新梳理。')
+      }
+      const saved = getLatestCaseContextMemory(latest, caseId)
+      if (saved?.inputKey === key) return saved
+      const next = updateCaseMemorySnapshot(latest, memory, saved)
+      await writeWorkspace(latest)
+      return next
+    })
+    upsertCaseContextMemory(workspace, stored)
+    const priorStrategy = caseFolder.agent?.strategy
+    await rebuildCaseStrategy(workspace, caseFolder)
+    await runExclusiveWorkspaceMutation(async () => {
+      const latest = await readWorkspace()
+      const current = latest.cases.find(c => c.id === caseId)
+      if (!current || current.agent?.task?.revision !== revision || current.agent.autoAnalyze === false
+        || (current.agent.position?.version ?? 0) !== originalPosition || currentCaseMemoryKey(latest, current) !== key) {
+        throw new Error('材料或代理立场已变化，正在重新梳理。')
+      }
+      if (caseFolder.agent?.strategy === priorStrategy) return
+      current.agent.strategy = caseFolder.agent?.strategy
+      await writeWorkspace(latest)
+    })
+  }
   const needsModel = existing?.inputKey !== key || (caseFolder.agent?.position && existing
     && caseFolder.agent.strategy?.inputKey !== strategyInputKey(existing, caseFolder.agent.position))
   if (needsModel && isLlmConfigured()) {
@@ -287,39 +318,56 @@ async function rebuildCaseMemoryAfterBackgroundProcessing(caseId: string, revisi
   } else await perform()
 }
 
-// 记忆重建延迟合并：上传还在继续时先不重建，等这一波材料传完再重建一次。
+function cancelPendingMemoryRebuild(key: string) {
+  const job = memoryRebuilds.get(key)
+  if (!job?.timer) return
+  clearTimeout(job.timer)
+  memoryRebuilds.delete(key)
+}
+
+// 上传仍在继续时合并同案件的重建请求，明确收尾的批次在就绪后直接重建。
 function scheduleCaseMemoryRebuild(caseId: string, revision: number, notes: string[] = []) {
-  const pending = pendingMemoryRebuilds.get(caseId)
-  pendingMemoryRebuilds.set(caseId, { revision, notes: pending?.notes.length ? pending.notes : notes })
-  if (memoryRebuildTimer) {
+  const account = getCurrentWorkspaceAccount()
+  const key = JSON.stringify([account, caseId])
+  const closingRevision = closingMemoryBatches.get(key)
+  const existing = memoryRebuilds.get(key)
+  if ((closingRevision !== undefined && closingRevision > revision) || (existing && existing.revision > revision)) return
+  const immediate = closingRevision !== undefined
+  if (immediate) closingMemoryBatches.delete(key)
+  if (existing?.timer && !immediate) {
+    existing.revision = revision
+    if (notes.length) existing.notes = notes
     return
   }
-
-  memoryRebuildTimer = setTimeout(() => {
-    memoryRebuildTimer = undefined
-    const pendingEntries = [...pendingMemoryRebuilds.entries()]
-    pendingMemoryRebuilds.clear()
-    void Promise.all(pendingEntries.map(([id, pending]) =>
-      rebuildCaseMemoryAfterBackgroundProcessing(id, pending.revision)
-        .then(() => finalizeCaseAgentTask(id, pending.revision, pending.notes))
-        .catch(async (error) => {
-          const message = error instanceof Error ? error.message : '案件记忆重建失败，请重试。'
-          if (message.includes('已变化')) {
-            // 重建期间又来了新材料：交给下一轮梳理处理，不算失败。
-            queueBackgroundEvidenceProcessing(id, [])
-            return
-          }
-          await markCaseAgentTaskFailed(id, pending.revision, message)
-        }),
-    ))
-  }, 2500)
+  if (existing && !existing.timer && existing.revision === revision) return
+  cancelPendingMemoryRebuild(key)
+  const job: { revision: number; notes: string[]; timer?: ReturnType<typeof setTimeout> } = { revision, notes }
+  const run = () => {
+    job.timer = undefined
+    void runWithWorkspaceAccount(account, () => rebuildCaseMemoryAfterBackgroundProcessing(caseId, job.revision)
+      .then(() => finalizeCaseAgentTask(caseId, job.revision, job.notes))
+      .catch(async (error) => {
+        const message = error instanceof Error ? error.message : '案件记忆重建失败，请重试。'
+        if (message.includes('已变化')) {
+          queueBackgroundEvidenceProcessing(caseId, [])
+          return
+        }
+        await markCaseAgentTaskFailed(caseId, job.revision, message)
+      })
+      .catch(error => console.error('Case memory task could not be persisted:', error)))
+      .finally(() => { if (memoryRebuilds.get(key) === job) memoryRebuilds.delete(key) })
+  }
+  memoryRebuilds.set(key, job)
+  if (immediate) run()
+  else job.timer = setTimeout(run, 2500)
 }
 
 // 案件记忆就绪后，这一轮梳理才算完成。
 async function finalizeCaseAgentTask(caseId: string, revision: number, notes: string[]) {
   const latest = await readWorkspace()
-  const task = latest.cases.find((item) => item.id === caseId)?.agent?.task
-  if (!task || task.revision !== revision) {
+  const agent = latest.cases.find((item) => item.id === caseId)?.agent
+  const task = agent?.task
+  if (!task || task.revision !== revision || task.status !== 'processing' || agent.autoAnalyze === false) {
     return
   }
 
@@ -457,33 +505,27 @@ async function drainBackgroundEvidenceProcessingQueue() {
         const task = folder?.agent?.task
         if (!folder || !task || folder.agent?.autoAnalyze === false || !['queued', 'processing'].includes(task.status)) return
         const revision = task.revision
-        const unparsedEvidences = task.evidenceIds.flatMap(id => {
-          const material = initial.evidences.find(item => item.id === id)
-          return material && supportsMineru(material) && !material.parsing && material.summaryStatus !== 'ready' ? [material] : []
-        })
+        const memoryJob = memoryRebuilds.get(key)
+        if (memoryJob && !memoryJob.timer && memoryJob.revision === revision) return
+        const closing = closingMemoryBatches.has(key)
+        const caseEvidences = new Map(initial.evidences.filter(item => item.caseId === caseId).map(item => [item.id, item]))
+        const materials = closing ? [...caseEvidences.values()] : task.evidenceIds.flatMap(id => caseEvidences.get(id) ?? [])
+        const unparsedEvidences = materials.filter(item => (closing || !item.parsing) && isEvidenceParsingPending(item))
         // 只处理还没理解好的材料：分批上传时任务队列会不断追加，
         // 若每次都重扫全部材料，批次一多就会退化成材料数乘批次数次读写。
-        const pendingEvidenceIds = task.evidenceIds.filter((evidenceId) => {
-          const material = initial.evidences.find((item) => item.id === evidenceId)
-          // 非文档材料（压缩包、镜像等）没有可理解内容，不进理解流程，
-          // 否则它们会以「待解析材料」的形式堆满排除提示。
-          return material && material.type !== 'other'
-            && !['review_required', 'failed'].includes(material.parsing?.status ?? '')
-            && (!supportsMineru(material) || material.parsing?.status === 'ready')
-            && material.summaryStatus !== 'ready' && material.summaryStatus !== 'failed'
-        })
+        const pendingEvidenceIds = materials.filter(needsBackgroundEvidenceSummary).map(item => item.id)
         if (!pendingEvidenceIds.length) {
-          // 没有待理解的材料：收尾并把队列清空，等记忆重建完成再报「已更新」。
+          const waitingForParsing = closing && unparsedEvidences.length > 0
           task.status = 'processing'
-          task.stage = '正在整理案件记忆'
-          task.evidenceIds = []
+          task.stage = waitingForParsing ? '正在等待剩余材料解析' : '正在整理案件记忆'
+          if (!waitingForParsing) task.evidenceIds = []
           // 材料后来补齐了 OCR 文本或已理解成功：历史遗留的「未完成 OCR / 解析」排除记录要清掉，
           // 否则提示会一直挂在案件助手里。
           task.skippedEvidenceIds = filterStaleSkippedEvidenceIds(initial, task.skippedEvidenceIds)
           task.updatedAt = new Date().toISOString()
           await writeWorkspace(initial)
           void startEvidenceParsing(unparsedEvidences)
-          scheduleCaseMemoryRebuild(caseId, revision, [])
+          if (!waitingForParsing) scheduleCaseMemoryRebuild(caseId, revision, [])
           return
         }
         task.status = 'processing'
@@ -507,7 +549,7 @@ async function drainBackgroundEvidenceProcessingQueue() {
               if (!currentFolder || currentFolder.agent?.autoAnalyze === false) return { evidenceId, outcome: 'done', analyzed: false }
               const material = current.evidences.find(e => e.id === evidenceId)
               if (!material) return { evidenceId, outcome: 'done', analyzed: false }
-              if (supportsMineru(material)) {
+              if (supportsLocalParsing(material)) {
                 const parsed = await ensureEvidenceParsed(evidenceId)
                 if (!parsed || parsed.parsing?.status !== 'ready') return { evidenceId, outcome: 'skipped', analyzed: false }
               }
@@ -588,28 +630,32 @@ async function drainBackgroundEvidenceProcessingQueue() {
           const latest = await readWorkspace()
           const next = latest.cases.find(c => c.id === caseId)?.agent?.task
           if (next?.revision === revision) {
+            const finishedIds = new Set(pendingEvidenceIds)
+            const closingMaterials = closingMemoryBatches.has(key) ? latest.evidences.filter(item => item.caseId === caseId) : []
+            const waitingForParsing = closingMaterials.some(isEvidenceParsingPending)
+            const moreToSummarize = closingMaterials.some(item => !finishedIds.has(item.id) && needsBackgroundEvidenceSummary(item))
             const notes: string[] = []
             if (skippedEvidenceIds.length) notes.push(`已跳过 ${skippedEvidenceIds.length} 份待解析材料`)
             if (duplicateEvidenceIds.length) notes.push(`${duplicateEvidenceIds.length} 份内容重复的材料已沿用原件理解结果`)
-            next.evidenceIds = []
+            if (!waitingForParsing && !moreToSummarize) next.evidenceIds = []
             next.skippedEvidenceIds = skippedEvidenceIds
             next.duplicateEvidenceIds = duplicateEvidenceIds
             // 案件记忆还没重建完，先不报「已更新」：记忆就绪才算这一轮梳理完成。
             next.status = 'processing'
-            next.stage = '正在整理案件记忆'
+            next.stage = moreToSummarize ? '正在理解新增材料' : waitingForParsing ? '正在等待剩余材料解析' : '正在整理案件记忆'
             next.updatedAt = new Date().toISOString()
             await writeWorkspace(latest)
-            // 记忆重建延后合并：上传分批到达时只重建一次。
-            scheduleCaseMemoryRebuild(caseId, revision, notes)
+            if (moreToSummarize) queueBackgroundEvidenceProcessing(caseId, [])
+            else if (!waitingForParsing) scheduleCaseMemoryRebuild(caseId, revision, notes)
           } else if (next) {
             // 处理期间又来了新材料：这一轮的记忆已经过时，交给下一轮重建。
-            scheduleCaseMemoryRebuild(caseId, revision, [])
             queueBackgroundEvidenceProcessing(caseId, [])
           }
         } catch (error) {
           const latest = await readWorkspace()
           const next = latest.cases.find(c => c.id === caseId)?.agent?.task
           if (next?.revision === revision) {
+            closingMemoryBatches.delete(key)
             next.status = 'failed'
             next.error = error instanceof Error ? error.message : '案件梳理失败，请重试。'
             next.stage = '等待重试'
@@ -637,8 +683,10 @@ async function drainBackgroundEvidenceProcessingQueue() {
 
 // 案件被删除时撤掉排队中的材料理解任务，避免删除后队列又把该案件捞起来处理。
 function cancelBackgroundEvidenceProcessing(caseId: string) {
-  const account = getCurrentWorkspaceAccount()
-  backgroundEvidenceProcessingQueue.delete(JSON.stringify([account, caseId]))
+  const key = JSON.stringify([getCurrentWorkspaceAccount(), caseId])
+  backgroundEvidenceProcessingQueue.delete(key)
+  closingMemoryBatches.delete(key)
+  cancelPendingMemoryRebuild(key)
 }
 
 function getQuote(text: string) {
@@ -1020,6 +1068,7 @@ interface ResolvedStatuteReferenceBinding {
 }
 
 interface ParagraphAutoLinkEvidenceIntent {
+  propositionId?: string
   sentenceIndex?: number
   sentenceGroup?: string
   evidenceNumber: string
@@ -1029,6 +1078,7 @@ interface ParagraphAutoLinkEvidenceIntent {
 }
 
 interface ParagraphAutoLinkStatuteIntent {
+  propositionId?: string
   sentenceIndex?: number
   sentenceGroup?: string
   lawTitle?: string
@@ -1039,6 +1089,7 @@ interface ParagraphAutoLinkStatuteIntent {
 }
 
 interface ParagraphAutoLinkCaseIntent {
+  propositionId?: string
   sentenceIndex?: number
   sentenceGroup?: string
   query: string
@@ -1055,9 +1106,46 @@ interface ParagraphAutoLinkAnalysis {
   caseSearchTopics?: string[]
   sentenceFocus: SentenceLinkageFocus[]
   declarationCandidates?: ReturnType<typeof parseModelDeclarationCandidates>
+  propositions?: LinkageProposition[]
   evidenceLinks: ParagraphAutoLinkEvidenceIntent[]
   statuteIntents: ParagraphAutoLinkStatuteIntent[]
   caseIntents: ParagraphAutoLinkCaseIntent[]
+}
+
+type LinkageProposition = {
+  id: string
+  quote: string
+  type: import('./intelligence/verification/protocol.js').ElementType
+  sentenceRange: [number, number]
+  evidenceNeeded: boolean
+  statuteNeeded: boolean
+  caseNeeded: boolean
+}
+
+function resolvePropositionLink(
+  paragraph: CertificateParagraph,
+  analysis: ParagraphAutoLinkAnalysis | undefined,
+  intent: { propositionId?: string; sentenceIndex?: number; sentenceGroup?: string },
+  channel: 'evidence' | 'statute' | 'case',
+): { sentenceIndex: number; sentenceText: string; propositionId?: string; propositionQuote?: string } | null {
+  if (!intent.propositionId) {
+    const legacy = getEligibleLinkageAnchor(paragraph.text, analysis?.sentenceFocus ?? [], {
+      sentenceIndex: intent.sentenceIndex, sentenceText: intent.sentenceGroup,
+    }, channel)
+    if (!legacy || !analysis?.propositions) return legacy
+    const matches = analysis.propositions.filter(item => item[`${channel}Needed`]
+      && legacy.sentenceIndex >= item.sentenceRange[0] && legacy.sentenceIndex <= item.sentenceRange[1])
+    return matches.length === 1 ? { ...legacy, propositionId: matches[0].id, propositionQuote: matches[0].quote } : null
+  }
+  const proposition = analysis?.propositions?.find(item => item.id === intent.propositionId && item[`${channel}Needed`])
+  if (!proposition) return null
+  const sentence = getLinkageSentences(paragraph.text)[proposition.sentenceRange[0]]
+  return sentence ? { ...sentence, propositionId: proposition.id, propositionQuote: proposition.quote } : null
+}
+
+const propositionIdFromIntent = (item: object) => {
+  const value = (item as { propositionId?: unknown }).propositionId
+  return typeof value === 'string' ? value.trim() || undefined : undefined
 }
 
 interface NpcSearchRow {
@@ -1632,6 +1720,7 @@ function normalizeAutoLinkEvidenceIntents(input: unknown) {
     }
 
     normalized.push({
+      propositionId: propositionIdFromIntent(item),
       sentenceIndex: Number.isInteger((item as { sentenceIndex?: unknown }).sentenceIndex)
         ? (item as { sentenceIndex: number }).sentenceIndex : undefined,
       sentenceGroup: typeof (item as { sentenceGroup?: unknown }).sentenceGroup === 'string'
@@ -1685,6 +1774,7 @@ function normalizeAutoLinkStatuteIntents(input: unknown) {
     }
 
     normalized.push({
+      propositionId: propositionIdFromIntent(item),
       sentenceIndex: Number.isInteger((item as { sentenceIndex?: unknown }).sentenceIndex)
         ? (item as { sentenceIndex: number }).sentenceIndex : undefined,
       sentenceGroup: typeof (item as { sentenceGroup?: unknown }).sentenceGroup === 'string'
@@ -1722,6 +1812,7 @@ function normalizeAutoLinkCaseIntents(input: unknown) {
     }
 
     normalized.push({
+      propositionId: propositionIdFromIntent(item),
       sentenceIndex: Number.isInteger((item as { sentenceIndex?: unknown }).sentenceIndex)
         ? (item as { sentenceIndex: number }).sentenceIndex : undefined,
       sentenceGroup: typeof (item as { sentenceGroup?: unknown }).sentenceGroup === 'string'
@@ -1844,6 +1935,7 @@ async function analyzeCertificateAutoLinksWithLlm(
   )
   const docKey = normalizeDocKey(certificate.docKey)
   const extractionProfile = docKey ? documentProfile.profiles[docKey].elements : undefined
+  const needsRetrievalQueries = evidences.some(evidence => getLatestEvidenceInsight(workspace, evidence.id)?.coverage?.mode === 'retrieval')
 
   const overviewParsed = await requestLinkageParagraphBatch({
     paragraphIds: chunk.map(item => item.id),
@@ -1854,24 +1946,13 @@ async function analyzeCertificateAutoLinksWithLlm(
         role: 'system',
         content: [
           '你是法律文书整体理解助手。',
-          '先只做整体理解，不做最终挂接。',
-          '你需要结合段落前后文、案件背景、争点焦点，判断每一段的论证角色、论证目标、需要什么样的证据支撑、涉及什么法律问题、适合从什么角度检索类案。',
-          '必须严格返回 JSON 对象，格式为 {"paragraphs":[{"paragraphId":"...","paragraphSummary":"...","paragraphRole":"...","argumentGoal":"...","proofRequirements":["..."],"legalIssues":["..."],"caseSearchTopics":["..."],"sentenceFocus":[{"sentenceIndex":0,"kind":"fact","priority":"high","reason":"关键付款事实","evidenceNeeded":true,"statuteNeeded":false,"caseNeeded":false}]}]}。',
-          'paragraphRole 示例：事实主张、证据说明、真实性抗辩、关联性质疑、证明力评价、法律适用、类案比附、结论请求。',
-          'proofRequirements 要写出该段真正需要什么证据事实，不要重复原文。',
-          'legalIssues 要提炼法律规则或争议焦点，不要编造具体条号。',
-          'caseSearchTopics 要提炼适合检索类案的事实模型、裁判规则或争点词。',
-          '对每一句先判断办案价值，不要求所有句子关联。kind 只能为 fact/dispute/legal_issue/identity/background/heading；priority 只能为 high/normal/skip。',
-          '重点关注当事人关心的争议、矛盾、付款履行、责任归属、金额时间、证据薄弱点、授权和程序风险。reason 要说明实际核验价值。',
-          '标题、普通姓名地址证件编号、常识、套话和无争议的背景介绍均为 skip，三个 Needed 都为 false。不得因材料库有案例就给身份字段检索案例。',
-          '身份冒用、主体资格或代理权限真的存在争议时，可核验对应身份事实，但不得把普通证件字段泛化为法律争议。',
-          '法条仅用于具体法律适用或责任争议；案例仅用于实际存在的裁判规则争议，不是每段必选。普通事实句通常只需材料核验。',
-          '用户底稿中的怀疑是待核验线索，不等于已证实事实；无其他材料支持时保留证明缺口，不强行匹配。',
-          'sentenceFocus 的 sentenceIndex 必须沿用输入序号，不输出 sentenceText，系统会按序号还原。reason 简短，摘要最多80字，摘要相关列表最多3项，保证 JSON 完整。',
-          '每段另返回 declarationCandidates 数组，成员为 {sentenceIndex,type,quote,nature,factKinds}。quote 只复制最小连续原文，不改标点，不复制整段；sentenceIndex 用输入序号。',
-          'type 使用给定元素：required 有内容必须拆，optional 有独立核验价值才拆，off 不拆；缺少原文不要补写。证据清单按表格由本地抽取。请求与法条、事实与算式须分别标注。',
-          'nature 用 fact / opinion / legal-evaluation / background 区分客观事实、主观判断、法律评价和背景。E-FACT 只允许 fact；评价本身不是事实。factKinds 可多选 subject / act / time / place / object / result / cause / intent / procedure。',
-          '不得编造原文中不存在的事实。',
+          '结合案件记忆及同批或附带的相邻段落，识别独立可核验主张，允许跨句。只输出 JSON。',
+          '格式 {"paragraphs":[{"paragraphId":"...","sentenceFocus":[{"sentenceIndex":0,"kind":"fact","priority":"high","evidenceNeeded":true,"statuteNeeded":false,"caseNeeded":false}],"units":[{"sentenceRange":[0,0],"needVerify":true,"propositions":[{"sentenceRange":[0,0],"type":"E-FACT","quote":"连续原文","nature":"fact","factKinds":["act"]}]}]}]}。',
+          '沿用输入 paragraphId 和句序号。quote 复制最短连续原文。按 extractionProfile 的 required、optional、off 分类，请求、法条、事实和算式分别标注。',
+          'kind 为 fact/dispute/legal_issue/identity/background/heading，priority 为 high/normal/skip。标题、套话和无争议身份可跳过，有争议或不确定时保留待查。',
+          '法条用于具体法律适用或责任争议，类案用于实际裁判规则争议。未经证实的线索保留核验需要。',
+          'nature 为 fact/opinion/legal-evaluation/background，E-FACT 只用于客观事实。factKinds 可多选 subject/act/time/place/object/result/cause/intent/procedure。省略摘要、理由及重复原文。',
+          ...(needsRetrievalQueries ? ['每段可额外给出 proofRequirements 和 legalIssues 各至多两条，用于检索未覆盖的大材料。'] : []),
         ].join(' '),
       },
       {
@@ -1922,6 +2003,26 @@ async function analyzeCertificateAutoLinksWithLlm(
       return []
     }
 
+    const focus = normalizeSentenceLinkageFocus(paragraph.text, item.sentenceFocus)
+    const units = Array.isArray(item.units) ? item.units.flatMap((unit: unknown) => {
+      if (!unit || typeof unit !== 'object') return []
+      const data = unit as { propositions?: unknown }
+      return Array.isArray(data.propositions) ? data.propositions : []
+    }) : undefined
+    const declarationCandidates = parseModelDeclarationCandidates(paragraph, units ?? item.declarationCandidates)
+    const { declarations } = extractDeclarations({ ...certificate, paragraphs: [paragraph] }, declarationCandidates)
+    const propositions = declarations.map((declaration): LinkageProposition => {
+      const first = declaration.location.sentenceIndex ?? 0
+      const last = declaration.location.sentenceRange?.[1] ?? first
+      const signals = focus.slice(first, last + 1)
+      return { id: declaration.id, quote: declaration.quote, type: declaration.type, sentenceRange: [first, last],
+        evidenceNeeded: ['E-FACT', 'E-CALC', 'E-CROSS', 'E-ERR', 'E-EVID', 'E-PURP'].includes(declaration.type)
+          || (declaration.type === 'E-SUBJ' && signals.some(signal => signal.evidenceNeeded)),
+        statuteNeeded: declaration.type === 'E-LAW' || Boolean(declaration.embeddedLaws?.length)
+          || (['E-CLAIM', 'E-PROC', 'E-FOCUS', 'E-ERR'].includes(declaration.type) && signals.some(signal => signal.statuteNeeded)),
+        caseNeeded: Boolean(docKey) && (declaration.type === 'E-CASE' || (['E-FOCUS', 'E-ERR', 'E-LAW'].includes(declaration.type)
+          && signals.some(signal => signal.caseNeeded))) }
+    })
     return [[paragraphId, {
       paragraphSummary: typeof item.paragraphSummary === 'string' ? item.paragraphSummary.trim() : undefined,
       paragraphRole: typeof item.paragraphRole === 'string' ? item.paragraphRole.trim() : undefined,
@@ -1929,13 +2030,17 @@ async function analyzeCertificateAutoLinksWithLlm(
       proofRequirements: normalizeAutoLinkSignalList(item.proofRequirements, 6),
       legalIssues: normalizeAutoLinkSignalList(item.legalIssues, 6),
       caseSearchTopics: normalizeAutoLinkSignalList(item.caseSearchTopics, 6),
-      sentenceFocus: normalizeSentenceLinkageFocus(paragraph.text, item.sentenceFocus),
-      declarationCandidates: parseModelDeclarationCandidates(paragraph, item.declarationCandidates),
+      sentenceFocus: focus,
+      declarationCandidates,
+      propositions,
     }]]
   }) ?? [])
 
-  const linkagePayload = paragraphPayload.filter(paragraph => paragraphOverviews.get(paragraph.paragraphId)?.sentenceFocus
-    .some(item => item.priority !== 'skip' && (item.evidenceNeeded || item.statuteNeeded || item.caseNeeded)))
+  const linkagePayload = paragraphPayload.filter(paragraph => {
+    const overview = paragraphOverviews.get(paragraph.paragraphId)
+    return overview?.propositions?.some(item => item.evidenceNeeded || item.statuteNeeded || item.caseNeeded)
+      || overview?.sentenceFocus.some(item => item.priority !== 'skip' && (item.evidenceNeeded || item.statuteNeeded || item.caseNeeded))
+  })
   if (!linkagePayload.length) {
     for (const paragraph of chunk) {
       analyses.set(paragraph.id, {
@@ -1949,9 +2054,12 @@ async function analyzeCertificateAutoLinksWithLlm(
   }
 
   const candidateInputs = linkagePayload.flatMap(({ paragraphId }) => {
-    const sentences = (paragraphOverviews.get(paragraphId)?.sentenceFocus ?? []).flatMap(sentence =>
-      sentence.evidenceNeeded && sentence.priority !== 'skip'
-        ? [{ sentenceText: sentence.sentenceText, sentenceIndex: sentence.sentenceIndex, priority: sentence.priority }] : [])
+    const overview = paragraphOverviews.get(paragraphId)
+    const propositions = overview?.propositions?.filter(item => item.evidenceNeeded) ?? []
+    const sentences = propositions.length ? propositions.map(item => ({
+      sentenceText: item.quote, sentenceIndex: item.sentenceRange[0], priority: 'normal' as const,
+    })) : (overview?.sentenceFocus ?? []).flatMap(item => item.evidenceNeeded && item.priority !== 'skip'
+      ? [{ sentenceText: item.sentenceText, sentenceIndex: item.sentenceIndex, priority: item.priority }] : [])
     return sentences.length ? [{ id: paragraphId, sentences }] : []
   })
   let evidenceCandidates: Awaited<ReturnType<typeof buildLinkageEvidenceCandidates>> | undefined
@@ -1971,15 +2079,15 @@ async function analyzeCertificateAutoLinksWithLlm(
           '你是法律文书关联编排助手。',
           '你必须先遵循整体理解，再做局部挂接。',
           '整体理解用于判断这一段到底想证明什么、抗辩什么、需要什么支撑；局部挂接用于确定具体哪一个句组该挂到哪份证据、哪条法条、哪类案例。',
-          '优先确保关联有办案价值和准确性，不以关联数量或覆盖所有句子为目标。只能关联 overview.sentenceFocus 中非 skip 且对应 Needed 为 true 的句子。',
+          '只挂接 overview.propositions 中相应 Needed 为 true 的主张。按主张定位并核对完整引文，答辩组核对我方回应及匹配的反证。',
           '证据关联必须基于整体目标 + 句组语义 + 候选证据内容共同判断。',
           '候选的 sentenceIndexes 表示本次检索命中的句子；优先查阅 fragmentSnippets 中带定位的材料片段。',
           '标注为材料理解摘要的片段供寻找原文和核对证明范围使用。',
           '判断证据时不得主要依赖文件名或证据标题猜测，应优先依据证据摘要、关键事实、片段内容、材料类型与案件事实的对应关系。',
           '法条关联要结合法律问题和句组语义，优先输出真实可检索的 lawTitle/articleNumber/query/keywords。',
           '案例关联要优先围绕事实模型、裁判规则、争点结构来检索，不要只抄原文词语。',
-          '必须严格返回 JSON 对象，格式为 {"paragraphs":[{"paragraphId":"...","evidenceLinks":[{"sentenceIndex":0,"evidenceNumber":"E01","relation":"support","reason":"具体证明关系","quoteHint":"实际材料摘录"}],"statuteIntents":[{"sentenceIndex":0,"lawTitle":"...","articleNumber":"第六十七条","query":"...","keywords":["..."],"reason":"具体法律争议"}],"caseIntents":[{"sentenceIndex":0,"query":"...","reason":"具体裁判争议"}]}]}。',
-          '必须使用输入 sentenceIndex 定位单个句子。不要输出 sentenceGroup，不要复制文书原句，系统会还原完整原句。reason 不超过60字，quoteHint 只摘录最相关的材料原文片段，不超过100字。',
+          '必须严格返回 JSON 对象，格式为 {"paragraphs":[{"paragraphId":"...","evidenceLinks":[{"propositionId":"...","evidenceNumber":"E01","relation":"support","reason":"具体证明关系","quoteHint":"实际材料摘录"}],"statuteIntents":[{"propositionId":"...","lawTitle":"...","articleNumber":"第六十七条","query":"...","keywords":["..."],"reason":"具体法律争议"}],"caseIntents":[{"propositionId":"...","query":"...","reason":"具体裁判争议"}]}]}。',
+          'propositionId 必须使用输入提供的主张 id。reason 不超过60字，quoteHint 只摘录最相关的材料原文片段，不超过100字。',
           '每段 evidenceLinks 最多12项，statuteIntents 最多8项，caseIntents 最多6项，优先保留与争议直接相关的依据。',
           'relation 为 support/contradict/context。矛盾材料应标注 contradict 并说明同一主体、事件、时间或金额的冲突；不能仅因有否定词就认定矛盾。',
           '证件仅核验身份资格；底稿、内部意见、草稿用于线索和观点，只能标为 context，不能独立证明付款、违约或其他外部事实。',
@@ -2050,6 +2158,7 @@ async function analyzeCertificateAutoLinksWithLlm(
       sentenceFocus: paragraphOverviews.get(paragraphId)?.sentenceFocus
         ?? normalizeSentenceLinkageFocus(chunk.find(entry => entry.id === paragraphId)?.text ?? '', []),
       declarationCandidates: paragraphOverviews.get(paragraphId)?.declarationCandidates,
+      propositions: paragraphOverviews.get(paragraphId)?.propositions,
       evidenceLinks: normalizeAutoLinkEvidenceIntents(item.evidenceLinks).slice(0, 12),
       statuteIntents: normalizeAutoLinkStatuteIntents(item.statuteIntents).slice(0, 8),
       caseIntents: normalizeAutoLinkCaseIntents(item.caseIntents).slice(0, 6),
@@ -2121,19 +2230,18 @@ function attachAutoEvidenceLinksToCertificateWithLlm(
       const preservedLinks = getParagraphLinks(paragraph).filter((item) => item.note !== AUTO_EVIDENCE_LINK_NOTE)
       const analysis = analyses.get(paragraph.id)
       const sentenceFocus = analysis?.sentenceFocus ?? normalizeSentenceLinkageFocus(paragraph.text, [])
-      const takenAnchors = new Set(preservedLinks.map(item => `${item.evidenceId}:${item.sentenceIndex}`))
-      const sentenceCounts = new Map<number, number>()
+      const takenAnchors = new Set(preservedLinks.map(item => `${item.evidenceId}:${item.propositionId ?? item.sentenceIndex}`))
+      const claimCounts = new Map<string | number, number>()
       const llmLinks = (analysis?.evidenceLinks ?? [])
         .flatMap((intent) => {
-          const anchor = getEligibleLinkageAnchor(paragraph.text, sentenceFocus, {
-            sentenceIndex: intent.sentenceIndex, sentenceText: intent.sentenceGroup,
-          }, 'evidence')
+          const anchor = resolvePropositionLink(paragraph, analysis, intent, 'evidence')
           const evidence = evidenceByNumber.get(intent.evidenceNumber.toLowerCase())
           if (!anchor || !evidence || !intent.reason?.trim() || !intent.relation) {
             return []
           }
-          const key = `${evidence.id}:${anchor.sentenceIndex}`
-          if (takenAnchors.has(key) || (sentenceCounts.get(anchor.sentenceIndex) ?? 0) >= 3) return []
+          const claimKey = anchor.propositionId ?? anchor.sentenceIndex
+          const key = `${evidence.id}:${claimKey}`
+          if (takenAnchors.has(key) || (claimCounts.get(claimKey) ?? 0) >= 3) return []
           const insight = getLatestEvidenceInsight(workspace, evidence.id)
           const rawText = getMeaningfulEvidenceText(evidence.ocrText)
           const hasRawContent = Boolean(rawText)
@@ -2147,12 +2255,12 @@ function attachAutoEvidenceLinksToCertificateWithLlm(
           ]
           if (!isGroundedLinkageQuote(intent.quoteHint, sources)) return []
           const materialRole = insight?.materialRole ?? inferMaterialRoleFromContent(sources.join('\n'))
-          if (materialRole === 'identity' && !canUseIdentityMaterialForSentence(anchor.sentenceText)) return []
+          if (materialRole === 'identity' && !canUseIdentityMaterialForSentence(anchor.propositionQuote ?? anchor.sentenceText)) return []
           const relation = materialRole === 'working_draft' || materialRole === 'reference_material'
             ? 'context' as const : intent.relation
           takenAnchors.add(key)
-          sentenceCounts.set(anchor.sentenceIndex, (sentenceCounts.get(anchor.sentenceIndex) ?? 0) + 1)
-          const fragment = findBestEvidenceFragmentForParagraph(workspace, evidence, paragraph.text, intent.quoteHint, intent.sentenceGroup)
+          claimCounts.set(claimKey, (claimCounts.get(claimKey) ?? 0) + 1)
+          const fragment = findBestEvidenceFragmentForParagraph(workspace, evidence, paragraph.text, intent.quoteHint, anchor.propositionQuote ?? intent.sentenceGroup)
           return [{
             ...createEvidenceLink(
               paragraph.id,
@@ -2161,6 +2269,8 @@ function attachAutoEvidenceLinksToCertificateWithLlm(
               intent.quoteHint!.trim(),
               anchor,
             ),
+            propositionId: anchor.propositionId,
+            propositionQuote: anchor.propositionQuote,
             note: AUTO_EVIDENCE_LINK_NOTE,
             relation,
             reason: intent.reason.trim(),
@@ -2671,7 +2781,8 @@ export function sanitizeWorkspaceForClient(workspace: WorkspaceState): Workspace
       const result = certificate.verification
       let authoritiesChanged = false
       if (result?.authorityKey) {
-        const scope = ['E-LAW', 'E-CASE'].filter(type => result.declarations.some(item => item.type === type)).join(',')
+        const { usesStatutes, usesCases } = verificationAuthorityScope(result.declarations)
+        const scope = `${usesStatutes}:${usesCases}`
         const key = authorityByScope.get(scope) ?? verificationAuthorityKey(workspace, result.declarations)
         authorityByScope.set(scope, key)
         authoritiesChanged = key !== result.authorityKey
@@ -2680,7 +2791,7 @@ export function sanitizeWorkspaceForClient(workspace: WorkspaceState): Workspace
       const materialVersion = result?.materialVersion && (materialByCaseId.get(certificate.caseId) ?? verificationMaterialVersion(workspace, certificate.caseId))
       if (materialVersion) materialByCaseId.set(certificate.caseId, materialVersion)
       const inputsChanged = materialsChanged || authoritiesChanged || Boolean(materialVersion && materialVersion !== result?.materialVersion)
-      return { ...certificate, linkageStale: certificate.linkageStale === true || inputsChanged,
+      return { ...certificate, linkageStale: certificate.linkageStale === true || inputsChanged || requiresUpdatedVerification(result, certificate.docKey),
         ...(inputsChanged && result?.dirty && { linkageInputKey: undefined }) }
     }),
   }
@@ -2788,7 +2899,7 @@ export async function getEvidenceSourceAssetStream(evidenceId: string) {
 }
 
 async function hydrateEvidenceForUnderstanding(evidence: Evidence) {
-  if (supportsMineru(evidence)) {
+  if (supportsLocalParsing(evidence)) {
     const parsed = await ensureEvidenceParsed(evidence.id)
     if (!parsed || parsed.parsing?.status !== 'ready') {
       throw new AppError('材料解析结果待人工审核，请先在材料预览中确认正文。', 409, 'EVIDENCE_PARSE_REVIEW_REQUIRED')
@@ -3602,10 +3713,57 @@ async function buildCaseContextMemoryDraftWithLlm(
   }
 }
 
-function caseObjectiveInputKey(folder: CaseFolder, evidences: Evidence[], insights: EvidenceInsight[]) {
+function currentCaseMemoryKey(workspace: WorkspaceState, folder: CaseFolder, evidences = workspace.evidences.filter(item => item.caseId === folder.id)) {
+  const usable = evidences.filter(item => !item.parsing || item.parsing.status === 'ready')
   return createHash('sha256').update(JSON.stringify([
-    folder.name, folder.description, objectiveInputKey(evidences, insights),
+    folder.name, folder.description,
+    objectiveInputKey(usable, workspace.evidenceInsights),
+    verificationMaterialVersion(workspace, folder.id),
   ])).digest('hex')
+}
+
+function updateCaseMemorySnapshot(workspace: WorkspaceState, memory: CaseContextMemory, saved: CaseContextMemory | null) {
+  const next = { ...memory, id: saved?.id ?? memory.id, version: Math.max(memory.version, (saved?.version ?? 0) + 1) }
+  upsertCaseContextMemory(workspace, next)
+  return next
+}
+
+const pendingCaseMemories = new Map<string, {
+  controller: AbortController
+  promise: Promise<CaseContextMemoryDraft>
+  waiters: number
+}>()
+
+async function shareCaseMemoryDraft(key: string, build: () => Promise<CaseContextMemoryDraft>, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  let pending = pendingCaseMemories.get(key)
+  if (!pending) {
+    const controller = new AbortController()
+    const promise = (async () => withRequestAbortSignal(controller.signal, build))()
+    const next = { controller, promise, waiters: 0 }
+    pendingCaseMemories.set(key, next)
+    const forget = () => { if (pendingCaseMemories.get(key) === next) pendingCaseMemories.delete(key) }
+    void promise.then(forget, forget)
+    pending = next
+  }
+  pending.waiters++
+  let onAbort: (() => void) | undefined
+  try {
+    if (!signal) return await pending.promise
+    return await Promise.race([pending.promise, new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (signal.aborted) onAbort()
+    })])
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    pending.waiters--
+    // 请求仅在所有等候方都退出时终止，避免前台取消影响后台生成。
+    if (pending.waiters === 0 && pendingCaseMemories.get(key) === pending) {
+      pendingCaseMemories.delete(key)
+      pending.controller.abort()
+    }
+  }
 }
 
 function learnCaseRedaction(workspace: WorkspaceState, caseId: string, evidences: Evidence[]) {
@@ -3622,16 +3780,19 @@ async function rebuildCaseContextMemory(
   workspace: WorkspaceState,
   caseFolder: CaseFolder,
   evidences: Evidence[],
+  signal?: AbortSignal,
 ) {
   evidences = evidences.filter(item => !item.parsing || item.parsing.status === 'ready')
-  const insights = ensureEvidenceInsightsForCase(workspace, evidences)
   const existing = getLatestCaseContextMemory(workspace, caseFolder.id)
-  const inputKey = caseObjectiveInputKey(caseFolder, evidences, insights)
+  // 只用已保存的理解结果计算版本，避免同一份材料的临时兜底摘要产生不同指纹。
+  const inputKey = currentCaseMemoryKey(workspace, caseFolder, evidences)
+  const insights = ensureEvidenceInsightsForCase(workspace, evidences)
   if (existing?.inputKey === inputKey) return { ...existing, agentContext: caseFolder.agent }
-  const draft = await withModelRedaction(() => {
+  const key = JSON.stringify([getCurrentWorkspaceAccount(), caseFolder.id, inputKey])
+  const draft = await shareCaseMemoryDraft(key, () => withModelRedaction(() => {
     learnCaseRedaction(workspace, caseFolder.id, evidences)
     return buildCaseContextMemoryDraftWithLlm(workspace, caseFolder, evidences, insights)
-  })
+  }), signal)
   const memory: CaseContextMemory = {
     id: existing?.id ?? createId('case-memory'),
     caseId: caseFolder.id,
@@ -5003,11 +5164,19 @@ function buildImportedCertificate(caseFolder: CaseFolder, payload: ImportCertifi
       links: [],
     } satisfies CertificateParagraph))
 
+  const explicitDocKey = normalizeDocKey(payload.docKey)
+  const documentClassification = explicitDocKey ? undefined : classifyDocument({
+    fileName: payload.sourceFileName,
+    title: payload.title,
+    firstNParagraphs: normalizedParagraphs.slice(0, 12).flatMap(paragraph => paragraph.text.split(/\r?\n/u)),
+    hasTable: normalizedParagraphs.some(paragraph => paragraph.evidenceCell || /<table\b/iu.test(paragraph.richText)),
+  })
   return {
     id: createId('certificate'),
     caseId: caseFolder.id,
     title: payload.title.trim() || `${caseFolder.name}导入文书`,
-    docKey: normalizeDocKey(payload.docKey),
+    docKey: explicitDocKey ?? documentClassification?.docKey,
+    documentClassification,
     role: 'plaintiff',
     focus: '导入文书',
     paragraphIds: normalizedParagraphs.map((paragraph) => paragraph.id),
@@ -5510,16 +5679,15 @@ async function attachAutoStatuteReferencesToCertificateWithLlm(
     const analysis = analyses.get(paragraph.id)
     const nextReferences: ParagraphReference[] = []
     for (const intent of analysis?.statuteIntents ?? []) {
-      const anchor = getEligibleLinkageAnchor(paragraph.text, analysis?.sentenceFocus ?? [], {
-        sentenceIndex: intent.sentenceIndex, sentenceText: intent.sentenceGroup,
-      }, 'statute')
+      const anchor = resolvePropositionLink(paragraph, analysis, intent, 'statute')
       if (!anchor || !intent.reason?.trim()) continue
+      const sameClaim = (item: ParagraphReference) => anchor.propositionId ? item.propositionId === anchor.propositionId : item.sentenceIndex === anchor.sentenceIndex
       const existingForSentence = [...preservedReferences, ...nextReferences]
-        .filter(item => item.type === 'statute' && item.sentenceIndex === anchor.sentenceIndex)
+        .filter(item => item.type === 'statute' && sameClaim(item))
       if (existingForSentence.length >= 2) continue
       const bindings = await recommendStatuteBindingsFromWorkspace(workspace, [intent], cache, 6)
       const candidates = bindings.filter(({ binding }) => !isPlaceholderStatuteContent(binding.article.content))
-      const selections = await selectRelevantLegalLinkageCandidates('statute', anchor.sentenceText, intent.reason, candidates.map(({ binding }) => ({
+      const selections = await selectRelevantLegalLinkageCandidates('statute', anchor.propositionQuote ?? anchor.sentenceText, intent.reason, candidates.map(({ binding }) => ({
         id: binding.article.id,
         title: `${binding.document.title} ${binding.article.articleNumber}`,
         content: binding.article.content,
@@ -5527,10 +5695,12 @@ async function attachAutoStatuteReferencesToCertificateWithLlm(
       for (const selection of selections.slice(0, 2 - existingForSentence.length)) {
         const binding = candidates.find(item => item.binding.article.id === selection.id)?.binding
         if (!binding || [...preservedReferences, ...nextReferences].some(item => item.type === 'statute'
-          && item.targetId === binding.article.id && item.sentenceIndex === anchor.sentenceIndex)) continue
+          && item.targetId === binding.article.id && sameClaim(item))) continue
         const reference = buildStatuteReference(binding.document, binding.article, anchor)
         nextReferences.push({
           ...reference,
+          propositionId: anchor.propositionId,
+          propositionQuote: anchor.propositionQuote,
           reason: reference.reason ? `${reference.reason}${selection.reason}` : selection.reason,
         })
       }
@@ -5566,14 +5736,13 @@ async function attachAutoCaseReferencesToCertificateWithLlm(
     const analysis = analyses.get(paragraph.id)
     const caseReferences: ParagraphReference[] = []
     for (const intent of analysis?.caseIntents ?? []) {
-      const anchor = getEligibleLinkageAnchor(paragraph.text, analysis?.sentenceFocus ?? [], {
-        sentenceIndex: intent.sentenceIndex, sentenceText: intent.sentenceGroup,
-      }, 'case')
+      const anchor = resolvePropositionLink(paragraph, analysis, intent, 'case')
       if (!anchor || !intent.reason?.trim()) continue
+      const sameClaim = (item: ParagraphReference) => anchor.propositionId ? item.propositionId === anchor.propositionId : item.sentenceIndex === anchor.sentenceIndex
       const existingForSentence = [...preservedReferences, ...caseReferences]
-        .filter(item => item.type === 'case' && item.sentenceIndex === anchor.sentenceIndex)
+        .filter(item => item.type === 'case' && sameClaim(item))
       if (existingForSentence.length >= 2) continue
-      const query = [intent.query, anchor.sentenceText].join(' ')
+      const query = [intent.query, anchor.propositionQuote ?? anchor.sentenceText].join(' ')
       if (!queryCache.has(query)) {
         const { items } = await recommendKnowledgeCasesFromWorkspace(workspace, {
           caseId: caseFolder?.id,
@@ -5585,7 +5754,7 @@ async function attachAutoCaseReferencesToCertificateWithLlm(
 
       const entries = queryCache.get(query) ?? []
       const candidates = entries.flatMap(entry => entry.excerpts.slice(0, 2).map(excerpt => ({ entry, excerpt }))).slice(0, 10)
-      const selections = await selectRelevantLegalLinkageCandidates('case', anchor.sentenceText, intent.reason, candidates.map(({ entry, excerpt }) => ({
+      const selections = await selectRelevantLegalLinkageCandidates('case', anchor.propositionQuote ?? anchor.sentenceText, intent.reason, candidates.map(({ entry, excerpt }) => ({
         id: excerpt.id, title: entry.title,
         content: [entry.issueSummary, entry.holdingSummary, entry.reasoningSummary, excerpt.content].filter(Boolean).join('\n'),
       })))
@@ -5595,8 +5764,9 @@ async function attachAutoCaseReferencesToCertificateWithLlm(
         const [entry] = mergeKnowledgeCasesIntoWorkspace(workspace, [candidate.entry])
         const excerpt = entry?.excerpts.find(item => item.content === candidate.excerpt.content)
         if (!entry || !excerpt || [...preservedReferences, ...caseReferences].some(item => item.type === 'case'
-          && item.targetId === excerpt.id && item.sentenceIndex === anchor.sentenceIndex)) continue
-        caseReferences.push({ ...buildCaseReference(entry, excerpt, anchor), reason: selection.reason })
+          && item.targetId === excerpt.id && sameClaim(item))) continue
+        caseReferences.push({ ...buildCaseReference(entry, excerpt, anchor), propositionId: anchor.propositionId,
+          propositionQuote: anchor.propositionQuote, reason: selection.reason })
       }
     }
 
@@ -5989,19 +6159,30 @@ export async function caseAgentMessage(caseId: string, message: string, intent: 
 }
 
 export async function retryCaseAgent(caseId: string, autoAnalyze?: boolean) {
-  const workspace = await readWorkspace()
-  const folder = workspace.cases.find(c => c.id === caseId)
-  if (!folder) throw new Error('案件不存在。')
-  folder.agent ??= { autoAnalyze: true }
-  if (autoAnalyze !== undefined) folder.agent.autoAnalyze = autoAnalyze
-  if (folder.agent.autoAnalyze !== false) {
-    markCaseAgentQueued(folder, workspace.evidences.filter(e =>
-      e.caseId === caseId && e.summaryStatus !== 'ready',
-    ).map(e => e.id))
-  }
-  await writeWorkspace(workspace)
-  if (folder.agent.autoAnalyze !== false) queueBackgroundEvidenceProcessing(caseId, [])
-  return { workspace }
+  const key = JSON.stringify([getCurrentWorkspaceAccount(), caseId])
+  return runExclusiveWorkspaceMutation(async () => {
+    const workspace = await readWorkspace()
+    const folder = workspace.cases.find(c => c.id === caseId)
+    if (!folder) throw new Error('案件不存在。')
+    folder.agent ??= { autoAnalyze: true }
+    if (autoAnalyze !== undefined) folder.agent.autoAnalyze = autoAnalyze
+    const enabled = folder.agent.autoAnalyze !== false
+    if (enabled) {
+      markCaseAgentQueued(folder, workspace.evidences.filter(e => e.caseId === caseId && e.summaryStatus !== 'ready').map(e => e.id))
+    }
+    await writeWorkspace(workspace)
+    if (enabled) {
+      // 目录同步在最后一批原件登记后调用此入口。手动重试也可以立即处理已齐的材料。
+      if (autoAnalyze === undefined && folder.agent.task) {
+        closingMemoryBatches.set(key, folder.agent.task.revision)
+        cancelPendingMemoryRebuild(key)
+      }
+      queueBackgroundEvidenceProcessing(caseId, [])
+    } else {
+      cancelBackgroundEvidenceProcessing(caseId)
+    }
+    return { workspace }
+  })
 }
 
 export async function recharge(amount = 100) {
@@ -6129,6 +6310,7 @@ async function importEvidencesUnlocked(payload: EvidenceImportPayload) {
   const workspace = await readWorkspace()
   const caseFolder = workspace.cases.find((item) => item.id === payload.caseId)
   const processInBackground = payload.processInBackground === true
+  const batchKey = JSON.stringify([getCurrentWorkspaceAccount(), payload.caseId])
 
   if (!caseFolder) {
     throw new Error('案件不存在。')
@@ -6284,6 +6466,7 @@ async function importEvidencesUnlocked(payload: EvidenceImportPayload) {
   // Directory registration and source attachment must not start model work.
   if (payload.deferUnderstanding === true) {
     await writeWorkspace(workspace)
+    if (touchedEvidenceIds.size) closingMemoryBatches.delete(batchKey)
     return { workspace, created }
   }
   if (processInBackground) {
@@ -6294,8 +6477,9 @@ async function importEvidencesUnlocked(payload: EvidenceImportPayload) {
       workspace.evidences.find((item) => item.id === evidenceId)?.type !== 'other')
     if (queueEvidenceIds.length) markCaseAgentQueued(folder, queueEvidenceIds)
     await writeWorkspace(workspace)
+    if (touchedEvidenceIds.size) closingMemoryBatches.delete(batchKey)
     const parsingBatch = Array.from(touchedEvidenceIds, id => workspace.evidences.find(item => item.id === id)!)
-      .filter(supportsMineru)
+      .filter(supportsLocalParsing)
     void startEvidenceParsing(parsingBatch)
     if (queueEvidenceIds.length) queueBackgroundEvidenceProcessing(caseFolder.id, queueEvidenceIds)
     return { workspace, created }
@@ -6307,6 +6491,7 @@ async function importEvidencesUnlocked(payload: EvidenceImportPayload) {
     workspace.evidences.filter((item) => item.caseId === caseFolder.id),
   )
   await writeWorkspace(workspace)
+  if (touchedEvidenceIds.size) closingMemoryBatches.delete(batchKey)
   return { workspace, created }
 }
 
@@ -6486,7 +6671,7 @@ export async function retryEvidenceParsing(evidenceId: string, mode: 'auto' | 'd
   const workspace = await readWorkspace()
   const evidence = workspace.evidences.find(item => item.id === evidenceId)
   if (!evidence) throw new AppError('材料不存在。', 404, 'EVIDENCE_NOT_FOUND')
-  if (!supportsMineru(evidence)) throw new AppError('当前材料没有受支持的可解析原件。', 400, 'PARSE_SOURCE_REQUIRED')
+  if (!supportsLocalParsing(evidence)) throw new AppError('当前材料没有受支持的可解析原件。', 400, 'PARSE_SOURCE_REQUIRED')
   void ensureEvidenceParsed(evidenceId, { force: true, mode }).then(parsed => {
     if (parsed?.parsing?.status === 'ready') void startEvidenceParsing([parsed])
   }).catch(() => {})
@@ -6531,7 +6716,7 @@ async function prepareEvidenceSummary(
   }
 
   // 应用原件解析补丁：材料内容变化时旧的摘要缓存作废。
-  if (supportsMineru(evidence) && evidence.parsing?.status !== 'ready') {
+  if (supportsLocalParsing(evidence) && evidence.parsing?.status !== 'ready') {
     throw new AppError('材料解析结果已变化，请完成解析或人工审核后继续。', 409, 'EVIDENCE_PARSE_REVIEW_REQUIRED')
   }
   const fragments = getEvidenceFragmentsForEvidence(workspace, evidence.id)
@@ -7443,8 +7628,13 @@ export async function classifyCertificate(certificateId: string, value: string |
     if (!certificate) throw new AppError('文书已不存在。', 404, 'DOCUMENT_NOT_FOUND')
     if (certificate.docKey !== docKey) {
       certificate.docKey = docKey
+      certificate.documentClassification = undefined
       certificate.linkageInputKey = undefined
       certificate.linkageStale = true
+      if (certificate.verification) {
+        certificate.verification = { ...certificate.verification, declarations: certificate.verification.declarations.map(item =>
+          item.review ? { ...item, review: undefined } : item) }
+      }
       const caseFolder = workspace.cases.find(item => item.id === certificate.caseId)
       if (caseFolder?.status === 'ready') caseFolder.status = 'in_review'
       await writeWorkspace(workspace)
@@ -7773,7 +7963,7 @@ async function waitForVerificationMaterials(certificateId: string, reportProgres
     const certificate = workspace.certificates.find(item => item.id === certificateId)
     if (!certificate) throw new Error('文书不存在。')
     const caseEvidences = workspace.evidences.filter(item => item.caseId === certificate.caseId)
-    const materials = caseEvidences.filter(item => item.parsing || supportsMineru(item))
+    const materials = caseEvidences.filter(item => item.parsing || supportsLocalParsing(item))
     const waiting: Evidence[] = []
     const skippedMaterials: SkippedVerificationMaterial[] = []
     let processing = 0
@@ -7788,7 +7978,7 @@ async function waitForVerificationMaterials(certificateId: string, reportProgres
             || (parsing.status === 'failed' ? '解析服务未返回具体原因。' : '解析正文需对照原件确认。'),
         })
       } else if (parsing?.status === 'queued' || parsing?.status === 'processing'
-        || (!parsing && !item.ocrText?.trim() && supportsMineru(item))) {
+        || (!parsing && !item.ocrText?.trim() && supportsLocalParsing(item))) {
         waiting.push(item)
         if (parsing?.status === 'processing') processing++
       }
@@ -7845,9 +8035,10 @@ export async function autoLinkCertificate(
     const caseFolder = workspace.cases.find((item) => item.id === certificate.caseId) ?? null
     reportProgress('正在梳理案件背景、争议焦点与证据薄弱点')
     const caseContextMemory = caseFolder && caseEvidences.length
-      ? await rebuildCaseContextMemory(workspace, caseFolder, usableEvidences)
+      ? await rebuildCaseContextMemory(workspace, caseFolder, usableEvidences, signal)
       : null
     throwIfLinkageAborted(signal)
+    if (caseContextMemory) currentModelRedaction()?.addNames([...caseContextMemory.parties, ...caseContextMemory.keyPersons])
 
     const analyses = await analyzeCertificateAutoLinksWithLlm(
       workspace,
@@ -7902,15 +8093,6 @@ export async function autoLinkCertificate(
         || paragraph.richText !== latestCertificate.paragraphs[index]?.richText)) {
       throw new AppError('正文在核验期间已更新，请对保存后的正文重新核验。', 409, 'WORKSPACE_CONFLICT')
     }
-    // 联动期间重建的案件记忆：与最新工作区取版本较新的一方。
-    const memoryById = new Map(latestWorkspace.caseContextMemories.map((item) => [item.id, item]))
-    for (const memory of workspace.caseContextMemories) {
-      const current = memoryById.get(memory.id)
-      if (!current || (memory.version ?? 0) > (current.version ?? 0)) {
-        memoryById.set(memory.id, memory)
-      }
-    }
-    latestWorkspace.caseContextMemories = [...memoryById.values()]
     // 记录本次联动依赖的材料指纹：之后材料有增减或被重新理解时，可以提示用户重新核验。
     const linkageInputKey = linkageMaterialFingerprint(
       latestWorkspace.evidences.filter((item) => item.caseId === certificate.caseId),
@@ -7929,17 +8111,17 @@ export async function autoLinkCertificate(
         .filter(item => !getSentenceLinkageGuard(item.sentenceText).skip && item.kind === 'fact' && item.evidenceNeeded)
         .map(item => ({ paragraphId: paragraph.id, quote: item.sentenceText, type: 'E-FACT' as const }))
     })
-    const { declarations: extracted, docKey, classificationRequired } = extractDeclarations(merged, candidates)
+    const { declarations: extracted, docKey, classificationRequired, unresolvedUnits } = extractDeclarations(merged, candidates)
     const previous = latestCertificate.verification
     const sameRules = previous?.profileVersion === documentProfile.version && previous.docKey === docKey
     const confirmed = sameRules
-      ? confirmedDeclarationsForFullRecheck(latestCertificate, latestWorkspace, documentProfile.version, linkageInputKey, materialVersion)
+      ? confirmedDeclarationsForFullRecheck(latestCertificate, latestWorkspace, documentProfile.version, linkageInputKey, materialVersion, extracted)
       : new Map<string, import('./intelligence/verification/protocol.js').Declaration>()
     const declarations = mergeConfirmedDeclarations(extracted, confirmed, docKey)
     const targets = new Set(declarations.filter(item => !confirmed.has(item.id)).map(item => item.id))
     const retainedParagraphs = new Set([...confirmed.values()].map(item => item.location.paragraphId))
     for (const item of declarations) if (targets.has(item.id)) retainedParagraphs.delete(item.location.paragraphId)
-    const usedStatutes = declarations.some(item => item.type === 'E-LAW') || merged.paragraphs.some(paragraph =>
+    const usedStatutes = declarations.some(item => item.type === 'E-LAW' || item.embeddedLaws?.length) || merged.paragraphs.some(paragraph =>
       paragraph.references?.some(reference => reference.note === AUTO_STATUTE_REFERENCE_NOTE))
     if (usedStatutes && !isDeepStrictEqual(statuteSnapshot, latestWorkspace.knowledgeStatutes)) {
       throw new AppError('法源在核验期间已更新，请使用新版本重新核验。', 409, 'WORKSPACE_CONFLICT')
@@ -7967,14 +8149,16 @@ export async function autoLinkCertificate(
           || (usedCases && !isDeepStrictEqual(latestWorkspace.knowledgeCases, currentWorkspace.knowledgeCases))) {
           throw new AppError('核验期间正文、人工确认、材料或来源已更新，请重新核验。', 409, 'WORKSPACE_CONFLICT')
         }
-        const currentMemories = new Map(currentWorkspace.caseContextMemories.map(item => [item.id, item]))
-        for (const memory of latestWorkspace.caseContextMemories) {
-          if ((currentMemories.get(memory.id)?.version ?? -1) < (memory.version ?? 0)) currentMemories.set(memory.id, memory)
+        const currentFolder = currentWorkspace.cases.find(item => item.id === certificate.caseId)
+        const savedMemory = getLatestCaseContextMemory(currentWorkspace, certificate.caseId)
+        const memory = getLatestCaseContextMemory(workspace, certificate.caseId)
+        if (currentFolder && memory && savedMemory?.inputKey !== memory.inputKey
+          && currentCaseMemoryKey(currentWorkspace, currentFolder) === memory.inputKey) {
+          updateCaseMemorySnapshot(currentWorkspace, memory, savedMemory)
         }
-        currentWorkspace.caseContextMemories = [...currentMemories.values()]
         const basis = applyDeclarationDependencies(legalVerified).map(item => confirmed.get(item.id) ?? item)
         const result = recordVerification(currentWorkspace, previous, {
-          version: 1, profileVersion: documentProfile.version, inputKey: linkageInputKey, docKey, classificationRequired,
+          version: 1, profileVersion: documentProfile.version, inputKey: linkageInputKey, docKey, classificationRequired, unresolvedUnits,
           declarations: sameRules ? carryDeclarationReviews(previous, basis) : basis,
           ...(documentDiagnostics.length ? { documentDiagnostics } : {}),
           ...(skippedMaterials.length ? { skippedMaterials } : {}),

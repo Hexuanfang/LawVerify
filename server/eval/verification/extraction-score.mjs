@@ -52,7 +52,8 @@ function locationMatches(target, actual) {
 const positionDifference = (expected, actual, key) => expected[key] === undefined ? 0
   : Math.abs(expected[key] - (actual[key] ?? -1))
 const anchored = location => hasRange(location) || (Number.isInteger(location.row) && Number.isInteger(location.column))
-const describe = ({ id, documentId, type, location, quote, verdict }) => ({ id, documentId, type, location, quote, verdict })
+const describe = ({ id, documentId, type, location, quote, verdict, reason }) => ({ id, documentId, type, location, quote, verdict, reason })
+const red = verdict => verdict === 'fail' || verdict === 'miss'
 
 export function gradeSeedPairing(expected, predicted, { documents = [], offCandidates = [] } = {}) {
   const byDocument = new Map(documents.map(document => [document.id, document]))
@@ -124,7 +125,33 @@ export function gradeSeedPairing(expected, predicted, { documents = [], offCandi
   }
   const paired = [...pairs].map(([labelIndex, predictedIndex]) => [labels[labelIndex], active[predictedIndex]])
   const correct = paired.filter(([label, found]) => label.type === found.type)
+  const overSplitLabels = labels.filter(label => hasRange(label.location) && active.filter(prediction =>
+    prediction.documentId === label.documentId && prediction.type === label.type && hasRange(prediction.location)
+    && prediction.location.paragraphIndex === label.location.paragraphIndex && prediction.location.start >= label.location.start
+    && prediction.location.end <= label.location.end).length > 1)
+  const groupLabels = labels.filter(label => label.type === 'E-CROSS' && ['db', 'zz'].includes(byDocument.get(label.documentId)?.docKey))
+  const completeGroups = correct.filter(([label, found]) => groupLabels.includes(label) && found.crossGroup
+    && found.crossGroup.counterpart.quote && found.crossGroup.ourSide.quote && compact(found.quote).includes(compact(label.quote)))
+  const sides = ['counterpart', 'ourSide']
+  const annotatedGroups = groupLabels.filter(label => sides.every(side => {
+    const anchor = label.crossGroup?.[side]
+    return anchor?.quote?.trim() && anchored(expectedLocation(anchor, byDocument.get(label.documentId)))
+  }))
+  const exactGroups = correct.filter(([label, found]) => annotatedGroups.includes(label) && sides.every(side => {
+    const expected = label.crossGroup[side]
+    const actual = found.crossGroup?.[side]
+    return actual?.location && actual.quote === expected.quote && locationMatches(expectedLocation(expected, byDocument.get(label.documentId)), actual.location)
+  }))
   const locatedPairs = paired.filter(([label]) => anchored(label.location))
+  const locationLabels = labels.filter(label => anchored(label.location))
+  const exactLocations = correct.filter(([label, found]) => anchored(label.location) && label.quote === found.quote
+    && locationMatches(label.location, found.location))
+  const knownVerdicts = labels.filter(label => label.verdict !== undefined)
+  const redLabels = knownVerdicts.filter(label => red(label.verdict))
+  const nonRedLabels = knownVerdicts.filter(label => !red(label.verdict))
+  const correctByLabel = new Map(correct)
+  const missedRed = redLabels.filter(label => !red(correctByLabel.get(label)?.verdict))
+  const falseRed = nonRedLabels.filter(label => red(correctByLabel.get(label)?.verdict))
   const required = labels.filter(label => levelOf(label) === 'required')
   const requiredHits = new Set(correct.filter(([label]) => levelOf(label) === 'required').map(([label]) => label))
   const typed = new Set(correct.map(([label]) => label))
@@ -144,14 +171,27 @@ export function gradeSeedPairing(expected, predicted, { documents = [], offCandi
       .map(item => ({ id: item.id, purpose: levelOf(item) === 'off' ? 'profile-off' : !item.quote?.trim() && item.purpose === 'declaration' ? 'not-applicable' : item.purpose })),
     recall: ratio(correct.length, labels.length), requiredRecall: ratio(requiredHits.size, required.length),
     precision: ratio(correct.length, precisionDenominator),
+    overSplitRate: ratio(overSplitLabels.length, labels.length),
+    groupRecall: ratio(completeGroups.length, groupLabels.length),
+    groupAnchorRecall: ratio(exactGroups.length, annotatedGroups.length),
+    strictLocationRecall: ratio(exactLocations.length, locationLabels.length),
     typeAccuracy: ratio(correct.length, pairs.size),
     locationAccuracy: ratio(locatedPairs.filter(([label, found]) => locationMatches(label.location, found.location)).length, locatedPairs.length),
     verdictAccuracy: ratio(paired.filter(([label, found]) => label.verdict !== undefined && label.verdict === found.verdict).length,
       paired.filter(([label]) => label.verdict !== undefined).length),
+    endToEndVerdictAgreement: ratio(knownVerdicts.filter(label => correctByLabel.get(label)?.verdict === label.verdict).length, knownVerdicts.length),
+    redLights: {
+      missedRate: ratio(missedRed.length, redLabels.length),
+      falseAlarmRate: ratio(falseRed.length, nonRedLabels.length),
+      missed: missedRed.map(describe), falseAlarms: falseRed.map(label => ({ labelId: label.id, ...describe(correctByLabel.get(label)) })),
+      unpairedRedPredictions: active.filter((item, index) => !used.has(index) && red(item.verdict)).map(describe),
+      wrongTypeRedPredictions: paired.filter(([label, found]) => label.type !== found.type && red(found.verdict)).map(([, found]) => describe(found)),
+    },
     offFalsePositiveRate: ratio(offHits.size, offOpportunities),
     matchedDeclarations: correct.map(([label, found]) => ({ labelId: label.id, ...describe(found), extractFlag: 'ok' })),
     requiredMisses: required.filter(label => !requiredHits.has(label)).map(label => ({ ...describe(label), extractFlag: 'required_fn' })),
-    offFalsePositives: offPredictions.map(item => ({ ...describe(item), extractFlag: 'off_fp' })),
+    offFalsePositives: offPredictions.map(item => ({ ...describe(item), extractFlag: 'off_fp',
+      ...(levelOf(item) === 'off' && { profileReason: `${normalizeDocKey(byDocument.get(item.documentId)?.docKey)} 文书关闭 ${item.type}。` }) })),
     duplicatePredictions,
     unsplitPredictions: unsplit.map(describe),
     unanchoredLabels: labels.filter(label => !anchored(label.location)).map(label => label.id),

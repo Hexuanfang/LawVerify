@@ -1,11 +1,11 @@
 import type { CaseFolder, Certificate, Evidence } from './types'
-import type { DocumentDiagnostic } from '../../server/src/intelligence/verification/protocol'
+import type { DocumentDiagnostic, VerificationVerdict } from '../../server/src/intelligence/verification/protocol'
 
 /** 导出时可选的附录与批注开关 */
 export interface CertificateExportOptions {
   /** 附录一《证据编号对照表》 */
   evidenceCatalog: boolean
-  /** 附录二《段落核验记录》 */
+  /** 附录二《主张核验记录》 */
   verificationRecord: boolean
   /** 附录三《AI 辅助与人工核验声明》 */
   declaration: boolean
@@ -26,6 +26,7 @@ export interface CertificateExportContext {
   certificate: Certificate
   declarationComments?: ReadonlyMap<string, Array<{ start: number; end: number; quote: string; text: string }>>
   documentDiagnostics?: DocumentDiagnostic[]
+  effectiveVerdicts?: ReadonlyMap<string, VerificationVerdict>
   calculationNotes?: string[]
   caseFolder: { id: string; name: string; status: CaseFolder['status'] } | null
   evidences: Array<Pick<Evidence, 'id' | 'number' | 'sourceNumber' | 'name' | 'fileName' | 'type' | 'pages' | 'relativePath'>>

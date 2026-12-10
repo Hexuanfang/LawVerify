@@ -154,6 +154,8 @@ export interface EvidenceFragment {
 
 export interface EvidenceLink {
   id?: string
+  propositionId?: string
+  propositionQuote?: string
   evidenceId: string
   locator: string
   quote: string
@@ -174,6 +176,8 @@ export type LegalFinding = {
 
 export interface ParagraphReference {
   id?: string
+  propositionId?: string
+  propositionQuote?: string
   type: ParagraphReferenceType
   targetId: string
   sourceTitle: string
@@ -346,6 +350,7 @@ export interface DraftMemory {
 
 export interface Certificate {
   docKey?: import('../../server/src/intelligence/verification/protocol').DocKey
+  documentClassification?: import('../../server/src/intelligence/verification/protocol').DocumentClassification
   verification?: import('../../server/src/intelligence/verification/protocol').VerificationResult
   officeFile?: {
     id: string

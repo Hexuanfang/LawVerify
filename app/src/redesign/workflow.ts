@@ -12,6 +12,7 @@ export function wordExportReadiness(workspace: AppState, certificateId: string) 
   const blocking = elements.filter(item => blocksWordExport(item.verdict)).length
   const reason = !certificate?.paragraphs.some(paragraph => paragraph.text.trim()) ? '没有可导出的正文。'
     : needsVerification(workspace, certificateId) ? '当前正文或材料尚未完成核验，请先返回文书运行 AI 核验。'
+      : certificate.verification?.classificationRequired ? '请确认文书类型后重新核验。'
       : !elements.length ? '当前文书没有可用的核验结果。'
         : blocking ? `还有 ${blocking} 项不通过、缺源或待核验，请处理后再导出。` : ''
   return { certificate, elements, blocking, allowed: !reason, reason }
@@ -44,16 +45,17 @@ export function reviewReadiness(workspace: AppState, caseId: string, certificate
   const empty = !documents.length || documents.some(doc => !doc.paragraphs.some(paragraph => paragraph.text.trim()))
   const pendingParsing = workspace.evidences.some(item => item.caseId === caseId && item.parsing && item.parsing.status !== 'ready')
   return { total: paragraphs.length, unreviewed, red, ready: !empty && !unreviewed && !elements.some(item => blocksWordExport(item.verdict))
-    && !pendingParsing && !documents.some(item => item.verification?.dirty) }
+    && !pendingParsing && !documents.some(item => item.verification?.dirty || item.verification?.classificationRequired) }
 }
 
 export function reanchorParagraph(original: CertificateParagraph, text: string, richText: string): Partial<CertificateParagraph> {
   if (text === original.text) return { text, richText, verified: original.verified }
   const oldRanges = statementRanges(original.text)
   const nextRanges = statementRanges(text)
-  const relocate = <T extends { sentenceIndex?: number; sentenceText?: string }>(source: T): T[] => {
+  const relocate = <T extends { sentenceIndex?: number; sentenceText?: string; propositionQuote?: string }>(source: T): T[] => {
     // 段落级来源无法推断修改后仍适用；重复句也不按猜测重挂。
     if (source.sentenceIndex === undefined) return []
+    if (source.propositionQuote && !text.includes(source.propositionQuote)) return []
     const previous = oldRanges[source.sentenceIndex]
     if (!previous || oldRanges.filter(item => item.text === previous.text).length !== 1) return []
     const candidates = nextRanges.filter(item => item.text === previous.text)

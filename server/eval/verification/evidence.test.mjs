@@ -12,6 +12,49 @@ function verify(docKey, paragraphs, evidences = [], evidenceFragments = [], evid
 const evidence = (name, ocrText) => ({ id: 'ev', caseId: 'case', name, fileName: name, ocrText });
 const readSeed = async file => JSON.parse(await readFile(new URL(`./fixtures/seed/${file}.json`, import.meta.url), 'utf8'));
 
+test('一条主张收敛为证据包，同页出处保留原定位，低优先级佐证不会盖住反证', () => {
+  const text = '被告于2025年3月15日收到原告交付的货物。';
+  const different = '被告于2025年3月16日收到原告交付的货物。';
+  const materials = [
+    { ...evidence('签收单复印件', text), id: 'copy' },
+    { ...evidence('签收单原件.pdf', text), id: 'original', type: 'pdf' },
+    { ...evidence('货运回单', text), id: 'transport' },
+    { ...evidence('交付记录', text), id: 'delivery' },
+    { ...evidence('对方签收记录', different), id: 'opposing' },
+  ];
+  const fragments = [
+    { evidenceId: 'original', locator: '第 2 页 · OCR 1', page: 2, text, sequence: 0 },
+    { evidenceId: 'original', locator: '第 2 页 · OCR 2', page: 2, text: '收到原告交付的货物', sequence: 1 },
+  ];
+  const support = (evidenceId, locator = '材料全文', quote = text) => ({ evidenceId, locator, quote, relation: 'support' });
+  const [item] = verify('qs', [{ text, links: [support('copy'), support('original', fragments[0].locator),
+    support('original', fragments[1].locator, fragments[1].text), support('transport'), support('delivery'),
+    support('transport'), { ...support('opposing', '材料全文', different), relation: 'contradict' }] }], materials, fragments);
+  assert.equal(item.verdict, 'fail');
+  const { primary, corroborate, conflict, context } = item.evidencePack;
+  assert.deepEqual(primary.map(index => item.sources[index].locator), fragments.map(fragment => fragment.locator));
+  assert.equal(item.sources[primary[0]].page, 2);
+  assert.equal(item.sources[conflict[0]].id, 'opposing');
+  assert.deepEqual(corroborate.map(([index]) => item.sources[index].id), ['transport', 'delivery']);
+  assert.deepEqual(context.map(([index]) => item.sources[index].id), ['copy']);
+  assert.equal(item.sources.filter(source => source.id === 'transport').length, 1);
+});
+
+test('同一事实的原文日期冲突即使被模型标为支持也保持待核并显性展示', () => {
+  const text = '被告于2025年2月12日签收货物。';
+  const other = '被告于2025年2月13日签收货物。';
+  const bank = { ...evidence('签收单.pdf', `${text}\n${other}`), type: 'pdf' };
+  const fragments = [text, other].map((text, index) => ({ evidenceId: bank.id, page: index + 1, locator: `第 ${index + 1} 页`, text }));
+  const links = fragments.map(({ locator, text }) => ({ evidenceId: bank.id, locator, quote: text, relation: 'support' }));
+  for (const ordered of [links, [...links].reverse()]) {
+    const [item] = verify('qs', [{ text, links: ordered, verified: true }], [bank], fragments);
+    assert.equal(item.verdict, 'pending');
+    assert.equal(item.checks.A2.outcome, 'pending');
+    assert.equal(item.sources[item.evidencePack.conflict[0]].quote, other);
+    assert.equal(item.sources[item.evidencePack.primary[0]].quote, text);
+  }
+});
+
 test('旧句级链接的索引与原句不一致时，不把前一句的付款出处挂给后一句', () => {
   const first = '被告于2023年4月11日支付利息35,000元。';
   const second = '原告于2023年4月12日发送催告。';
@@ -47,12 +90,59 @@ test('证据清单缺源、证明目的越界、未定位前审指错和前审�
   const list = verify('zj', [{ text: '微信截图\t证明对方构成欺诈。\n公证书\t证明催告。' }], [evidence('微信截图', '钱我认，再宽限两个月。')]);
   assert.equal(list.find(item => item.quote.includes('欺诈')).checks.A4.outcome, 'fail');
   assert.equal(list.find(item => item.quote === '公证书').verdict, 'miss');
+  const missingRow = list.find(item => item.quote === '公证书');
+  const missingPurpose = list.find(item => item.type === 'E-PURP' && item.location.row === missingRow.location.row);
+  assert.equal(missingPurpose.verdict, 'miss');
+  assert.deepEqual(missingPurpose.dependencies, [{ id: missingRow.id, check: 'A3' }]);
+  assert.notEqual(list.find(item => item.quote.includes('欺诈')).dependencies[0].id, missingRow.id);
   assert.equal(verify('ss', [{ text: '一审认定事实错误。' }])[0].verdict, 'miss');
   const judgment = '被告已支付35,000元利息。';
   const entry = { text: '一审认定被告分文未付。', links: [{ evidenceId: 'ev', quote: judgment, locator: '本院查明' }] };
   assert.deepEqual(verify('ss', [entry], [evidence('一审判决书', judgment)], [{ evidenceId: 'ev', locator: '第1页', text: judgment }])[0].sources, []);
   const [reversed] = verify('ss', [entry], [evidence('一审判决书', judgment)], [{ evidenceId: 'ev', locator: '本院查明', text: judgment }]);
   assert.equal(reversed.checks.A2.outcome, 'fail');
+});
+
+test('清单借款证明目的按同一记录核对金额、借期和年利率', () => {
+  const purpose = '借贷合意，本金50万、借期一年、年利率12%。';
+  const original = '今借到王某人民币伍拾万元整（¥500,000），借期一年，年利率12%。';
+  const check = (quote, text = purpose) => verify('zj', [{ text: '借条原件\t证明' + text, verified: true }],
+    quote ? [evidence('借条原件', quote)] : []).find(item => item.type === 'E-PURP');
+  assert.equal(check(original).checks.A4.outcome, 'pass');
+  assert.equal(check(original).verdict, 'pass');
+  for (const changed of [
+    original.replace('伍拾万元整（¥500,000）', '陆拾万元整（¥600,000）'),
+    original.replace('借期一年', '借期两年'),
+    original.replace('年利率12%', '年利率10%'),
+    original.replace('，年利率12%', ''),
+    '今借到王某人民币500000元。另份协议借期一年，年利率12%。',
+    original + '\n今借到王某人民币500000元，借期一年，年利率10%。',
+    '今借到王某人民币伍拾万元整（¥600,000），借期一年，年利率12%。',
+  ]) assert.equal(check(changed).checks.A4.outcome, 'warn', changed);
+  assert.equal(check().checks.A4.outcome, 'miss');
+  assert.equal(check(original, '被告构成欺诈。').checks.A4.outcome, 'fail');
+});
+
+test('上诉中明确承接失真原审认定的请求重开，独立请求不受影响', () => {
+  const judgment = '被告已支付35,000元利息。';
+  const text = '一审认定被告分文未付。据此请求撤销原判。';
+  const paragraph = { text, verified: true, links: [{ evidenceId: 'ev', quote: judgment, locator: '本院查明', sentenceIndex: 0 }] };
+  const results = verify('ss', [paragraph, { text: '请求发回重审。' }],
+    [evidence('一审判决书', judgment)], [{ evidenceId: 'ev', locator: '本院查明', text: judgment }]);
+  const upstream = results.find(item => item.type === 'E-ERR');
+  const dependent = results.find(item => item.type === 'E-CLAIM' && item.location.paragraphIndex === 0);
+  assert.equal(upstream.checks.A2.outcome, 'fail');
+  assert.equal(dependent.verdict, 'pending');
+  assert.equal(dependent.checks.A2.outcome, 'pending');
+  assert.deepEqual(dependent.dependencies, [{ id: upstream.id, check: 'A2' }]);
+  assert.equal(results.find(item => item.type === 'E-CLAIM' && item.location.paragraphIndex === 1).dependencies, undefined);
+  const truth = '被告分文未付。';
+  const corrected = { ...paragraph, id: 'p0', links: [{ ...paragraph.links[0], quote: truth }] };
+  const revised = evidenceVerification.verifyEvidenceDeclarations({ id: 'doc', caseId: 'case', docKey: 'ss', paragraphs: [corrected] },
+    [upstream, dependent], { evidences: [evidence('一审判决书', truth)], evidenceInsights: [],
+      evidenceFragments: [{ evidenceId: 'ev', locator: '本院查明', text: truth }] }).find(item => item.id === dependent.id);
+  assert.equal(revised.checks.A2, undefined);
+  assert.deepEqual(revised.dependencies, dependent.dependencies);
 });
 
 test('先识别前后自相矛盾；材料支持的利息才生成完整算式', () => {
@@ -135,6 +225,50 @@ test('前审指错只接受已定位的前审材料，不能把普通凭证展�
   assert.equal(result.verdict, 'miss');
   assert.equal(result.checks.A1.outcome, 'miss');
   assert.deepEqual(result.sources, []);
+});
+
+test('前审已有链接必须对应同一指出事项，笼统指错、串页与串当事人保持缺源', () => {
+  const quote = '原审查明被告支付利息35,000元。';
+  const check = (text, locator = '第7页 · 本院查明', record = quote, name = '一审判决书') => verify('ss',
+    [{ text, links: [{ evidenceId: 'ev', locator, quote: record, relation: 'context' }] }],
+    [evidence(name, record)], [{ evidenceId: 'ev', locator, text: record }]).find(item => item.type === 'E-ERR');
+  assert.equal(check('一审认定被告分文未付。').checks.A2.outcome, 'fail');
+  for (const item of [
+    check('一审认定事实错误，适用法律错误。'),
+    check('一审认定原告分文未付。'),
+    check('一审判决第6页认定被告分文未付。'),
+    check('一审判决第7页“本院认为”认定被告分文未付。'),
+    check('一审判决第7页认定被告分文未付。', undefined, undefined, '二审判决书'),
+  ]) assert.equal(item.checks.A1.outcome, 'miss');
+  const repeatedDenial = check('一审认定被告没有支付利息35,000元。', undefined, '原审查明被告没有支付利息35,000元。');
+  assert.notEqual(repeatedDenial.checks.A2.outcome, 'fail');
+  assert.equal(check('一审认定被告没有支付本金。').verdict, 'miss');
+});
+
+test('无挂接时只用唯一同主体的有定位前审原文复核明确反转', () => {
+  const record = '被告支付利息35000元。';
+  const locator = '第7页 · 本院查明';
+  const original = evidence('一审判决书', record);
+  const fragment = { evidenceId: original.id, locator, text: record };
+  const check = (text, fragments = [fragment], materials = [original]) => verify('ss', [{ text }],
+    materials, fragments).find(item => item.type === 'E-ERR');
+  const result = check('一审认定被告分文未付。');
+  assert.equal(result.checks.A2.outcome, 'fail');
+  assert.equal(result.sources[0].locator, locator);
+  assert.equal(check('一审认定原告分文未付。').verdict, 'miss');
+  assert.equal(check('一审认定答辩人分文未付。').verdict, 'miss');
+  assert.equal(check('一审认定事实错误。').verdict, 'miss');
+  assert.equal(check('一审认定被告分文未付。', [fragment, { ...fragment, locator: '第8页 · 本院查明' }]).verdict, 'miss');
+  assert.equal(check('一审认定被告分文未付。', [fragment,
+    { ...fragment, locator: '第8页 · 本院查明', text: '被告分文未付。' }]).verdict, 'miss');
+  assert.equal(check('一审认定被告分文未付。', [fragment], [{ ...original, caseId: 'another' }]).verdict, 'miss');
+  assert.equal(check('一审认定被告分文未付。', [{ ...fragment, locator: '第7页' }]).verdict, 'miss');
+  const disputedNarrative = '原告诉称被告支付利息35000元。';
+  assert.equal(check('一审认定被告分文未付。', [{ ...fragment, text: disputedNarrative }],
+    [{ ...original, ocrText: disputedNarrative }]).verdict, 'miss');
+  const mixedPayments = '被告支付利息35000元，但未支付本金。';
+  assert.equal(check('一审认定被告分文未付。', [{ ...fragment, text: mixedPayments }],
+    [{ ...original, ocrText: mixedPayments }]).verdict, 'miss');
 });
 
 test('未带句锚的旧链接只能保留在能与原文直接对齐的句子上', () => {
@@ -295,6 +429,8 @@ test('只有对方目录明确列全才能判质证对象不存在，口头质�
   assert.equal(find(verify('zz', [{ text: absent }])).verdict, 'miss');
   const disproved = find(verify('zz', [{ text: absent }], [catalog], [], [ready]));
   assert.equal(disproved.verdict, 'fail');
+  assert.equal(disproved.checks.A2.outcome, 'not-applicable');
+  assert.equal(disproved.checks.A4.outcome, 'not-applicable');
   assert.deepEqual(disproved.sources, []);
   assert.equal(find(verify('zz', [{ text: absent }], [{ ...catalog, ocrText: catalog.ocrText.replace('共3项', '共4项') }], [], [ready])).verdict, 'miss');
 
@@ -346,7 +482,7 @@ test('冻结种子的 L1 判定使用独立构造的原文片段及实际定位'
     assert.equal(text.slice(actual.location.start, actual.location.end), actual.quote, id);
     assert.equal(actual.verdict, expected.verdict, `${id}: ${actual.reason}`);
     if (link) assert.ok(actual.sources.some(source => source.quote === quote && source.locator === locator), id);
-    if (id === 'c1-q4') assert.deepEqual(actual.differences.map(item => item.field), ['日期', '金额']);
+    if (id === 'c1-q4') assert.deepEqual(actual.differences, [{ field: '后续付款', document: text, source: quote }]);
     if (id === 'c1-s2') assert.equal(actual.differences[0].field, '前审付款认定');
     if (id === 'c2-q3') assert.match(actual.reason, /576000 − 200000 = 376000 元/u);
   }
@@ -377,15 +513,16 @@ test('c1-d1 仅在受控流水明确记载同一主体后续付款时判反证',
   const compute = sourceText => {
     const link = { evidenceId: 'ev', quote: sourceText, locator: '受控流水第 6 页', sentenceIndex: 1, sentenceText: sentence, relation: 'support' };
     const doc = { id: 'd1', docKey: 'db', caseId: 'case', paragraphs: [{ id: 'p', text, verified: true, link }] };
-    const candidates = [{ paragraphId: 'p', type: 'E-CROSS', quote: sentence }];
-    const declarations = extractDeclarations(doc, candidates).declarations;
+    const declarations = extractDeclarations(doc).declarations;
     return evidenceVerification.verifyEvidenceDeclarations(doc, declarations, { evidences: [evidence('银行流水', sourceText)],
       evidenceFragments: [{ evidenceId: 'ev', locator: link.locator, text: sourceText }], evidenceInsights: [] })
-      .find(item => item.type === label.type && item.quote === sentence);
+      .find(item => item.type === label.type && item.crossGroup?.ourSide.quote.endsWith(sentence));
   };
   assert.notEqual(compute('答辩人于2023年4月11日支付利息35,000元。').verdict, 'fail');
   const laterPayment = '答辩人于2023年5月6日支付利息2,500元。';
   const actual = compute(laterPayment);
   assert.equal(actual.verdict, label.verdict);
-  assert.deepEqual(actual.differences.find(item => item.field === '后续付款'), { field: '后续付款', document: sentence, source: laterPayment });
+  assert.deepEqual(actual.differences.find(item => item.field === '后续付款'), {
+    field: '后续付款', document: actual.crossGroup.ourSide.quote, source: laterPayment,
+  });
 });

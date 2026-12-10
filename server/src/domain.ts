@@ -133,6 +133,8 @@ export interface EvidenceFragment {
 
 export interface EvidenceLink {
   id?: string
+  propositionId?: string
+  propositionQuote?: string
   evidenceId: string
   locator: string
   quote: string
@@ -150,6 +152,8 @@ export type ParagraphReferenceWarning = 'statute-repealed' | 'statute-amended' |
 
 export interface ParagraphReference {
   id?: string
+  propositionId?: string
+  propositionQuote?: string
   type: ParagraphReferenceType
   targetId: string
   sourceTitle: string
@@ -323,6 +327,7 @@ export interface DraftMemory {
 
 export interface Certificate {
   docKey?: import('./intelligence/verification/protocol.js').DocKey
+  documentClassification?: import('./intelligence/verification/protocol.js').DocumentClassification
   verification?: import('./intelligence/verification/protocol.js').VerificationResult
   officeFile?: {
     id: string

@@ -75,6 +75,25 @@ test('超长单段独立处理并保留原文，超过软预算时仍遵守硬�
   assert.deepEqual(batches.flatMap(batch => JSON.parse(batch.messages[0].content).paragraphs), paragraphs)
 })
 
+test('整体理解只省略同批相邻段已包含的全文，保留跨批上下文', () => {
+  const three = '第三段'
+  const paragraphs = [
+    { paragraphId: 'p0', text: '第一段', previousParagraphText: '前一标题', nextParagraphText: '第二段' },
+    { paragraphId: 'p1', text: '第二段', previousParagraphText: '第一段', nextParagraphText: three },
+    { paragraphId: 'p2', text: three, previousParagraphText: '第二段', nextParagraphText: '后一标题' },
+  ]
+  const messages = [{ role: 'user', content: JSON.stringify({ paragraphs }) }]
+  const options = { stage: 'overview', paragraphIds: ['p0', 'p1', 'p2'], maxTokens: 1700, messages }
+  const batches = planLinkageParagraphBatches(options)
+  assert.deepEqual(batches.map(batch => batch.paragraphIds), [['p0', 'p1'], ['p2']])
+  assert.deepEqual(JSON.parse(batches[0].messages[0].content).paragraphs, [
+    { paragraphId: 'p0', text: '第一段', previousParagraphText: '前一标题' },
+    { paragraphId: 'p1', text: '第二段', nextParagraphText: three },
+  ])
+  assert.deepEqual(JSON.parse(batches[1].messages[0].content).paragraphs, [paragraphs[2]])
+  assert.deepEqual(JSON.parse(messages[0].content).paragraphs, paragraphs)
+})
+
 test('同一句有多份候选证据时计入全部潜在关联，避免低估输出', () => {
   const sizes = []
   for (const count of [1, 12]) {

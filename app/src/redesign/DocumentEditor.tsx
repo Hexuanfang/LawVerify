@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { SuperDoc } from 'superdoc'
 import { Save } from 'lucide-react'
 import 'superdoc/style.css'
 import { Button } from './components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from './components/ui/dialog'
+import { Textarea } from './components/ui/textarea'
 import { useApp } from './AppContext'
 import { contentSnapshot, documentHtml, readSuperDocBlocks, type DocumentBlock } from './documentContent'
+import { applyDocumentContextEdit, type DocumentContextMenuItem } from './documentContextEdits'
 import { readDocxWork } from './documentFile'
 import { reviewSelection, type DocumentSelection } from './documentSelection'
 import { DocumentToolbar } from './DocumentToolbar'
-import { createReviewHighlights, type ReviewTargetBlock } from './reviewHighlights'
+import { createReviewHighlights, type ClaimLocatorTarget, type ReviewTargetBlock } from './reviewHighlights'
 import { useDocumentDraft } from './useDocumentDraft'
 import { wordExportReadiness } from './workflow'
 import './document-editor.css'
@@ -17,6 +20,8 @@ export type DocumentEditorProps = {
   onReviewSelect: (id: string) => void
   onSelectionChange: (selection?: DocumentSelection) => void
   onClearSelectionReady: (clear: (() => void) | null) => void
+  onContextActionsChange: (actions: DocumentContextMenuItem[]) => void
+  onClaimLocatorReady?: (locate: ((id: string, side: ClaimLocatorTarget) => void) | null) => void
 }
 
 type EditorSession = {
@@ -118,6 +123,9 @@ export function DocumentEditor(props: DocumentEditorProps) {
   const [formatFallback, setFormatFallback] = useState(false)
   const [changingDocument, setChangingDocument] = useState(false)
   const [committing, setCommitting] = useState(false)
+  const [contextInput, setContextInput] = useState<{ label: string; value: string; save: (value: string) => Promise<boolean> }>()
+  const [applyingContextEdit, setApplyingContextEdit] = useState(false)
+  const contextEditInFlight = useRef(false)
   const loading = useRef(false)
   const committingRef = useRef(false)
   const revision = useRef(0)
@@ -131,6 +139,11 @@ export function DocumentEditor(props: DocumentEditorProps) {
   const canExport = useMemo(() => app.workspace && wordExportReadiness(app.workspace, certificate.id).allowed,
     [app.workspace, certificate.id])
   const exportable = editable && !draft.dirty && !draft.conflict && !formatFallback && canExport
+
+  useEffect(() => {
+    latest.current.props.onClaimLocatorReady?.((id, side) => { void current.current?.highlights.locate(id, side) })
+    return () => latest.current.props.onClaimLocatorReady?.(null)
+  }, [])
 
   function refreshHighlights(session: EditorSession, locate = false) {
     const { elements, selected, filter } = latest.current.app
@@ -194,6 +207,62 @@ export function DocumentEditor(props: DocumentEditorProps) {
     const appState = latest.current.app
     const anchored = reviewSelection(snapshot.target, session.targets, appState.certificate?.paragraphs ?? [], appState.elements)
     latest.current.props.onSelectionChange({ text, ...anchored, rect: selection.getRects()[0] })
+  }
+
+  function captureContextActions(event: MouseEvent<HTMLDivElement>) {
+    const session = current.current
+    const doc = session?.editor.activeEditor?.doc
+    if (!editable || !session || !doc || !(event.target instanceof Element)
+      || !event.target.closest('.superdoc-page, [contenteditable="true"]')) return
+    const { selection, viewport } = session.editor.ui
+    const snapshot = selection.getSnapshot()
+    const { selectionTarget } = snapshot
+    const version = revision.current
+    const isCurrent = () => current.current === session && host.current?.dataset.editable === 'true'
+      && !loading.current && !committingRef.current && revision.current === version
+    const run = async (command: Parameters<typeof applyDocumentContextEdit>[1],
+      target: typeof selectionTarget, blockIds: readonly string[], text = '') => {
+      if (contextEditInFlight.current) return false
+      contextEditInFlight.current = true
+      setApplyingContextEdit(true)
+      try {
+        if (!target) throw new Error('无法定位光标，请在正文内单击后重试。')
+        if (!await applyDocumentContextEdit(doc, command, target, blockIds, text, isCurrent)) {
+          throw new Error('无法执行该操作，请重新选择正文位置。')
+        }
+        if (current.current === session && revision.current === version) onInput()
+        return true
+      } catch (cause) {
+        toast(cause instanceof Error ? cause.message : '正文修改失败，请重试。')
+        return false
+      } finally {
+        contextEditInFlight.current = false
+        setApplyingContextEdit(false)
+      }
+    }
+    const focusEditor = () => { if (current.current === session) session.editor.activeEditor?.focus?.() }
+    if (snapshot.empty) {
+      const { clientX: x, clientY: y } = event
+      const point = x || y ? viewport.positionAt({ x, y }).then(result => result.status === 'resolved' ? result.target : null,
+        () => null) : Promise.resolve(selectionTarget)
+      props.onContextActionsChange([{ label: '新增内容', select: () => setContextInput({ label: '新增内容', value: '',
+        save: async value => run('insert', await point, [], value) }) }])
+      return
+    }
+    if (snapshot.status !== 'ready' || !selectionTarget || selectionTarget.start.kind !== 'text'
+      || selectionTarget.end.kind !== 'text' || !snapshot.target) return
+    const ids = Array.from(new Set(snapshot.target.segments.map(segment => segment.blockId)))
+    const singleParagraph = selectionTarget.start.blockId === selectionTarget.end.blockId
+    const action = (command: 'delete' | 'split' | 'merge') => () => {
+      void run(command, selectionTarget, ids).then(focusEditor)
+    }
+    props.onContextActionsChange([
+      { label: '编辑', select: () => setContextInput({ label: '编辑选中文本', value: snapshot.quotedText,
+        save: value => value === snapshot.quotedText ? Promise.resolve(true) : run('edit', selectionTarget, ids, value) }) },
+      { label: '删除', select: action('delete') },
+      { label: '拆分', disabled: !singleParagraph, select: action('split') },
+      { label: '合并', disabled: singleParagraph || ids.length !== 2, select: action('merge') },
+    ])
   }
 
   useEffect(() => {
@@ -453,7 +522,8 @@ export function DocumentEditor(props: DocumentEditorProps) {
       if (!(event.target instanceof Element) || !host.current?.contains(event.target) || event.target.closest('[data-superdoc-ext-el]')) return
       if (!editor?.ui.viewport.entityAt({ x: event.clientX, y: event.clientY }).some(hit => hit.type === 'decoration')) props.onReviewSelect('')
     }}><article className={`doc-paper document-editor-paper ${app.filter !== 'all' ? 'filtering' : ''} ${app.selected ? 'sel-mode' : ''}`}>
-      <div ref={host} className="whole-document-content" data-editable={editable} aria-label="文书正文" inert={showLoading} />
+      <div ref={host} className="whole-document-content" data-editable={editable} aria-label="文书正文"
+        inert={showLoading} onContextMenuCapture={captureContextActions} />
       {showLoading && <div className="document-editor-loading">
         <div role="status">
           <h2>正在加载文书</h2>
@@ -465,5 +535,23 @@ export function DocumentEditor(props: DocumentEditorProps) {
     <footer className="document-editor-status"><span role="status" className={draft.draftError || editingError ? 'draft-error' : ''}>
       {editingError || draft.notice || (editor && draft.ready ? '正文已同步' : '正在读取文书…')}</span>
       <span>{length.toLocaleString()} 字</span></footer>
+    <Dialog open={Boolean(contextInput)} onOpenChange={open => { if (!open && !contextEditInFlight.current) setContextInput(undefined) }}>
+      {contextInput && <DialogContent showCloseButton={false} onContextMenu={event => event.stopPropagation()}
+        onCloseAutoFocus={event => { event.preventDefault(); current.current?.editor.activeEditor?.focus?.() }}>
+        <DialogTitle>{contextInput.label}</DialogTitle>
+        <DialogDescription>确认后修改正文，可通过工具栏撤销。</DialogDescription>
+        <form className="grid gap-4" onSubmit={async event => {
+          event.preventDefault()
+          const value = new FormData(event.currentTarget).get('text')
+          if (typeof value === 'string' && await contextInput.save(value)) setContextInput(undefined)
+        }}>
+          <Textarea name="text" aria-label="正文内容" rows={5} required defaultValue={contextInput.value} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={applyingContextEdit} onClick={() => setContextInput(undefined)}>取消</Button>
+            <Button type="submit" disabled={applyingContextEdit || !editable}>确认</Button>
+          </div>
+        </form>
+      </DialogContent>}
+    </Dialog>
   </section>
 }

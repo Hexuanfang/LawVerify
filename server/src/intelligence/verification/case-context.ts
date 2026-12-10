@@ -69,5 +69,5 @@ export function assessCaseContext(declaration: Declaration, item: CaseDetail, de
   const similarity = scores.filter(score => score !== undefined).length >= 3
     ? classifyCaseSimilarity([scores[0] ?? 0, scores[1] ?? 0, scores[2] ?? 0, scores[3] ?? 0, scores[4] ?? 0]) : undefined
   const dependencies = facts.map(fact => ({ id: fact.id, check: 'C4' as const }))
-  return { dimensions, matched, comparable, accuracyReason, similarity, dependencies }
+  return { dimensions, relationScore, matched, comparable, accuracyReason, similarity, dependencies }
 }

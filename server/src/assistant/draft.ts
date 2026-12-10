@@ -137,7 +137,7 @@ export function prepareAssistantDraft(workspace: WorkspaceState, raw: Certificat
     return { ...item, sources }
   })
   const verification: VerificationResult = { version: 1, profileVersion: profile.version, inputKey,
-    docKey: extracted.docKey, classificationRequired: extracted.classificationRequired, declarations, manualReferences }
+    docKey: extracted.docKey, classificationRequired: extracted.classificationRequired, unresolvedUnits: extracted.unresolvedUnits, declarations, manualReferences }
   return {
     certificate: { ...certificate, linkageInputKey: inputKey, linkageStale: !declarations.length || extracted.classificationRequired, verification },
     draft: { type: 'draft-doc' as const, docType: extracted.docKey ?? '待确认', items: declarations.map(item => ({
@@ -288,7 +288,7 @@ export function applyDraftSupplement(workspace: WorkspaceState, document: Certif
   const declarationIds = new Set(declarations.map(item => item.id))
   return { ...next, linkageStale: true, linkageInputKey: inputKey, verification: {
     ...invalidated, version: 1, profileVersion: profile.version, inputKey, revision: randomUUID(), declarations,
-    docKey: extracted.docKey, classificationRequired: extracted.classificationRequired, authorityKey: verificationAuthorityKey(workspace, declarations),
+    docKey: extracted.docKey, classificationRequired: extracted.classificationRequired, unresolvedUnits: extracted.unresolvedUnits, authorityKey: verificationAuthorityKey(workspace, declarations),
     materialVersion: currentBaseline ? invalidated?.materialVersion : undefined,
     manualReferences: Object.fromEntries(Object.entries(manualReferences).filter(([, id]) => declarationIds.has(id))),
     dirty: { paragraphIds: [...dirtyParagraphs], declarationIds: [...dependentDeclarationIds(declarations, dirtyDeclarations)].filter(id => declarationIds.has(id)) },

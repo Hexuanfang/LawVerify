@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { Document, Packer, Paragraph } from 'docx'
 import { env } from '../../src/config/env.ts'
 import { extractDeclarations } from '../../src/intelligence/verification/extract.ts'
 import { profile } from '../../src/intelligence/verification/profile.ts'
 
-const scratch = fileURLToPath(new URL('../../../tmp/', import.meta.url))
+const scratch = fileURLToPath(new URL('../../../.work/', import.meta.url))
 mkdirSync(scratch, { recursive: true })
 const directory = mkdtempSync(`${scratch}t6-review-workspace-`)
 env.WORKSPACE_DATA_DIR = directory
@@ -16,6 +17,77 @@ env.AI_GATEWAY_MODE = 'direct'
 const { createApp } = await import('../../src/app.ts')
 const { readWorkspace, writeWorkspace, runWithWorkspaceAccount } = await import('../../src/store.ts')
 const { documentMaterialKey, recordVerification } = await import('../../src/intelligence/verification/workspace-review.ts')
+
+test('真实 DOCX 导入入口保存定型置信度，改型撤销旧确认并阻止沿用原结果', async t => {
+  const account = 'document-classification@test.invalid'
+  const caseId = 'classification-case'
+  const accountWork = action => runWithWorkspaceAccount(account, action)
+  await accountWork(async () => {
+    const workspace = await readWorkspace()
+    workspace.cases = [{ id: caseId, name: '分型测试案件', status: 'draft', createdAt: '2026-11-19' }]
+    workspace.evidences = []
+    workspace.evidenceInsights = []
+    workspace.knowledgeCases = []
+    workspace.knowledgeStatutes = []
+    workspace.certificates = []
+    await writeWorkspace(workspace)
+  })
+  const server = createApp().app.listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    rmSync(directory, { recursive: true, force: true })
+  })
+  await new Promise(resolve => server.once('listening', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const headers = { 'x-workspace-account': account }
+  const importDocx = async (fileName, ...paragraphs) => {
+    const buffer = await Packer.toBuffer(new Document({ sections: [{ children: paragraphs.map(text => new Paragraph(text)) }] }))
+    const body = new FormData()
+    body.set('caseId', caseId)
+    body.set('file', new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), fileName)
+    const response = await fetch(`${base}/api/documents/import`, { method: 'POST', headers, body, signal: AbortSignal.timeout(8000) })
+    const result = await response.json()
+    assert.equal(response.status, 200, JSON.stringify(result))
+    return (result.data ?? result).certificate
+  }
+
+  const high = await importDocx('办案材料.docx', '民事起诉状', '请求判令被告归还借款。')
+  assert.equal(high.docKey, 'qs')
+  assert.equal(high.documentClassification.confidence, 'high')
+  const medium = await importDocx('执行申请书.docx', '请查阅附页。')
+  assert.equal(medium.docKey, 'proc')
+  assert.equal(medium.documentClassification.confidence, 'medium')
+  const low = await importDocx('起诉状.docx', '对证据1的质证意见：真实性、关联性均不予认可，该证据不予采信。')
+  assert.equal(low.docKey, undefined)
+  assert.equal(low.documentClassification.confidence, 'low')
+  const conservative = extractDeclarations(low)
+  assert.equal(conservative.classificationRequired, true)
+  assert.ok(conservative.declarations.every(item => ['E-CLAIM', 'E-FACT', 'E-LAW', 'E-CALC'].includes(item.type)))
+
+  await accountWork(async () => {
+    const workspace = await readWorkspace()
+    const document = workspace.certificates.find(item => item.id === high.id)
+    const old = extractDeclarations(document).declarations.find(item => item.type === 'E-CLAIM')
+    assert.ok(old)
+    const inputKey = documentMaterialKey(workspace, caseId)
+    document.linkageInputKey = inputKey
+    document.verification = { version: 1, profileVersion: profile.version, inputKey, docKey: 'qs', classificationRequired: false,
+      declarations: [{ ...old, review: { decision: 'confirmed', revision: 'old-confirmation' } }] }
+    await writeWorkspace(workspace)
+  })
+  const response = await fetch(`${base}/api/v1/certificates/${high.id}/document-type`, {
+    method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ docKey: 'zz' }), signal: AbortSignal.timeout(8000),
+  })
+  const result = await response.json()
+  assert.equal(response.status, 200, JSON.stringify(result))
+  const changed = result.data.workspace.certificates.find(item => item.id === high.id)
+  assert.equal(changed.docKey, 'zz')
+  assert.equal(changed.linkageStale, true)
+  assert.equal(changed.linkageInputKey, undefined)
+  assert.ok(changed.verification.declarations.every(item => !item.review))
+  assert.ok(extractDeclarations(changed).declarations.every(item => item.type !== 'E-CLAIM'))
+})
 
 test('工作区刷新保留包含法条声明的已保存核验结果，原始法源改动后才失效', async t => {
   const account = 'statute-preview@test.invalid'
@@ -77,9 +149,10 @@ test('生产路由持久化同句逐声明复核，原子保存手工挂源，�
   const paragraph = { id: 'p', text, verified: false, note: '历史整段意见' }
   const certificate = { id: 'doc', caseId: 'case', title: '民事起诉状', createdAt: '2026-11-19', role: 'plaintiff', focus: '',
     docKey: 'qs', paragraphIds: ['p'], paragraphs: [paragraph] }
-  const fact = extractDeclarations(certificate).declarations.find(item => item.type === 'E-FACT')
-  assert.ok(fact, '夹具应通过生产规则抽取出事实声明')
-  const calculation = { ...fact, id: fact.id.replace(/E-FACT$/u, 'E-CALC'), type: 'E-CALC' }
+  const declarations = extractDeclarations(certificate).declarations
+  const fact = declarations.find(item => item.type === 'E-FACT')
+  const calculation = declarations.find(item => item.type === 'E-CALC')
+  assert.ok(fact && calculation, '夹具应通过生产规则抽取出事实及独立计算声明')
   const evidence = { id: 'e', caseId: 'case', type: 'text', name: '借款凭证', fileName: '凭证.txt', number: 'E01',
     uploadedAt: '2026-11-19', ocrText: text }
   const accountWork = fn => runWithWorkspaceAccount(account, fn)
@@ -161,7 +234,7 @@ test('生产路由持久化同句逐声明复核，原子保存手工挂源，�
   assert.equal(current.paragraphs[0].links[0].id, manual.id)
   await changeSource(sourceVersion)
   const rechecked = await Promise.all([recheck(), recheck()])
-  assert.equal(rechecked.filter(result => /event: done/u.test(result)).length, 1)
+  assert.equal(rechecked.filter(result => /event: done/u.test(result)).length, 1, rechecked.join('\n'))
   assert.equal(rechecked.filter(result => /event: error/u.test(result)).length, 1)
   current = await readDocument()
   assert.equal(current.verification.dirty, undefined)

@@ -20,8 +20,8 @@ function estimateParagraphOutput(paragraph: ParagraphPayload, stage: LinkageStag
   const sentenceCount = Math.max(1, sentences.length)
   if (stage === 'overview') return 350 + sentenceCount * 160
 
-  const overview = paragraph.overview as { sentenceFocus?: Array<Record<string, unknown>> } | undefined
-  const focus = overview?.sentenceFocus ?? Array.from({ length: sentenceCount }, () => ({ evidenceNeeded: true }))
+  const overview = paragraph.overview as { propositions?: Array<Record<string, unknown>>; sentenceFocus?: Array<Record<string, unknown>> } | undefined
+  const focus = overview?.propositions ?? overview?.sentenceFocus ?? []
   const active = focus.filter(item => item.priority !== 'skip')
   const candidates = Array.isArray(paragraph.evidenceCandidates) ? paragraph.evidenceCandidates.length : 1
   // 估算 JSON 字段、理由和真实摘录的输出量，并遵循现有单段关联数量上限。
@@ -61,7 +61,15 @@ export function planLinkageParagraphBatches(
       const paragraph = template.entries.get(id)
       return paragraph ? [paragraph] : []
     })
-    return { ...template.message, content: JSON.stringify({ ...template.payload, paragraphs }) }
+    const selected = options.stage === 'overview' ? paragraphs.map((paragraph, index) => {
+      const { previousParagraphText, nextParagraphText, ...rest } = paragraph
+      return {
+        ...rest,
+        ...(previousParagraphText !== paragraphs[index - 1]?.text ? { previousParagraphText } : {}),
+        ...(nextParagraphText !== paragraphs[index + 1]?.text ? { nextParagraphText } : {}),
+      }
+    }) : paragraphs
+    return { ...template.message, content: JSON.stringify({ ...template.payload, paragraphs: selected }) }
   })
   const textParts = (messages: LlmChatMessage[]) => messages.flatMap(message => typeof message.content === 'string'
     ? [message.content] : message.content.flatMap(part => part.type === 'text' ? [part.text] : []))

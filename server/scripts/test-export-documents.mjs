@@ -205,7 +205,7 @@ test('两个 Word 都拒绝本机脏稿，清稿和已判定黄灯均生成实�
     workspace.certificates[0].paragraphs = [{ ...body, links: [{ ...body.links[0], relation: 'context' }] }]
     await exportCertificateToWord(workspace, certificate.id, options)
     const entries = readZipEntries(await blobs.at(-1).arrayBuffer())
-    assert.match(entries.get('word/document.xml'), /段落核验记录/)
+    assert.match(entries.get('word/document.xml'), /主张核验记录/)
     assert.match(entries.get('word/document.xml'), /黄·待核对/)
     assert.equal(/<w:comment\b/u.test(entries.get('word/comments.xml') ?? ''), review)
     assert.equal(/<w:commentRangeStart\b/u.test(entries.get('word/document.xml')), review)
@@ -279,7 +279,9 @@ test('两个 Word 都拒绝本机脏稿，清稿和已判定黄灯均生成实�
         assert.doesNotMatch(xml, /qa-profile-v12|实际采纳的助手引用|律师在本机确认段落/u)
         continue
       }
-      const appendix = xml.slice(xml.indexOf('段落核验记录'))
+      const appendixStart = xml.indexOf('附录二　主张核验记录')
+      assert.ok(appendixStart >= 0, '清洁版缺少主张核验记录附录')
+      const appendix = xml.slice(appendixStart)
       for (const value of ['qa-profile-v12', '核验时间', '最近法源核对', '中华人民共和国民法典 2021-01', '联动影响',
         '法律依据对应已核实的合同事实', '依赖声明 · 双方订立购销合同。', '受影响声明 · 相关依据为民法典第五百七十七条。',
         '律师甲', '实际采纳的助手引用', '涉及 1 项声明', '律师在本机确认段落']) {
@@ -367,7 +369,7 @@ test('导出产物：正文、附录、页码域与 Word 批注都落到包里',
   const documentXml = entries.get('word/document.xml')
   assert.match(documentXml, /民事起诉状/)
   assert.match(documentXml, /附录一　证据编号对照表/)
-  assert.match(documentXml, /附录二　段落核验记录/)
+  assert.match(documentXml, /附录二　主张核验记录/)
   assert.match(documentXml, /附录三　AI 辅助与人工核验声明/)
   assert.match(documentXml, /commentReference/)
 

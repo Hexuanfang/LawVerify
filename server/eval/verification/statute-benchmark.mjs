@@ -7,7 +7,7 @@ import { quotedStatuteText } from '../../src/intelligence/verification/review-st
 const fixtureDate = '2023-03-15'
 const toolFailures = new Set(['TOOL-EMPTY', 'TOOL-NO-HITS', 'TOOL-403'])
 const lawCases = new Set(['ADV-02', 'ADV-03', 'ADV-04', 'ADV-10', 'STATUTE-HISTORICAL', 'STATUTE-REPLACEMENT-ONLY',
-  'STATUTE-QUOTE-FORMATTING', 'STATUTE-QUOTE-PERIOD', 'SOURCE-NO-URL', ...toolFailures])
+  'STATUTE-QUOTE-FORMATTING', 'STATUTE-QUOTE-PERIOD', 'STATUTE-EXCERPT-REVIEW', 'SOURCE-NO-URL', ...toolFailures])
 const lawName = value => value?.replace(/^中华人民共和国/u, '')
 
 function fixedProvider(details) {
@@ -83,6 +83,7 @@ export async function scoreStatuteControlled(item, fixtures) {
   const pass = Object.entries(expected).every(([key, value]) => {
     if (key === 'failedCheck') return actual.checks[value]?.outcome === 'fail'
     if (key === 'passedCheck') return actual.checks[value]?.outcome === 'pass'
+    if (key === 'pendingCheck') return actual.checks[value]?.outcome === 'pending'
     if (key === 'suggestionContains') return actual.verifiedText?.includes(value)
     return actual[key] === value
   })

@@ -122,7 +122,7 @@ function stageCitation(target: Certificate, workspace: WorkspaceState, card: Ret
     document.verification = {
       ...invalidated,
       version: 1, profileVersion: profile.version, inputKey: materialVersion, docKey: extracted.docKey,
-      classificationRequired: extracted.classificationRequired, documentDiagnostics: baseline?.documentDiagnostics,
+      classificationRequired: extracted.classificationRequired, unresolvedUnits: extracted.unresolvedUnits, documentDiagnostics: baseline?.documentDiagnostics,
       revision: randomUUID(), authorityKey: verificationAuthorityKey(latest, declarations), declarations, manualReferences,
       dirty: { paragraphIds: [...new Set([...(invalidated?.dirty?.paragraphIds ?? []), paragraph.id])],
         declarationIds: [...new Set([...(invalidated?.dirty?.declarationIds ?? []), ...affected])] },

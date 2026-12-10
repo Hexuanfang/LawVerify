@@ -62,26 +62,26 @@ let parserPool: Promise<DocumentParserPool> | undefined
 
 async function createParserPool(): Promise<DocumentParserPool> {
   const bundle = env.PARSER_BUNDLE_ROOT
-  const source = !bundle ? [path.resolve(getRuntimeRoot(), '../python-workers'),
-    fileURLToPath(new URL('../../../python-workers', import.meta.url))]
+  const source = !bundle ? [path.resolve(getRuntimeRoot(), '../document-parser'),
+    fileURLToPath(new URL('../../../document-parser', import.meta.url))]
     .find(directory => existsSync(path.join(directory, 'worker.py'))) : undefined
   const scripts = bundle ? path.join(bundle, 'python') : source
-  const runtime = bundle ?? (source && path.resolve(source, '../tmp'))
+  const runtime = bundle ?? (source && path.resolve(source, '../.work'))
   const executable = process.platform === 'win32' ? ['python.exe'] : ['bin', 'python3']
-  const bundledPython = runtime && path.join(runtime, 'python-runtime', ...executable)
+  const bundledPython = runtime && path.join(runtime, bundle ? 'python-runtime' : 'textualization-runtime', ...executable)
   const python = (!bundle && env.LAWVERIFY_PYTHON?.trim())
     || (bundledPython && existsSync(bundledPython) ? bundledPython : undefined)
-  const models = bundle ? path.join(bundle, 'mineru-home') : env.LAWVERIFY_MINERU_HOME || (source && path.join(source, 'mineru-home'))
   if (!python || !scripts || !existsSync(path.join(scripts, 'worker.py'))) {
     throw new AppError('本机 Python 解析环境尚未就绪，请检查安装或开发配置。', 503, 'PARSER_NOT_CONFIGURED')
   }
   const { HttpWorkerPool } = await import(pathToFileURL(path.join(scripts, 'http-worker-pool.mjs')).href)
   return new HttpWorkerPool({ python, script: path.join(scripts, 'worker.py'), size: env.PARSER_WORKERS,
-    desktopResources: { keepWarm: Boolean(bundle), gpu: process.platform === 'win32' && ['auto', 'gpu'].includes(env.PARSER_DEVICE),
-      preferGpu: env.PARSER_DEVICE === 'gpu' },
+    desktopResources: { keepWarm: Boolean(bundle) },
     maxQueued: 16, startupTimeoutMs: 300_000, taskTimeoutMs: env.PARSER_TIMEOUT_MS,
-    workerEnv: { LAWVERIFY_PARSER_ROOT: parserRoot(), LAWVERIFY_MINERU_HOME: models,
-      MINERU_MODEL_ONNX_DEVICE: env.PARSER_DEVICE, LAWVERIFY_PARSER_BUNDLED: bundle ? '1' : '0',
+    workerEnv: { LAWVERIFY_PARSER_ROOT: parserRoot(),
+      LAWVERIFY_PARSER_TIMEOUT_MS: String(env.PARSER_TIMEOUT_MS),
+      LAWVERIFY_TEXTUALIZATION_MODELS: bundle ? path.join(bundle, 'textualization-models')
+        : env.LAWVERIFY_TEXTUALIZATION_MODELS || (runtime && path.join(runtime, 'textualization-models')),
       PYTHONHOME: undefined, PYTHONPATH: undefined, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' },
   })
 }

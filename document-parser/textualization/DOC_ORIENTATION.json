@@ -1,0 +1,12 @@
+{
+  "name": "PP-LCNet_x1_0_doc_ori",
+  "repository": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
+  "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+  "retrieved": "2026-11-22",
+  "license": "Apache-2.0",
+  "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx",
+  "mirror": "https://www.modelscope.cn/models/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/master/inference.onnx",
+  "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+  "bytes": 6788069,
+  "official_latest_reference": "https://www.paddleocr.ai/latest/en/version3.x/module_usage/doc_img_orientation_classification.html"
+}

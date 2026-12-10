@@ -7,6 +7,7 @@ function runtimeFileNeeded(root, source) {
   const relative = path.relative(root, source).replaceAll('\\', '/')
   const parts = relative.split('/')
   return !parts.some(part => ['__pycache__', 'test', 'tests', '.pytest_cache'].includes(part))
+    && !/(?:^|\/)site-packages\/rapidocr\/models(?:\/|$)/.test(relative)
     && !/\.(pyc|pyo|pdb)$/i.test(source)
     && !/^(include|libs|Scripts)(\/|$)/.test(relative)
     && !/^Lib\/(idlelib|ensurepip|tkinter|turtledemo)(\/|$)/.test(relative)
@@ -51,39 +52,40 @@ function normalizeGzipTime(file) {
 }
 
 function prepareParserResources(serverRoot, targetRoot, options = {}) {
-  const runtime = options.runtime || process.env.LAWVERIFY_PARSER_RUNTIME_SOURCE || path.resolve(serverRoot, '../tmp/parser-runtime')
-  const modelHome = path.resolve(serverRoot, '../python-workers/mineru-home')
-  const models = options.models || process.env.LAWVERIFY_PARSER_MODELS_SOURCE
-    || (fs.existsSync(modelHome) ? modelHome : path.join(serverRoot, 'python', '.models'))
+  const runtime = options.runtime || process.env.LAWVERIFY_PARSER_RUNTIME_SOURCE || path.resolve(serverRoot, '../.work/textualization-runtime')
   const executable = process.platform === 'win32' ? 'python.exe' : 'bin/python3'
   if (!fs.existsSync(path.join(runtime, executable)) || fs.existsSync(path.join(runtime, 'pyvenv.cfg'))) {
     throw new Error('缺少可搬移的 Python 解析运行环境，请先运行 server/scripts/prepare-parser-runtime.py。')
-  }
-  if (!fs.existsSync(path.join(models, 'models', 'MinerU-4_models_onnx'))) {
-    throw new Error('缺少 MinerU ONNX 模型，请准备对应平台的解析资源。')
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(runtime, 'lawverify-runtime.json'), 'utf8'))
   if (manifest.platform !== process.platform) throw new Error('Python 解析运行环境与构建平台不匹配。')
   const normalizedArch = value => ({ AMD64: 'x64', x86_64: 'x64', aarch64: 'arm64' }[value] || value)
   const targetArch = options.arch || process.env.LAWVERIFY_PARSER_TARGET_ARCH || process.arch
   if (normalizedArch(manifest.architecture) !== normalizedArch(targetArch)) throw new Error('Python 解析运行环境与目标架构不匹配，请按架构分别构建。')
-  const workerRoot = path.resolve(serverRoot, '../python-workers')
-  const legacySource = path.join(serverRoot, 'python')
-  const sourceRoot = options.mode === 'download' && fs.existsSync(path.join(legacySource, 'worker.py')) ? legacySource : workerRoot
-  fs.cpSync(sourceRoot, path.join(targetRoot, 'python'), {
-    recursive: true, filter: source => source === sourceRoot || /\.(py|txt|md)$/.test(source),
+  if (typeof manifest.engineVersion !== 'string' || !manifest.engineVersion.startsWith('textualization-')) {
+    throw new Error('请使用 Textualization 解析运行环境。')
+  }
+  const models = options.models || process.env.LAWVERIFY_PARSER_MODELS_SOURCE
+    || path.resolve(runtime, '../textualization-models')
+  const textualizationWeights = ['PP-OCRv6_det_tiny.onnx', 'PP-OCRv6_rec_tiny.onnx',
+    'ch_ppocr_mobile_v2.0_cls_infer.onnx', 'PP-LCNet_x1_0_doc_ori.onnx']
+  if (!textualizationWeights.every(name => fs.existsSync(path.join(models, name)))) {
+    throw new Error('缺少 Textualization ONNX 模型，请准备对应平台的解析资源。')
+  }
+  const workerRoot = path.resolve(serverRoot, '../document-parser')
+  fs.cpSync(workerRoot, path.join(targetRoot, 'python'), {
+    recursive: true, filter: source => source === workerRoot || path.relative(workerRoot, source) === 'textualization'
+      || /\.(py|txt|md)$/.test(source),
   })
-  if (options.mode !== 'download') {
-    for (const name of ['http-worker-pool.mjs', 'desktop-resources.mjs', 'python-workers.ts']) {
-      fs.copyFileSync(path.join(workerRoot, name), path.join(targetRoot, 'python', name))
-    }
+  for (const name of ['http-worker-pool.mjs', 'desktop-resources.mjs', 'worker-pool.ts']) {
+    fs.copyFileSync(path.join(workerRoot, name), path.join(targetRoot, 'python', name))
   }
   fs.cpSync(runtime, path.join(targetRoot, 'python-runtime'), {
     recursive: true, verbatimSymlinks: true, filter: source => runtimeFileNeeded(runtime, source),
   })
-  fs.cpSync(models, path.join(targetRoot, 'mineru-home'), {
-    recursive: true, filter: source => !['.cache', '__pycache__', '.derived', '.locks'].includes(path.basename(source)),
-  })
+  const modelTarget = path.join(targetRoot, 'textualization-models')
+  fs.mkdirSync(modelTarget, { recursive: true })
+  for (const name of textualizationWeights) fs.copyFileSync(path.join(models, name), path.join(modelTarget, name))
   if (options.mode !== 'download') return
   if (process.platform !== 'win32') throw new Error('按需解析资源当前仅用于 Windows。')
   const output = options.outputDirectory || path.join(serverRoot, '..', 'app', process.env.LAWVERIFY_BUILDER_OUTPUT_DIR || 'release', 'parser-resources')
@@ -92,8 +94,8 @@ function prepareParserResources(serverRoot, targetRoot, options = {}) {
   try {
     console.log('正在压缩独立解析资源…')
     // 固定复制品的时间戳，使仅更新应用时仍能复用同一份解析资源。
-    for (const name of ['python-runtime', 'mineru-home']) normalizeArchiveTimes(path.join(targetRoot, name))
-    execFileSync('tar.exe', ['-czf', temporary, '-C', targetRoot, 'python-runtime', 'mineru-home'], {
+    for (const name of ['python-runtime', 'textualization-models']) normalizeArchiveTimes(path.join(targetRoot, name))
+    execFileSync('tar.exe', ['-czf', temporary, '-C', targetRoot, 'python-runtime', 'textualization-models'], {
       windowsHide: true, stdio: 'pipe', timeout: 30 * 60 * 1000,
     })
     normalizeGzipTime(temporary)
@@ -109,7 +111,7 @@ function prepareParserResources(serverRoot, targetRoot, options = {}) {
       url: `${baseUrl}/api/web/parser-resources/${sha256}.tar.gz`,
     }, null, 2))
     // 安装包只带固定清单，完整环境从独立资源包安装到用户数据目录。
-    for (const name of ['python-runtime', 'mineru-home']) fs.rmSync(path.join(targetRoot, name), { recursive: true, force: true })
+    for (const name of ['python-runtime', 'textualization-models']) fs.rmSync(path.join(targetRoot, name), { recursive: true, force: true })
     console.log(`解析资源包：${destination} (${(size / 1024 ** 2).toFixed(2)} MB)`)
   } finally {
     fs.rmSync(temporary, { force: true })

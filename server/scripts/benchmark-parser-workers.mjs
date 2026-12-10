@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createParserTestClient } from './parser-test-client.mjs'
 import { createParserFixtures } from './parser-test-fixtures.mjs'
@@ -6,7 +6,9 @@ import { createParserFixtures } from './parser-test-fixtures.mjs'
 const root = path.resolve(import.meta.dirname, '../..')
 const { parseFile } = createParserTestClient()
 const samples = createParserFixtures()
-const directory = await mkdtemp(path.join(root, 'tmp/mineru-benchmark-'))
+const scratch = path.join(root, '.work')
+await mkdir(scratch, { recursive: true })
+const directory = await mkdtemp(path.join(scratch, 'parser-benchmark-'))
 const inputs = ['scan.pdf', 'mixed.pdf', 'table.pdf', 'scan.pdf', 'mixed.pdf', 'table.pdf', 'scan.pdf', 'mixed.pdf']
 const runs = []
 

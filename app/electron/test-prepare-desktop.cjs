@@ -6,13 +6,14 @@ const { spawnSync } = require('node:child_process')
 const vm = require('node:vm')
 
 const project = path.resolve(__dirname, '../..')
+const scratch = path.join(project, '.work')
 
 test('桌面服务启动时不从用户目录读取旧的解析凭据文件', () => {
   const source = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8')
   const start = source.indexOf('function applyDesktopServerEnv(port)')
   const end = source.indexOf('async function startPackagedServer()', start)
   const env = {}
-  const userData = path.join(project, 'tmp/parser-config-fixture')
+  const userData = path.join(project, '.work/parser-config-fixture')
   vm.runInNewContext(source.slice(start, end) + '\napplyDesktopServerEnv(18787)', {
     app: { getPath: () => userData }, path, __dirname, process: { env, resourcesPath: userData }, isDev: true,
     fs: {
@@ -28,18 +29,25 @@ test('桌面服务启动时不从用户目录读取旧的解析凭据文件', ()
 })
 
 function fixture(endpoints = { loginBaseUrl: 'https://lawverify.zhijing.fun' }) {
-  const root = fs.mkdtempSync(path.join(project, 'tmp/local-desktop-package-'))
+  fs.mkdirSync(scratch, { recursive: true })
+  const root = fs.mkdtempSync(path.join(scratch, 'local-desktop-package-'))
   const electron = path.join(root, 'app/electron')
-  const worker = path.join(root, 'python-workers')
-  const runtime = path.join(root, 'tmp/parser-runtime')
+  const worker = path.join(root, 'document-parser')
+  const runtime = path.join(root, '.work/textualization-runtime')
+  const models = path.join(root, '.work/textualization-models')
   const executable = path.join(runtime, process.platform === 'win32' ? 'python.exe' : 'bin/python3')
   fs.mkdirSync(electron, { recursive: true })
-  fs.mkdirSync(path.join(worker, 'mineru-home/models/MinerU-4_models_onnx'), { recursive: true })
+  fs.mkdirSync(worker, { recursive: true })
+  fs.mkdirSync(models, { recursive: true })
+  for (const name of ['PP-OCRv6_det_tiny.onnx', 'PP-OCRv6_rec_tiny.onnx',
+    'ch_ppocr_mobile_v2.0_cls_infer.onnx', 'PP-LCNet_x1_0_doc_ori.onnx']) {
+    fs.writeFileSync(path.join(models, name), 'fixture')
+  }
   fs.mkdirSync(path.dirname(executable), { recursive: true })
   fs.writeFileSync(executable, 'fixture')
   fs.writeFileSync(path.join(runtime, 'lawverify-runtime.json'), JSON.stringify({ platform: process.platform,
-    architecture: process.platform === 'win32' ? 'x64' : process.arch }))
-  for (const name of ['worker.py', 'http-worker-pool.mjs', 'desktop-resources.mjs', 'python-workers.ts']) {
+    architecture: process.platform === 'win32' ? 'x64' : process.arch, engineVersion: 'textualization-0.4.0' }))
+  for (const name of ['worker.py', 'http-worker-pool.mjs', 'desktop-resources.mjs', 'worker-pool.ts']) {
     fs.writeFileSync(path.join(worker, name), 'fixture')
   }
   fs.mkdirSync(path.join(root, 'server/dist'), { recursive: true })
@@ -67,12 +75,12 @@ test('桌面构建内置 Python、模型和解析进程池', () => {
   const config = fs.readFileSync(path.join(target, '.env.local'), 'utf8')
   assert.doesNotMatch(config, /^PARSER_(SERVICE|TICKET)/m)
   assert.ok(fs.existsSync(path.join(target, 'dist/app.js')))
-  for (const name of ['python', 'python-runtime', 'mineru-home', 'parser-resource.json']) {
+  for (const name of ['python', 'python-runtime', 'textualization-models', 'parser-resource.json']) {
     assert.ok(!fs.existsSync(path.join(target, name)), name)
   }
   const resources = path.join(root, 'app/.desktop/parser')
-  for (const name of ['python/worker.py', 'python/http-worker-pool.mjs', 'python/desktop-resources.mjs', 'python/python-workers.ts',
-    'python-runtime/lawverify-runtime.json', 'mineru-home/models/MinerU-4_models_onnx']) {
+  for (const name of ['python/worker.py', 'python/http-worker-pool.mjs', 'python/desktop-resources.mjs', 'python/worker-pool.ts',
+    'python-runtime/lawverify-runtime.json', 'textualization-models/PP-OCRv6_det_tiny.onnx']) {
     assert.ok(fs.existsSync(path.join(resources, name)), name)
   }
   assert.ok(!fs.existsSync(path.join(root, 'app/release/parser-resources')))

@@ -31,7 +31,7 @@ const pending = new Map<string, Promise<string>>()
 function safeResourcePath(entry: string) {
   return !entry.includes('\\') && !entry.includes(':')
     && !entry.split('/').some(part => part === '..' || part === '.')
-    && /^(python-runtime|mineru-home)(\/|$)/.test(entry)
+    && /^(python-runtime|textualization-models)(\/|$)/.test(entry)
 }
 
 function resourceError(message: string) {
@@ -45,7 +45,9 @@ function readManifest(runtimeRoot: string): ResourceManifest | undefined {
   const manifest = JSON.parse(readFileSync(file, 'utf8')) as ResourceManifest
   if (manifest.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.sha256)
     || !Number.isSafeInteger(manifest.size) || manifest.size <= 0 || manifest.size > 4 * 1024 ** 3
-    || typeof manifest.engineVersion !== 'string') throw resourceError('解析资源清单无效。')
+    || typeof manifest.engineVersion !== 'string' || !manifest.engineVersion.startsWith('textualization-')) {
+    throw resourceError('解析资源清单无效。')
+  }
   if (manifest.platform !== process.platform || manifest.arch !== process.arch) {
     throw resourceError('解析资源平台或架构与当前客户端不匹配。')
   }
@@ -60,7 +62,8 @@ function validEnvironment(root: string, manifest: ResourceManifest) {
     const arch = ({ AMD64: 'x64', x86_64: 'x64', aarch64: 'arm64' } as Record<string, string>)[runtime.architecture] || runtime.architecture
     return runtime.platform === manifest.platform && arch === manifest.arch && runtime.engineVersion === manifest.engineVersion
       && statSync(path.join(root, 'python-runtime/python.exe')).isFile()
-      && statSync(path.join(root, 'mineru-home/models/MinerU-4_models_onnx')).isDirectory()
+      && ['PP-OCRv6_det_tiny.onnx', 'PP-OCRv6_rec_tiny.onnx', 'ch_ppocr_mobile_v2.0_cls_infer.onnx',
+        'PP-LCNet_x1_0_doc_ori.onnx'].every(name => statSync(path.join(root, 'textualization-models', name)).isFile())
   } catch {
     return false
   }

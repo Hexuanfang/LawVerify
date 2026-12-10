@@ -164,8 +164,8 @@ async function start() {
     script: fileURLToPath(new URL('worker.py', import.meta.url)),
     size: workers,
     startupTimeoutMs: 300000, taskTimeoutMs: timeoutMs,
-    workerEnv: { LAWVERIFY_PARSER_ROOT: root, LAWVERIFY_MINERU_HOME: process.env.LAWVERIFY_MINERU_HOME || '/models',
-      MINERU_MODEL_ONNX_DEVICE: process.env.PARSER_DEVICE || 'cpu' },
+    workerEnv: { LAWVERIFY_PARSER_ROOT: root, LAWVERIFY_TEXTUALIZATION_MODELS: process.env.LAWVERIFY_TEXTUALIZATION_MODELS || '/models',
+      LAWVERIFY_PARSER_TIMEOUT_MS: String(timeoutMs) },
   })
   let ready = false
   const server = createParserServer({ pool, root, token: process.env.PARSER_SERVICE_TOKEN,

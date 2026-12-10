@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createParserTestClient } from './parser-test-client.mjs'
 import { createParserFixtures } from './parser-test-fixtures.mjs'
@@ -6,7 +6,9 @@ import { createParserFixtures } from './parser-test-fixtures.mjs'
 const project = path.resolve(import.meta.dirname, '../..')
 const { request, parseFile } = createParserTestClient()
 const samples = createParserFixtures()
-const directory = await mkdtemp(path.join(project, 'tmp/remote-parser-evaluation-'))
+const scratch = path.join(project, '.work')
+await mkdir(scratch, { recursive: true })
+const directory = await mkdtemp(path.join(scratch, 'remote-parser-evaluation-'))
 const expected = JSON.parse(await readFile(path.join(samples, '../expected.json'), 'utf8'))
 const files = ['plain.txt', 'legacy.doc', 'rich-text.rtf', 'text.pdf', 'scan.pdf', 'mixed.pdf', 'table.pdf',
   'single.png', 'group.png', 'long.png', 'screenshots.docx', 'mixed.docx', 'graphics-only.pdf']

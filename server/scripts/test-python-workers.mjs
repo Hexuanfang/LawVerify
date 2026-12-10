@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { test } from 'node:test'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PythonWorkerPool } from '../../python-workers/python-workers.ts'
-import { HttpWorkerPool } from '../../python-workers/http-worker-pool.mjs'
+import { PythonWorkerPool } from '../../document-parser/worker-pool.ts'
+import { HttpWorkerPool } from '../../document-parser/http-worker-pool.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const python = process.env.LAWVERIFY_TEST_PYTHON
@@ -88,7 +88,9 @@ test('解析队列在两个账号间轮转，先到账号的第二件不抢占�
 })
 
 test('桌面解析先分派队列中的小文件，同大小保留入队顺序', async () => {
-  const directory = await mkdtemp(path.join(root, 'tmp/parser-queue-size-'))
+  const scratch = path.join(root, '.work')
+  await mkdir(scratch, { recursive: true })
+  const directory = await mkdtemp(path.join(scratch, 'parser-queue-size-'))
   const GiB = 1024 ** 3
   const pool = new HttpWorkerPool({ ...options, desktopResources: {
     sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes: 8 * GiB, cpuLoad: 0.1 }),
@@ -157,25 +159,26 @@ test('正常 CPU worker 内存超限后，实际任务改用单线程落盘 work
   } finally { await pool.close() }
 })
 
-test('单份复用四核常驻 worker，六份批量切到两个互不重叠的两核 worker', async t => {
+test('批量在两个 CPU 线程预算下扩容，复用单线程常驻 worker', async t => {
   const GiB = 1024 ** 3
   let freeBytes = 20 * GiB
   const pool = new HttpWorkerPool({ ...options, size: 4, desktopResources: {
-    keepWarm: true, sample: () => ({ cores: 16, totalBytes: 32 * GiB, freeBytes, cpuLoad: 0.1 }),
+    keepWarm: true, sample: () => ({ cores: 8, totalBytes: 32 * GiB, freeBytes, cpuLoad: 0.5 }),
   } })
   try {
     const warm = await pool.run({ action: 'warmup' })
     const single = await pool.run({ action: 'resource-test', fileName: 'scan.pdf' })
     assert.equal(single.pid, warm.pid)
-    assert.equal(single.threads, 4)
+    assert.equal(single.threads, 1)
     const batch = await Promise.all(Array.from({ length: 6 }, (_, index) => pool.run({
       action: 'resource-test', fileName: `batch-${index}.pdf`, batchSize: 6, delay: 0.15,
     }, AbortSignal.timeout(4000))))
     assert.equal(new Set(batch.map(result => result.pid)).size, 2)
-    assert.deepEqual([...new Set(batch.map(result => result.offset))].sort(), [0, 2])
-    assert.ok(batch.every(result => result.threads === 2))
+    assert.deepEqual([...new Set(batch.map(result => result.offset))].sort(), [0, 1])
+    assert.ok(batch.every(result => result.threads === 1))
+    assert.ok(batch.some(result => result.pid === warm.pid), '扩容时复用常驻 worker')
     const next = await pool.run({ action: 'resource-test', fileName: 'next.pdf' })
-    assert.ok(batch.some(result => result.pid === next.pid), '批量结束后下一份直接复用已预热的 worker')
+    assert.equal(next.pid, warm.pid, '批量结束后继续优先复用常驻 worker')
     const retire = t.mock.method(pool, 'retire')
     freeBytes = 9.5 * GiB
     const queued = await Promise.all([1, 4].map(batchSize => pool.run({
@@ -183,6 +186,28 @@ test('单份复用四核常驻 worker，六份批量切到两个互不重叠的�
     }, AbortSignal.timeout(4000))))
     assert.ok(queued.every(result => batch.some(previous => previous.pid === result.pid)))
     assert.equal(retire.mock.callCount(), 0, '余量短暂下降时不重启已经预热的备用 worker')
+    const later = Date.now() + 16_000
+    t.mock.method(Date, 'now', () => later)
+    assert.equal((await pool.run({ action: 'resource-test', fileName: 'scan.pdf' })).pid, warm.pid)
+    assert.equal(retire.mock.callCount(), 1, '空闲后只回收备用 worker')
+  } finally { await pool.close() }
+})
+
+test('批量在内存刚够时缩小首个 worker 的预算，为第二个留出空间', async () => {
+  const GiB = 1024 ** 3
+  let freeBytes = 8 * GiB
+  const pool = new HttpWorkerPool({ ...options, size: 2, desktopResources: {
+    keepWarm: true, sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes, cpuLoad: 0.5 }),
+  } })
+  try {
+    const first = await pool.run({ action: 'resource-test', fileName: 'first.pdf' })
+    assert.equal(first.memoryMB, 3072)
+    freeBytes = 5 * GiB
+    const batch = await Promise.all(Array.from({ length: 4 }, (_, index) => pool.run({
+      action: 'resource-test', fileName: `scan-${index}.pdf`, batchSize: 4, delay: 0.08,
+    }, AbortSignal.timeout(4000))))
+    assert.equal(new Set(batch.map(result => result.pid)).size, 2)
+    assert.ok(batch.every(result => result.threads === 1 && result.memoryMB === 1536 && !result.diskBacked))
   } finally { await pool.close() }
 })
 
@@ -200,10 +225,32 @@ test('内存只允许一份 OCR 时，批量仍由一个 worker 串行处理', a
   } finally { await pool.close() }
 })
 
+test('批量并发按机器和可用内存从两个扩展到四个单线程 worker', async t => {
+  const GiB = 1024 ** 3
+  for (const [total, free, limit, expected] of [[16, 12, 4, 2], [24, 8, 4, 3], [32, 8, 4, 2], [32, 10, 4, 4], [32, 10, 2, 2]]) {
+    await t.test(`${total} GiB 总内存 / ${free} GiB 可用 / 并发上限 ${limit}`, async () => {
+      let freeBytes = 12 * GiB
+      const pool = new HttpWorkerPool({ ...options, size: limit, desktopResources: {
+        keepWarm: true, sample: () => ({ cores: 16, totalBytes: total * GiB, freeBytes, cpuLoad: 0.2 }),
+      } })
+      try {
+        await pool.run({ action: 'warmup' })
+        freeBytes = free * GiB
+        const batch = await Promise.all(Array.from({ length: 8 }, (_, index) => pool.run({
+          action: 'resource-test', fileName: `scan-${index}.pdf`, batchSize: 8, delay: 0.12,
+        }, AbortSignal.timeout(4000))))
+        assert.deepEqual([...new Set(batch.map(result => result.offset))].sort(), Array.from({ length: expected }, (_, index) => index))
+        assert.equal(new Set(batch.map(result => result.pid)).size, expected)
+        assert.ok(batch.every(result => result.threads === 1 && result.memoryMB >= 1536 && !result.diskBacked))
+      } finally { await pool.close() }
+    })
+  }
+})
+
 test('低于常规内存预留时，仍由一个 CPU worker 串行解析', async () => {
   const GiB = 1024 ** 3
   const pool = new HttpWorkerPool({ ...options, size: 4, desktopResources: {
-    gpu: true, sample: () => ({ cores: 16, totalBytes: 32 * GiB, freeBytes: 2.25 * GiB, cpuLoad: 0.99 }),
+    sample: () => ({ cores: 16, totalBytes: 32 * GiB, freeBytes: 2.25 * GiB, cpuLoad: 0.99 }),
   } })
   try {
     const parse = () => pool.run({ action: 'resource-test', fileName: 'material.pdf' }, AbortSignal.timeout(2500))
@@ -218,7 +265,7 @@ test('低于常规内存预留时，仍由一个 CPU worker 串行解析', async
 test('常驻 CPU worker 超过空闲回收时间仍可复用', async t => {
   const GiB = 1024 ** 3
   const pool = new HttpWorkerPool({ ...options, desktopResources: {
-    keepWarm: true, gpu: true, sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes: 8 * GiB, cpuLoad: 0.1 }),
+    keepWarm: true, sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes: 8 * GiB, cpuLoad: 0.1 }),
   } })
   try {
     const first = await pool.run({ action: 'warmup' })
@@ -232,7 +279,9 @@ test('常驻 CPU worker 超过空闲回收时间仍可复用', async t => {
 
 test('解析结束后空闲时释放模型，同一个常驻 worker 继续接单', async t => {
   const GiB = 1024 ** 3
-  const directory = await mkdtemp(path.join(root, 'tmp/parser-idle-test-'))
+  const scratch = path.join(root, '.work')
+  await mkdir(scratch, { recursive: true })
+  const directory = await mkdtemp(path.join(scratch, 'parser-idle-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const pool = new HttpWorkerPool({ ...options, desktopResources: {
     keepWarm: true, intervalMs: 20, sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes: 8 * GiB, cpuLoad: 0.1 }),
@@ -287,54 +336,34 @@ test('扫描 PDF 获得高于低内存预热配置的预算', async () => {
   } finally { await pool.close() }
 })
 
-test('GPU worker 达到内存上限后由 CPU 重试', async () => {
-  const GiB = 1024 ** 3
-  const pool = new HttpWorkerPool({ ...options, desktopResources: {
-    gpu: true, sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes: 8 * GiB, cpuLoad: 0.2 }),
-  } })
-  try {
-    const parsed = await pool.run({ action: 'resource-test', fileName: 'scan.pdf', gpuMemoryLimit: true })
-    assert.equal(parsed.device, 'cpu')
-  } finally { await pool.close() }
-})
-
-test('CPU 繁忙时下调线程预算，GPU 忙时将视觉任务交给 CPU', async () => {
+test('CPU 繁忙时批量串行复用单线程进程，内存超限后替换进程', async () => {
   const GiB = 1024 ** 3
   let cpuLoad = 0.1
   let freeBytes = 8 * GiB
   const pool = new HttpWorkerPool({ ...options, size: 2, desktopResources: {
-    gpu: true, sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes, cpuLoad }),
+    sample: () => ({ cores: 8, totalBytes: 16 * GiB, freeBytes, cpuLoad }),
   } })
   try {
     const fast = await pool.run({ action: 'resource-test', fileName: 'plain.txt' })
     assert.equal(fast.device, 'cpu')
-    assert.ok(fast.threads > 1 && fast.threads <= 4)
+    assert.equal(fast.threads, 1)
     cpuLoad = 0.95
+    const busy = await Promise.all([1, 2].map(() => pool.run({
+      action: 'resource-test', fileName: 'plain.txt', batchSize: 4, delay: 0.08,
+    })))
+    assert.ok(busy.every(result => result.pid === fast.pid && result.threads === 1))
     freeBytes = 4 * GiB
     const reduced = await pool.run({ action: 'resource-test', fileName: 'plain.txt' })
     assert.equal(reduced.threads, 1)
     assert.ok(reduced.memoryMB < fast.memoryMB)
     freeBytes = 8 * GiB
-    const fallback = await pool.run({ action: 'resource-test', fileName: 'image.png', gpuBusy: true })
-    assert.equal(fallback.device, 'cpu')
+    const image = await pool.run({ action: 'resource-test', fileName: 'image.png' })
+    assert.equal(image.device, 'cpu')
     const next = await pool.run({ action: 'resource-test', fileName: 'next.pdf' })
     assert.equal(next.device, 'cpu')
-    assert.equal(next.pid, fallback.pid, '切换后继续复用 CPU 进程')
+    assert.equal(next.pid, image.pid)
     await assert.rejects(pool.run({ action: 'resource-test', memoryLimit: true }), { code: 'PARSER_MEMORY_LIMIT' })
     const recovered = await pool.run({ action: 'resource-test' })
-    assert.notEqual(recovered.pid, fallback.pid)
-  } finally { await pool.close() }
-})
-
-test('资源充足时视觉任务可运行在 GPU worker，纯文本使用 CPU', async () => {
-  const GiB = 1024 ** 3
-  const pool = new HttpWorkerPool({ ...options, size: 2, desktopResources: {
-    gpu: true, sample: () => ({ cores: 16, totalBytes: 32 * GiB, freeBytes: 20 * GiB, cpuLoad: 0.1 }),
-  } })
-  try {
-    const image = await pool.run({ action: 'resource-test', fileName: 'image.png' })
-    assert.equal(image.device, 'auto')
-    assert.ok(image.threads <= 2)
-    assert.equal((await pool.run({ action: 'resource-test', fileName: 'plain.txt' })).device, 'cpu')
+    assert.notEqual(recovered.pid, image.pid)
   } finally { await pool.close() }
 })

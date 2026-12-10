@@ -8,13 +8,15 @@ from unittest.mock import patch
 from PIL import Image
 
 project = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(project / "python-workers"))
+sys.path.insert(0, str(project / "document-parser"))
 from parsing import Parser
 
 
 class SourceNameTests(unittest.TestCase):
     def test_chat_keeps_original_file_name(self):
-        with tempfile.TemporaryDirectory(dir=project / "tmp") as directory:
+        scratch = project / ".work"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
             source = Path(directory) / "source.png"
             Image.new("RGB", (20, 20), "white").save(source)
             parser = Parser.__new__(Parser)

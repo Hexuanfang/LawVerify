@@ -1,6 +1,6 @@
 # 旧版客户端的云端 Python 解析
 
-新版桌面安装包自带 Python 和 MinerU 模型，材料解析在本机运行。本文的接口和评估说明适用于已独立运行的旧版云端解析服务。[桌面解析资源准备](../python-workers/README.md#桌面打包)
+新版桌面安装包自带 Python 和 Textualization 模型，材料解析在本机运行。本文的接口和评估说明适用于独立运行的 HTTP 解析服务。[桌面解析资源准备](../document-parser/README.md#桌面打包)
 
 ## 调用解析服务
 
@@ -35,9 +35,9 @@
 `PARSER_TEST_SAMPLES` 可指向预生成的合成样本 `samples/` 目录，评估会读取同级的 `expected.json`。也可以用 `LAWVERIFY_TEST_PYTHON` 指定带 Pillow 和 ReportLab 的 Python 生成样本，按需通过 `OCR_TEST_FONT` 指定中文字体。解析请求全部发往配置的服务。
 
 ```bash
-node --test server/scripts/test-mineru-protocol.mjs
+node --test server/scripts/test-parser-protocol.mjs
 node server/scripts/benchmark-remote-parser.mjs
-node server/scripts/benchmark-mineru-workers.mjs
+node server/scripts/benchmark-parser-workers.mjs
 ```
 
-评估将云端结果与合成样本预期值核对，并记录 HTTP 耗时和异常恢复结果。并发基准测量客户端同时发出 1 或 2 个请求时的耗时。报告分别写入项目的 `tmp/remote-parser-evaluation-*` 和 `tmp/mineru-benchmark-*`。
+评估将云端结果与合成样本预期值核对，并记录 HTTP 耗时和异常恢复结果。并发基准测量客户端同时发出 1 或 2 个请求时的耗时。报告分别写入项目的 `.work/remote-parser-evaluation-*` 和 `.work/parser-benchmark-*`。

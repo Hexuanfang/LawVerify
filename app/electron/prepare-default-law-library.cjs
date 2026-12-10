@@ -24,7 +24,7 @@ async function extractLawDocumentText(file) {
   ]
   const interpreter = interpreters.find(candidate => candidate && fs.existsSync(candidate))
     || process.env.LAWVERIFY_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
-  const { stdout } = await run(interpreter, [path.join(projectRoot, 'python-workers', 'worker.py'), '--word-text', file], {
+  const { stdout } = await run(interpreter, [path.join(projectRoot, 'document-parser', 'worker.py'), '--word-text', file], {
     encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true,
     timeout: 60_000, maxBuffer: 64 * 1024 ** 2,
   })

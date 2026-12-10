@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 
 const MiB = 1024 ** 2
 const minimumWorkerMB = 1024
+const standardWorkerMB = 3072
+export const maxDesktopWorkers = 4
 
 export function availableMacMemory(statistics, fallback, totalBytes) {
   const pageSize = Number(/page size of (\d+) bytes/.exec(statistics)?.[1])
@@ -61,11 +63,13 @@ export function createResourceSampler() {
 export function resourceBudget({ cores, totalBytes, freeBytes, cpuLoad }) {
   const totalMB = Math.floor(totalBytes / MiB)
   const reserveMB = Math.max(2048, Math.min(8192, Math.ceil(totalMB / 8)))
+  const memoryMB = Math.min(maxDesktopWorkers * standardWorkerMB, Math.floor(totalMB * 0.45))
   return {
     freeMB: Math.floor(freeBytes / MiB) - reserveMB,
     reserveMB,
-    memoryMB: Math.min(12 * 1024, Math.floor(totalMB * 0.45)),
-    threads: Math.max(1, Math.min(4, Math.floor(cores / 2), Math.floor(cores * (1 - cpuLoad) / 2))),
+    memoryMB,
+    threads: Math.max(1, Math.min(Math.floor(memoryMB / standardWorkerMB),
+      Math.floor(cores / 2), Math.floor(cores * (1 - cpuLoad) / 2))),
   }
 }
 
@@ -82,17 +86,20 @@ export function fitsWorker(budget, active, worker) {
     && active.every(item => item.offset + item.threads <= worker.offset || worker.offset + worker.threads <= item.offset)
 }
 
-export function allocateWorker(budget, active, device, minimumMB = minimumWorkerMB) {
+export function availableWorkerMemory(budget, active) {
   const usedMB = active.reduce((sum, item) => sum + item.memoryMB, 0)
   const growthMB = active.reduce((sum, item) => sum + item.memoryMB - (item.usedMB ?? 0), 0)
-  const memoryMB = Math.floor(Math.min(budget.workerMemoryMB ?? 3072, budget.freeMB - growthMB, budget.memoryMB - usedMB) / 128) * 128
-  if (memoryMB < minimumMB || (device === 'auto' && memoryMB < 2048)) return undefined
+  return Math.min(budget.freeMB - growthMB, budget.memoryMB - usedMB)
+}
+
+export function allocateWorker(budget, active, minimumMB = minimumWorkerMB, cachedOffsets = []) {
+  const memoryMB = Math.floor(Math.min(budget.workerMemoryMB ?? standardWorkerMB,
+    availableWorkerMemory(budget, active)) / 128) * 128
+  if (memoryMB < minimumMB) return undefined
   for (let offset = 0; offset < budget.threads; offset++) {
-    const remaining = budget.threads - offset
-    for (let threads = Math.min(budget.workerThreads ?? (device === 'auto' ? 2 : 4), remaining); threads > 0; threads--) {
-      const worker = { offset, threads, memoryMB, device }
-      if (fitsWorker(budget, active, worker)) return worker
-    }
+    if (cachedOffsets.includes(offset)) continue
+    const worker = { offset, threads: 1, memoryMB }
+    if (fitsWorker(budget, active, worker)) return worker
   }
   return undefined
 }

@@ -31,14 +31,10 @@ for line in sys.stdin:
     if job.get("action") == "crash":
         os._exit(7)
     if job.get("action") == "resource-test":
-        device = os.environ.get("MINERU_MODEL_ONNX_DEVICE")
         time.sleep(job.get("delay", 0))
-        if job.get("gpuBusy") and device == "auto":
-            print(json.dumps({"id": job["id"], "code": "PARSER_GPU_BUSY", "error": "synthetic busy GPU"}), flush=True)
-            continue
-        if job.get("memoryLimit") or (job.get("gpuMemoryLimit") and device == "auto"):
+        if job.get("memoryLimit"):
             os._exit(75)
-        print(json.dumps({"id": job["id"], "result": {"pid": os.getpid(), "device": device,
+        print(json.dumps({"id": job["id"], "result": {"pid": os.getpid(), "device": "cpu",
               "threads": int(os.environ["LAWVERIFY_PARSER_THREADS"]),
               "offset": int(os.environ["LAWVERIFY_PARSER_CPU_OFFSET"]),
               "memoryMB": int(os.environ["LAWVERIFY_PARSER_MEMORY_MB"]), "diskBacked": disk_backed}}), flush=True)

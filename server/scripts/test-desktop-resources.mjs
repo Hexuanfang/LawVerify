@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { availableMacMemory, allocateWorker, resourceBudget, singleWorkerBudget } from '../../python-workers/desktop-resources.mjs'
+import { availableMacMemory, allocateWorker, resourceBudget, singleWorkerBudget } from '../../document-parser/desktop-resources.mjs'
 
 const MiB = 1024 ** 2
 const totalBytes = 7 * 1024 ** 3
@@ -38,11 +38,11 @@ test('过期或格式不同的计数不能把可用内存降低到当前空闲�
 test('复现 Mac runner 的 PDF 队列阻塞，修正采样后可分配 CPU worker', () => {
   const measured = { cores: 3, totalBytes, freeBytes: 420839424, cpuLoad: 0.65 }
   const before = singleWorkerBudget(resourceBudget(measured))
-  assert.equal(allocateWorker(before, [], 'cpu', 1536), undefined)
+  assert.equal(allocateWorker(before, [], 1536), undefined)
   const after = singleWorkerBudget(resourceBudget({
     ...measured, freeBytes: availableMacMemory(statistics, measured.freeBytes, totalBytes),
   }))
-  const worker = allocateWorker(after, [], 'cpu', 1536)
+  const worker = allocateWorker(after, [], 1536)
   assert.ok(worker)
   assert.equal(worker.threads, 1)
   assert.ok(worker.memoryMB >= 1536)
@@ -55,5 +55,5 @@ test('真实低内存时常规预算不分配 PDF worker', () => {
   const budget = singleWorkerBudget(resourceBudget({
     cores: 3, totalBytes, freeBytes: availableMacMemory(limited, 128 * MiB, totalBytes), cpuLoad: 0,
   }))
-  assert.equal(allocateWorker(budget, [], 'cpu', 1536), undefined)
+  assert.equal(allocateWorker(budget, [], 1536), undefined)
 })

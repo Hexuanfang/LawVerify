@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createServer, request as httpRequest } from 'node:http'
 import { setTimeout } from 'node:timers/promises'
-import { createParserServer } from '../../python-workers/http-service.mjs'
+import { createParserServer } from '../../document-parser/http-service.mjs'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { createParserAuthenticator } from '../../python-workers/parser-auth.mjs'
+import { createParserAuthenticator } from '../../document-parser/parser-auth.mjs'
 import { createParserTestClient } from './parser-test-client.mjs'
 
 test('远程测试客户端为每份材料获取短时凭证并上传原件', async t => {
@@ -40,7 +40,9 @@ test('远程测试客户端为每份材料获取短时凭证并上传原件', as
 })
 
 test('解析 HTTP 服务鉴权、流式上传、大小限制及失败清理', async t => {
-  const root = await mkdtemp(path.resolve(import.meta.dirname, '../../tmp/parser-http-'))
+  const scratch = path.resolve(import.meta.dirname, '../../.work')
+  await mkdir(scratch, { recursive: true })
+  const root = await mkdtemp(path.join(scratch, 'parser-http-'))
   const calls = []
   const pool = { async run(input) {
     calls.push(input)
@@ -84,7 +86,9 @@ test('签名模式只接收正确用途和有效期的账号凭证', () => {
 })
 
 test('过载请求快速拒绝，上传断连后清理临时目录并继续服务', async t => {
-  const root = await mkdtemp(path.resolve(import.meta.dirname, '../../tmp/parser-http-interrupt-'))
+  const scratch = path.resolve(import.meta.dirname, '../../.work')
+  await mkdir(scratch, { recursive: true })
+  const root = await mkdtemp(path.join(scratch, 'parser-http-interrupt-'))
   let release
   const gate = new Promise(resolve => { release = resolve })
   const pool = { async run(input) {

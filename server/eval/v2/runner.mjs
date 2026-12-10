@@ -17,8 +17,8 @@ const args = new Set(process.argv.slice(2))
 for (const arg of args) if (!['--strict', '--live', '--vision'].includes(arg)) throw new Error(`未知参数 ${arg}`)
 const runLive = args.has('--live'), runVision = args.has('--vision')
 if (runVision && !runLive) throw new Error('--vision 必须配合 --live；该模式会实际调用模型并产生费用')
-mkdirSync(path.join(project, 'tmp'), { recursive: true })
-const scratch = mkdtempSync(path.join(project, 'tmp', 'benchmark-v2-'))
+mkdirSync(path.join(project, '.work'), { recursive: true })
+const scratch = mkdtempSync(path.join(project, '.work', 'benchmark-v2-'))
 env.WORKSPACE_DATA_DIR = path.join(scratch, 'data')
 env.STORAGE_LOCAL_ROOT = path.join(scratch, 'storage')
 env.KNOWLEDGE_RAG_MODE = 'local'
@@ -55,7 +55,7 @@ const report = { generatedAt: new Date().toISOString(), mode: runLive ? `live${r
     production: { ...Object.fromEntries(['intelligence/evidence-retrieval.ts', 'intelligence/evidence-matching.ts', 'intelligence/linkage-policy.ts',
       'intelligence/linkage-response.ts', 'infrastructure/document-jobs.ts', 'middleware/bounded-upload.ts']
       .map(n => [n, hash(readFileSync(path.join(here, '../../src', n)))])),
-    'python-workers/python-workers.ts': hash(readFileSync(path.join(project, 'python-workers/python-workers.ts'))) } },
+    'document-parser/worker-pool.ts': hash(readFileSync(path.join(project, 'document-parser/worker-pool.ts'))) } },
   thresholds, cases: [], files: [], guards: { correct: 0, total: 0, rate: null }, mutations: {},
   live: { textStatus: runLive ? '待执行' : '未测', visionStatus: runVision ? '待执行' : '未测', caseResults: [], visionResults: [], fileLinkResults: [] },
   issues: [...validateDataset(dataset), ...validateManifest(manifest)], scratch }

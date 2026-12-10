@@ -6,7 +6,9 @@ import { once } from 'node:events'
 import { createParserFixtures } from './parser-test-fixtures.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
-const directory = await mkdtemp(path.join(root, 'tmp/evidence-parsing-'))
+const scratch = path.join(root, '.work')
+await mkdir(scratch, { recursive: true })
+const directory = await mkdtemp(path.join(scratch, 'evidence-parsing-'))
 const samples = createParserFixtures()
 const account = 'parsing-test@example.invalid'
 const { env } = await import('../dist/config/env.js')

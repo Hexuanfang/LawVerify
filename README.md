@@ -196,7 +196,7 @@ Windows 上也可以用根目录的一键脚本完成"装依赖 + 起服务 + �
 .\dev-workbench.cmd stop       # 停止
 ```
 
-脚本会在缺失时创建 `.env.local`，并把日志写入 `tmp\dev-workbench\`。它不替代上面的 npm 命令，只是把同一流程封装起来。
+脚本会在缺失时创建 `.env.local`，并把日志写入 `.work\dev-workbench\`。它不替代上面的 npm 命令，只是把同一流程封装起来。
 
 ### 官网与云端平台
 
@@ -260,7 +260,7 @@ npm --prefix app run verify:signature
 
 产物位于 `app/release/`，安装包名为 `LawVerify-Setup-<version>.exe`。根目录构建脚本使用当前版本，不自动升级版本号。
 
-Windows 和 macOS 安装包内置 Python 与 MinerU 模型。应用启动后在后台准备本机解析进程，材料原件在本机解析。登录地址通过 [`app/electron/release-endpoints.json`](app/electron/release-endpoints.json) 配置。[解析资源准备](python-workers/README.md#桌面打包)
+Windows 和 macOS 安装包内置 Python 与 Textualization 模型。应用启动后在后台准备本机解析进程，材料原件在本机解析。登录地址通过 [`app/electron/release-endpoints.json`](app/electron/release-endpoints.json) 配置。[解析资源准备](document-parser/README.md#桌面打包) · [解析已知缺陷](document-parser/README.md#已知缺陷)
 
 若 `app/release` 被编辑器或杀软进程占用（表现为打包时报 `EBUSY`），构建脚本会自动改用临时输出目录 `app/release-temp` 完成打包，再把产物同步回 `app/release/`；关闭占用程序后重新打包即可恢复标准输出目录。
 

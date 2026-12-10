@@ -11,21 +11,28 @@ import { ensureParserResources, downloadedParserRoot } from '../src/infrastructu
 const project = path.resolve(import.meta.dirname, '../..')
 
 async function fixture() {
-  const root = await mkdtemp(path.join(project, 'tmp/parser-resources-'))
+  const scratch = path.join(project, '.work')
+  await mkdir(scratch, { recursive: true })
+  const root = await mkdtemp(path.join(scratch, 'parser-resources-'))
   const runtime = path.join(root, 'runtime')
   const source = path.join(root, 'source')
   const cache = path.join(root, 'cache')
   await mkdir(runtime, { recursive: true })
   await mkdir(path.join(source, 'python-runtime'), { recursive: true })
-  await mkdir(path.join(source, 'mineru-home/models/MinerU-4_models_onnx'), { recursive: true })
+  await mkdir(path.join(source, 'textualization-models'), { recursive: true })
   await writeFile(path.join(source, 'python-runtime/python.exe'), 'python fixture')
-  await writeFile(path.join(source, 'mineru-home/models/MinerU-4_models_onnx/model.onnx'), 'model fixture')
-  await writeFile(path.join(source, 'python-runtime/lawverify-runtime.json'), JSON.stringify({ platform: process.platform, architecture: process.arch, engineVersion: '4.2.2' }))
+  for (const name of ['PP-OCRv6_det_tiny.onnx', 'PP-OCRv6_rec_tiny.onnx',
+    'ch_ppocr_mobile_v2.0_cls_infer.onnx', 'PP-LCNet_x1_0_doc_ori.onnx']) {
+    await writeFile(path.join(source, 'textualization-models', name), 'model fixture')
+  }
+  await writeFile(path.join(source, 'python-runtime/lawverify-runtime.json'), JSON.stringify({
+    platform: process.platform, architecture: process.arch, engineVersion: 'textualization-0.4.0',
+  }))
   const archive = path.join(root, 'resource.tar.gz')
-  execFileSync('tar.exe', ['-czf', archive, '-C', source, 'python-runtime', 'mineru-home'])
+  execFileSync('tar.exe', ['-czf', archive, '-C', source, 'python-runtime', 'textualization-models'])
   const data = await readFile(archive)
   const manifest = {
-    schemaVersion: 1, platform: process.platform, arch: process.arch, engineVersion: '4.2.2',
+    schemaVersion: 1, platform: process.platform, arch: process.arch, engineVersion: 'textualization-0.4.0',
     size: data.length, sha256: createHash('sha256').update(data).digest('hex'),
     url: 'https://lawverify.zhijing.fun/api/web/parser-resources/fixture.tar.gz',
   }
@@ -97,9 +104,9 @@ test('截断或超时下载不会启用缓存，损坏的已安装环境可以�
   assert.equal(downloadedParserRoot(f.runtime, f.cache), undefined)
   const repaired = await ensureParserResources(f.runtime, f.cache, { fetch: async () => new Response(f.data) })
   assert.equal(downloadedParserRoot(f.runtime, f.cache), repaired)
-  await writeFile(path.join(repaired, 'mineru-home/models/MinerU-4_models_onnx/model.onnx'), 'bad')
+  await writeFile(path.join(repaired, 'textualization-models/PP-OCRv6_det_tiny.onnx'), 'bad')
   const repairedModel = await ensureParserResources(f.runtime, f.cache, { fetch: async () => new Response(f.data) })
-  assert.equal(await readFile(path.join(repairedModel, 'mineru-home/models/MinerU-4_models_onnx/model.onnx'), 'utf8'), 'model fixture')
+  assert.equal(await readFile(path.join(repairedModel, 'textualization-models/PP-OCRv6_det_tiny.onnx'), 'utf8'), 'model fixture')
 })
 
 test('多个进程修复同一缓存时通过独立目录安全发布', async () => {

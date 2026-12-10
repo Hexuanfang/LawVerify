@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { env } from '../dist/config/env.js'
 import { closeDocumentParser, parseDocument, runDocumentParsing, warmupDocumentParser } from '../dist/infrastructure/document-jobs.js'
 
-env.WORKSPACE_DATA_DIR = await mkdtemp(path.resolve(import.meta.dirname, '../../tmp/local-parsing-'))
+const scratch = path.resolve(import.meta.dirname, '../../.work')
+await mkdir(scratch, { recursive: true })
+env.WORKSPACE_DATA_DIR = await mkdtemp(path.join(scratch, 'local-parsing-'))
 env.LAWVERIFY_PYTHON = process.env.LAWVERIFY_TEST_PYTHON || env.LAWVERIFY_PYTHON
 after(closeDocumentParser)
 
@@ -16,7 +18,9 @@ test('本机解析无需登录或网络，预热后可解析中文文件', async
   globalThis.fetch = () => assert.fail('材料解析发出了网络请求')
   t.after(() => { globalThis.fetch = originalFetch; env.PARSER_SERVICE_URL = originalUrl })
   await warmupDocumentParser()
-  assert.equal((await parseDocument(Buffer.from('本机解析成功'), '测试.txt')).text, '本机解析成功')
+  const result = await parseDocument(Buffer.from('本机解析成功'), '测试.txt')
+  assert.equal(result.engineVersion, 'textualization-0.4.0')
+  assert.equal(result.text, '本机解析成功')
 })
 
 test('解析失败保留旧产物并清理临时输出', async () => {

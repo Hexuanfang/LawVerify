@@ -9,7 +9,7 @@ const { request, parseFile } = createParserTestClient()
 const samples = createParserFixtures()
 const parseSample = name => parseFile(path.join(samples, name))
 
-test('云端 MinerU 保留 PDF 正文、聊天发送方和失败隔离', async () => {
+test('云端解析进程 保留 PDF 正文、聊天发送方和失败隔离', async () => {
   const result = await parseSample('mixed.pdf')
   assert.equal(result.pages, 3)
   assert.match(result.text, /123456.78/)

@@ -1,5 +1,6 @@
-import { PythonWorkerPool } from './python-workers.ts'
-import { allocateWorker, createResourceSampler, fitsWorker, resourceBudget, singleWorkerBudget } from './desktop-resources.mjs'
+import { PythonWorkerPool } from './worker-pool.ts'
+import { allocateWorker, availableWorkerMemory, createResourceSampler, fitsWorker, maxDesktopWorkers,
+  resourceBudget, singleWorkerBudget } from './desktop-resources.mjs'
 
 const minImageMemoryMB = 1536
 const diskWorkerMemoryMB = 3072
@@ -24,9 +25,8 @@ export class HttpWorkerPool {
     this.turn = 0
     this.resources = options.desktopResources
     this.sample = this.resources && (this.resources.sample ?? createResourceSampler())
-    this.gpuRetryAt = 0
     const size = options.size || 1
-    this.slots = Array.from({ length: this.resources ? Math.min(size, 2) : size }, () => ({
+    this.slots = Array.from({ length: this.resources ? Math.min(size, maxDesktopWorkers) : size }, () => ({
       pool: this.resources ? null : new PythonWorkerPool(this.options), active: null, idleSince: 0,
     }))
   }
@@ -105,7 +105,7 @@ export class HttpWorkerPool {
   maintain(budget) {
     const fallbackBudget = singleWorkerBudget(budget)
     const resident = this.residentSlot()
-    const keepCpu = budget.freeMB < 384 && this.slots.find(slot => !slot.retiring && slot.profile?.device === 'cpu'
+    const keepCpu = budget.freeMB < 384 && this.slots.find(slot => !slot.retiring && slot.profile
       && !slot.profile.diskBacked && fitsWorker(fallbackBudget, [], workerProfile(slot)))
     const poolIdle = !this.queue.length && !this.slots.some(slot => slot.active)
     for (const slot of this.slots) {
@@ -127,7 +127,7 @@ export class HttpWorkerPool {
         }
         continue
       }
-      const maxIdle = slot.profile.device === 'auto' || this.resources.keepWarm ? desktopIdleMs : 60_000
+      const maxIdle = this.resources.keepWarm ? desktopIdleMs : 60_000
       if ((budget.freeMB < 384 && slot !== keepCpu) || idleMs >= maxIdle) this.retire(slot)
     }
     if (!this.resources.keepWarm && !this.queue.length && this.slots.every(slot => !slot.pool)) {
@@ -162,10 +162,10 @@ export class HttpWorkerPool {
     const resident = this.residentSlot()
     if (job.diskBacked) return active.length ? undefined : this.chooseDiskSlot(idle)
     if (job.input.pdfWhole === 'prefer' && !active.length) {
-      const whole = idle.find(slot => slot.profile?.device === 'cpu' && !slot.profile.diskBacked && slot.profile.memoryMB >= 3072
+      const whole = idle.find(slot => slot.profile && !slot.profile.diskBacked && slot.profile.memoryMB >= 3072
         && fitsWorker(budget, active, workerProfile(slot)))
       if (whole) return whole
-      const profile = allocateWorker(budget, active, 'cpu', 3072)
+      const profile = allocateWorker(budget, active, 3072)
       if (profile) {
         const empty = idle.find(slot => !slot.pool)
         if (empty) return this.configure(empty, { ...profile, resident: this.resources.keepWarm && !resident }, resident)
@@ -174,44 +174,26 @@ export class HttpWorkerPool {
         return undefined
       }
     }
-    if (this.batch && budget.threads === 4 && job.input.action !== 'warmup') {
+    if (this.batch && budget.threads >= 2 && job.input.action !== 'warmup') {
       const batchSlot = this.chooseBatchSlot(budget, active, idle, resident)
       if (batchSlot || active.length || idle.some(slot => slot.retiring)) return batchSlot
     }
     if (active.length) return undefined
 
-    // PDF 和图片会加载版面及 OCR 模型，空闲预热所需的预算无法覆盖这个峰值。
+    // PDF 和图片的栅格化与 OCR 需要比空闲预热更高的内存预算。
     const minimumMB = visualJob(job.input) ? minImageMemoryMB : 1024
-    const cpuSlots = idle.filter(slot => slot.profile?.device === 'cpu' && !slot.profile.diskBacked
+    const cpuSlots = idle.filter(slot => slot.profile && !slot.profile.diskBacked
       && slot.profile.memoryMB >= minimumMB)
     const existing = resident && cpuSlots.includes(resident) && fitsWorker(budget, active, workerProfile(resident))
       ? resident : cpuSlots.find(slot => fitsWorker(budget, active, workerProfile(slot)))
-    if (existing === resident && existing && !this.resources.preferGpu) return existing
-    if (this.resources.gpu && !job.skipGpu && visualJob(job.input) && Date.now() >= this.gpuRetryAt
-      && !active.some(profile => profile.device === 'auto')) {
-      const existing = idle.find(slot => slot.profile?.device === 'auto')
-      if (existing && fitsWorker(budget, active, workerProfile(existing))) return existing
-      const profile = allocateWorker(budget, active, 'auto')
-      const empty = idle.find(slot => !slot.pool)
-      if (profile && existing) {
-        this.retire(existing)
-        return undefined
-      }
-      if (profile && empty) return this.configure(empty, profile)
-      const replacement = idle.find(slot => slot !== resident)
-      if (profile && replacement && !active.length) {
-        this.retire(replacement)
-        return undefined
-      }
-    }
     if (existing) return existing
     const makeResident = this.resources.keepWarm && !resident
-    let profile = allocateWorker(budget, active, 'cpu', minimumMB)
+    let profile = allocateWorker(budget, active, minimumMB)
     if (!profile && !active.length) {
       budget = singleWorkerBudget(budget)
       const fallback = cpuSlots.find(slot => fitsWorker(budget, active, workerProfile(slot)))
       if (fallback) return fallback
-      profile = allocateWorker(budget, active, 'cpu', minimumMB)
+      profile = allocateWorker(budget, active, minimumMB)
     }
     if (!profile) {
       if (job.input.action !== 'warmup' && idle.some(slot => slot.profile?.diskBacked)) return this.chooseDiskSlot(idle)
@@ -219,7 +201,7 @@ export class HttpWorkerPool {
       const cached = idle.filter(slot => slot.pool && !slot.profile.diskBacked)
         .sort((a, b) => b.pool.measuredMemoryMB - a.pool.measuredMemoryMB)
       const reclaimedMB = cached.reduce((sum, slot) => sum + slot.pool.measuredMemoryMB, 0)
-      if (reclaimedMB && allocateWorker({ ...budget, freeMB: budget.freeMB + reclaimedMB }, active, 'cpu', minimumMB)) {
+      if (reclaimedMB && allocateWorker({ ...budget, freeMB: budget.freeMB + reclaimedMB }, active, minimumMB)) {
         this.retire(cached[0])
         return undefined
       }
@@ -241,46 +223,49 @@ export class HttpWorkerPool {
       return undefined
     }
     // 此处仅有一个任务运行，暂时超出物理内存预算的部分可由操作系统换页。
-    if (idle[0]) return this.configure(idle[0], { device: 'cpu', threads: 1, offset: 0, memoryMB: diskWorkerMemoryMB, diskBacked: true })
+    if (idle[0]) return this.configure(idle[0], { threads: 1, offset: 0, memoryMB: diskWorkerMemoryMB, diskBacked: true })
   }
 
   chooseBatchSlot(budget, active, idle, resident) {
-    if (active.some(profile => profile.threads !== 2)) return undefined
-    const batchBudget = { ...budget, workerThreads: 2 }
-    // 首次分配给第二份 OCR 留出预算，避免首个 worker 先用完整个内存余量。
-    if (!active.length && !idle.some(slot => slot.profile?.threads === 2 && slot.profile.device === 'cpu')) {
-      const available = Math.min(budget.freeMB, budget.memoryMB)
-      if (available < 2 * minImageMemoryMB) return undefined
-      batchBudget.workerMemoryMB = Math.min(3072, available / 2)
-    }
-    const existing = idle.find(slot => slot.profile?.device === 'cpu' && slot.profile.threads === 2
-      && slot.profile.memoryMB >= minImageMemoryMB && fitsWorker(batchBudget, active, workerProfile(slot)))
-    if (existing) return existing
-    const profile = allocateWorker(batchBudget, active, 'cpu', minImageMemoryMB)
-    if (profile?.threads !== 2) return undefined
+    if (active.some(profile => profile.diskBacked)) return undefined
+    const available = availableWorkerMemory(budget, active)
+    const count = Math.min(Math.min(this.slots.length, budget.threads) - active.length,
+      Math.floor(available / minImageMemoryMB))
+    if (count < (active.length ? 1 : 2)) return undefined
     const empty = idle.find(slot => !slot.pool)
+    const cached = idle.filter(slot => slot.profile && !slot.profile.diskBacked)
+    // 为剩余 worker 留出预算，已有进程占满槽位时优先复用。
+    const reserveMB = empty ? (count - 1) * minImageMemoryMB : 0
+    const reuseBudget = { ...budget, freeMB: budget.freeMB - reserveMB, memoryMB: budget.memoryMB - reserveMB }
+    const existing = cached.find(slot => slot.profile.memoryMB >= minImageMemoryMB
+      && fitsWorker(reuseBudget, active, workerProfile(slot)))
+    if (existing) return existing
+    if (!active.length && !empty) return undefined
+
+    // 内存短暂下降时，保留同一 CPU 槽位的已预热进程。
+    const cachedOffsets = active.length ? cached.map(slot => slot.profile.offset) : []
+    const profile = allocateWorker({ ...budget, workerMemoryMB: Math.min(3072, available / count) },
+      active, minImageMemoryMB, cachedOffsets)
+    if (!profile) return undefined
     if (!empty) {
       const replacement = idle.find(slot => slot !== resident)
-      // 仍有 worker 在处理任务时，保留可复用的双核进程，等内存余量恢复。
-      const reusable = active.length && replacement?.profile.device === 'cpu'
-        && replacement.profile.threads === 2 && replacement.profile.offset === profile.offset
-      if (replacement && !reusable) this.retire(replacement)
+      if (replacement) this.retire(replacement)
       return undefined
     }
-    const replaces = idle.includes(resident) && resident.profile.threads !== 2 ? resident : undefined
+    const replaces = !active.length && idle.includes(resident) ? resident : undefined
     return this.configure(empty, { ...profile, resident: this.resources.keepWarm && !resident }, replaces)
   }
 
   configure(slot, profile, replaces) {
     slot.profile = profile
     slot.hasParsed = false
-    slot.pool = new PythonWorkerPool({ ...this.options, retryOnExit: profile.device === 'cpu', onReady: () => {
+    slot.pool = new PythonWorkerPool({ ...this.options, onReady: () => {
       if (replaces && this.residentSlot() === replaces && !replaces.active) {
         profile.resident = true
         this.retire(replaces)
       }
     }, workerEnv: {
-      ...this.options.workerEnv, MINERU_MODEL_ONNX_DEVICE: profile.device,
+      ...this.options.workerEnv,
       LAWVERIFY_PARSER_THREADS: String(profile.threads), LAWVERIFY_PARSER_CPU_OFFSET: String(profile.offset),
       LAWVERIFY_PARSER_MEMORY_MB: String(profile.memoryMB),
       LAWVERIFY_PARSER_DISK_BACKED: profile.diskBacked ? '1' : '0',
@@ -306,18 +291,11 @@ export class HttpWorkerPool {
     } catch (error) {
       if (this.resources && error.code === 'PARSER_MEMORY_LIMIT') {
         job.stopping ??= slot.pool.close()
-        if (slot.profile.device === 'cpu' && slot.profile.memoryMB < diskWorkerMemoryMB
+        if (slot.profile.memoryMB < diskWorkerMemoryMB
           && ['parse', 'pdf-info'].includes(job.input.action)) {
           job.diskBacked = true
           retry = true
         }
-      }
-      if (slot.profile?.device === 'auto' && !job.signal?.aborted && !this.closed
-        && ['PARSER_GPU_BUSY', 'PARSER_GPU_FAILED', 'PARSER_WORKER_EXIT', 'PARSER_START_TIMEOUT', 'PARSER_MEMORY_LIMIT'].includes(error.code)) {
-        this.gpuRetryAt = Date.now() + 60_000
-        job.skipGpu = true
-        job.stopping ??= slot.pool.close()
-        retry = true
       }
       // 等原进程退出后才让 HTTP 层删除文件。
       await job.stopping

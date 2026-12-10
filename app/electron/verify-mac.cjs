@@ -29,7 +29,7 @@ async function main() {
     const binary = path.join(appDir, 'Contents', 'MacOS', 'LawVerify')
     assert.ok(run('lipo', ['-archs', binary]).trim().split(/\s+/).includes(arch === 'x64' ? 'x86_64' : 'arm64'))
     if (arch === process.arch) {
-      const scratch = path.resolve(__dirname, '../../tmp')
+      const scratch = path.resolve(__dirname, '../../.work')
       fs.mkdirSync(scratch, { recursive: true })
       const temporary = fs.mkdtempSync(path.join(scratch, 'lawverify-mac-smoke-'))
       const runtime = path.join(appDir, 'Contents', 'Resources', 'app.asar', '.desktop', 'server')
@@ -37,6 +37,9 @@ async function main() {
       const backendUrl = pathToFileURL(path.join(runtime, 'dist', 'app.js')).href
       const parserUrl = pathToFileURL(path.join(runtime, 'dist', 'infrastructure', 'document-jobs.js')).href
       const samplePdf = path.resolve(__dirname, '../../server/eval/v2/assets/native-contract.pdf')
+      const rotatedImage = path.resolve(__dirname, '../../server/eval/v2/assets/rotated.png')
+      const parserBundle = path.join(appDir, 'Contents', 'Resources', 'parser')
+      const { engineVersion } = JSON.parse(fs.readFileSync(path.join(parserBundle, 'python-runtime/lawverify-runtime.json'), 'utf8'))
       try {
         const script = `
           const { WorkspaceSqliteStore } = await import(${JSON.stringify(sqliteUrl)});
@@ -56,6 +59,13 @@ async function main() {
           globalThis.fetch = () => { throw new Error('Unexpected network call during document parsing'); };
           const parsed = await parseDocument(${JSON.stringify(samplePdf)}, 'native-contract.pdf');
           if (!parsed.pages || !parsed.text.trim()) throw new Error('Packaged PDF parsing failed');
+          if (parsed.engineVersion !== ${JSON.stringify(engineVersion)}) throw new Error('Unexpected packaged parser version');
+          if (parsed.engineVersion.startsWith('textualization-')) {
+            const rotated = await parseDocument(${JSON.stringify(rotatedImage)}, 'rotated.png');
+            if (rotated.pages !== 1 || !rotated.text.replace(/\\s/g, '').includes('尚未支付尾款64000元')) {
+              throw new Error('Packaged Textualization OCR or orientation check failed');
+            }
+          }
           await closeDocumentParser();
           server.closeAllConnections();
           await new Promise(resolve => server.close(resolve));
@@ -65,7 +75,7 @@ async function main() {
         console.log(run(binary, ['--input-type=module', '--eval', script], {
           ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'test',
           APP_RUNTIME_ROOT: runtime, APP_DATA_ROOT: temporary,
-          PARSER_BUNDLE_ROOT: path.join(appDir, 'Contents', 'Resources', 'parser'),
+          PARSER_BUNDLE_ROOT: parserBundle,
           WORKSPACE_DATA_DIR: temporary, STORAGE_LOCAL_ROOT: path.join(temporary, 'storage'),
           AUTO_RUN_MIGRATIONS: 'false', KNOWLEDGE_RAG_MODE: 'local', AI_GATEWAY_MODE: 'cloud',
         }).trim())

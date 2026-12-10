@@ -39,7 +39,7 @@ export function EvidenceParsingPanel({ evidence, busy }: { evidence: Evidence; b
     <section className="evidence-manage" aria-label="材料解析与审核">
       <div className="evidence-manage-head">
         <strong>{parsing ? EVIDENCE_PARSING_LABELS[parsing.status] : '材料解析'}</strong>
-        {parsing?.engineVersion && <span>MinerU {parsing.engineVersion}</span>}
+        {parsing?.engineVersion && <span>解析版本 {parsing.engineVersion}</span>}
       </div>
       {parsing?.error && <p className="evidence-manage-error" role="alert">{parsing.error}</p>}
       {!!parsing?.warnings?.length && <ul>{parsing.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}

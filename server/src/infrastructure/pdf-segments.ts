@@ -162,7 +162,7 @@ export async function parsePdfOnDisk({ directory, input, checkpoint, signal, run
       continue
     }
     try {
-      await submit({ ...input, batchSize: undefined, outputPath: partFile, pdfScope: directory,
+      await submit({ ...input, batchSize: undefined, outputPath: partFile,
         pdfDiskBacked: Boolean(info.pdfSegmentPages), pdfRange: [range.first, range.last] })
       signal.throwIfAborted()
       const artifact = await readArtifact(partFile)

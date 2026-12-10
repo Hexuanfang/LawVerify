@@ -1,4 +1,4 @@
-"""聊天截图的文字行与气泡重建，只调用 MinerU 内置模型。"""
+"""聊天截图的文字行与气泡重建。"""
 
 from collections import deque
 import re
@@ -10,7 +10,12 @@ def analyze_chat(image, filename, model, mode="auto"):
     """输出原图坐标，自动模式仅接管有左右聊天气泡的布局。"""
     original_width, original_height = image.size
     scale = original_width / 900
-    normalized = image.resize((900, max(1, round(original_height / scale)))) if original_width != 900 else image
+    normalized_height = max(1, round(original_height / scale))
+    if 900 * normalized_height > 100_000_000:
+        if mode == "chat":
+            raise ValueError("聊天截图长宽比过大，请拆分后重试")
+        return None
+    normalized = image.resize((900, normalized_height)) if original_width != 900 else image
     regions = bubble_regions(normalized)
     candidate = len(regions) >= 2 and any(region["side"] == "right" for region in regions)
     if mode != "chat" and not candidate:
@@ -80,18 +85,12 @@ def image_tiles(image, regions, max_height=1500):
         yield start, image.crop((0, start, image.width, end))
         start = end
 
-def ocr_lines(model, image, regions, tiled):
-    from docvortex.image import decode_image
-    import io
+def ocr_lines(recognize_tile, image, regions, tiled):
     tiles = image_tiles(image, regions) if tiled else [(0, image)]
     lines, tile_count = [], 0
     for offset_y, tile in tiles:
         tile_count += 1
-        buffer = io.BytesIO()
-        tile.save(buffer, format="PNG")
-        array = decode_image(buffer.getvalue(), color=True, apply_orientation=True)
-        detected = model.ocr(array, tqdm_enable=False)[0] or []
-        for polygon, (text, score) in detected:
+        for polygon, (text, score) in recognize_tile(tile):
             points = np.asarray(polygon)
             bbox = [float(points[:, 0].min()), float(points[:, 1].min()) + offset_y,
                     float(points[:, 0].max()), float(points[:, 1].max()) + offset_y]
@@ -99,6 +98,17 @@ def ocr_lines(model, image, regions, tiled):
     return sorted(lines, key=lambda line: (line["bbox"][1], line["bbox"][0])), tile_count
 
 TIME_PATTERN = re.compile(r"^(?:(\d{4}年\d{1,2}月\d{1,2}日))?(\d{1,2}[:：]\d{2})$")
+
+
+def is_avatar_artifact(line, regions, width):
+    # 头像色块偶尔被 OCR 识别为单个符号。只排除头像栏内与同侧气泡相邻的低分结果。
+    if line["score"] >= .5 or len(compact(line["text"])) != 1:
+        return False
+    left, top, right, bottom = line["bbox"]
+    side = "left" if right <= width * .12 else "right" if left >= width * .88 else None
+    return any(region["side"] == side and top < region["bbox"][1] + 80
+               and bottom > region["bbox"][1] for region in regions)
+
 
 def reconstruct(image, filename, lines, regions):
     header = [line for line in lines if line["bbox"][3] < 90 and line["bbox"][0] > image.width * .2]
@@ -121,7 +131,7 @@ def reconstruct(image, filename, lines, regions):
                          "text_lines": members, "display_name": None, "time_context": None,
                          "time_source": None, "warnings": []})
     for index, line in enumerate(lines):
-        if index not in used and line["bbox"][1] >= 90:
+        if index not in used and line["bbox"][1] >= 90 and not is_avatar_artifact(line, regions, image.width):
             outside.append(line)
     timestamps = [line for line in outside if TIME_PATTERN.fullmatch(compact(line["text"]))]
     timestamp_ids = {id(line) for line in timestamps}

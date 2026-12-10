@@ -2,13 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import { once } from 'node:events'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { createParserResourceRouter } from '../parser-resource-download.ts'
 
 test('解析资源接口支持完整下载、HEAD、Range，只分发固定哈希资源', async () => {
-  const root = await mkdtemp(path.resolve(import.meta.dirname, '../../../tmp/parser-resource-http-'))
+  const scratch = path.resolve(import.meta.dirname, '../../../.work')
+  await mkdir(scratch, { recursive: true })
+  const root = await mkdtemp(path.join(scratch, 'parser-resource-http-'))
   const data = Buffer.from('parser-resource-download-fixture')
   const sha256 = createHash('sha256').update(data).digest('hex')
   await writeFile(path.join(root, `${sha256}.tar.gz`), data)

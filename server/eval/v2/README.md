@@ -14,7 +14,7 @@ npm --prefix server run test:benchmark:strict
 
 严格离线模式因实际缺陷或模型未测返回 **1** 是有效评测结果，不表示程序崩溃。宽松模式 `npm --prefix server run test:benchmark` 仍在报告中保留“不通过”。
 
-报告为 `server/eval/reports/v2/latest.md`、`latest.json`，同时保留时间戳版本。JSON 保存逐条失败、输入输出、文件/源码 SHA256、阈值与模式。运行数据位于项目 `tmp/benchmark-v2-*`；不操作真实工作区。若 npm shim 失效，可在 `server` 内用真实 Node 路径执行 `node --import tsx eval/v2/runner.mjs --strict`。
+报告为 `server/eval/reports/v2/latest.md`、`latest.json`，同时保留时间戳版本。JSON 保存逐条失败、输入输出、文件/源码 SHA256、阈值与模式。运行数据位于项目 `.work/benchmark-v2-*`；不操作真实工作区。若 npm shim 失效，可在 `server` 内用真实 Node 路径执行 `node --import tsx eval/v2/runner.mjs --strict`。
 
 ## 数据
 
@@ -34,7 +34,7 @@ python server/eval/v2/build-media.py --font C:/Windows/Fonts/simhei.ttf
 
 ## 分层口径
 
-1. **生产文件提取**：真实字节通过 `boundedFileStorage` 落盘，调用生产 `parseDocument` 与 Python workers，按解析 blocks 的实际页码核对关键字段、CER、页数。PDF 与图片均执行本地 MinerU 解析，可选视觉模型转录单独评分。
+1. **生产文件提取**：真实字节通过 `boundedFileStorage` 落盘，调用生产 `parseDocument` 与本地 Textualization 进程，按解析 blocks 的实际页码核对关键字段、CER、页数。可选视觉模型转录单独评分。
 2. **生产检索组件**：调用生产 chunk 构建、索引与 BM25 排序，按材料去重计算 recall@1/@5；不等同于完整生产候选编排。无证据负样本不参与召回分母。
 3. **生产挂接防线**：64 个注入探针核对虚构引文、身份误用、标题、底稿降级、真实引用错挂、相反语义与页码。固定输入结果不是模型实测准确率。
 4. **严格解析契约**：10 条格式探针核对完整输出字段；畸形关联被错误接受计失败。生产解析器只做信封恢复时，也会暴露不满足严格契约的结果。

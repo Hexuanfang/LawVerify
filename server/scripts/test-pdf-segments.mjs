@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { parsePdfOnDisk } from '../src/infrastructure/pdf-segments.ts'
 
-const root = path.resolve(import.meta.dirname, '../../tmp')
+const root = path.resolve(import.meta.dirname, '../../.work')
 const readArtifact = async file => JSON.parse(await readFile(file, 'utf8'))
 const memoryError = () => Object.assign(new Error('memory limit'), { code: 'PARSER_MEMORY_LIMIT' })
 
 async function fixture(pages, onRange, fullMode = 'low') {
+  await mkdir(root, { recursive: true })
   const directory = await mkdtemp(path.join(root, 'pdf-segment-test-'))
   const input = { action: 'parse', fileName: 'sample.pdf', sizeBytes: 1_000_000, mode: 'auto',
     inputPath: path.join(directory, 'input.pdf'), outputPath: path.join(directory, 'result.json') }

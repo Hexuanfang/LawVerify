@@ -2,8 +2,8 @@
 
 ## 当前方案
 
-- 自动构建适用于 macOS 14 及以上的 Apple 芯片（arm64）安装包。Intel（x64）需要兼容的解析运行环境。
-- 当前版本以 `app/package.json` 为准，本次保留 0.1.52，不修改 Windows 安装包。
+- 自动构建 Apple 芯片（arm64）和 Intel（x64）安装包。Apple 芯片的依赖以 macOS 14 为最低目标，实际系统支持见原生验收结果。
+- 版本以 `app/package.json` 为准。
 - 未签名测试包采用本机临时签名（ad-hoc），不代表 Developer ID 签名或 Apple 公证。
 - 测试包写入 `app/release-mac-unsigned/`；正式签名包写入 `app/release-mac/`。
 - 测试包不会随构建自动部署；经明确授权可手动开放官网下载，不进入稳定版自动更新。
@@ -16,9 +16,9 @@
 工作流合并到默认分支后，也可在 GitHub Actions 中手动运行 `Build Mac desktop`，
 将 `signed` 保持为 false。
 
-macOS runner 原生构建并验证 Apple 芯片安装包。成功任务的 Artifacts 中包含：
+macOS runner 分别原生构建并验证 Apple 芯片和 Intel 安装包。成功任务的 Artifacts 包含以下文件。
 
-- `LawVerify-Mac-0.1.52-arm64-unsigned.dmg`
+- `LawVerify-Mac-<version>-<arm64|x64>-unsigned.dmg`
 - 对应 ZIP、SHA256 文件和 `verification-*.json`
 
 Artifact 默认保存 30 天，不等同于官网正式下载地址。版本变动时文件名随之变化。
@@ -71,12 +71,12 @@ npm.cmd --prefix app run export:law-cache
 
 ## Mac 本地构建
 
-在 Mac 安装 Node.js 22 和 uv 后，在仓库根目录准备对应架构的 Python 与 MinerU 模型，再打包：
+在 Mac 安装 Node.js 22 和 uv 后，在仓库根目录准备对应架构的 Python 与 Textualization 模型，再打包。
 
 ```bash
 npm ci --prefix server
 npm ci --prefix app
-UV_CACHE_DIR="$PWD/tmp/parser-build-cache" UV_PYTHON_INSTALL_DIR="$PWD/tmp/uv-python" \
+UV_CACHE_DIR="$PWD/.work/parser-build-cache" UV_PYTHON_INSTALL_DIR="$PWD/.work/uv-python" \
   uv run --no-project --managed-python --python 3.13 server/scripts/prepare-parser-runtime.py --download-models
 npm --prefix app run build:mac -- --arch arm64
 ```
@@ -89,7 +89,7 @@ npm --prefix app run build:mac:signed -- --arch arm64
 ```
 
 Windows 入口会明确拒绝 DMG 构建，避免误将 Windows Electron 打入 Mac 包。
-MinerU 4.2.2 依赖的 DocVortex 和 ONNX Runtime 缺少 Intel Mac 的官方构建。若已有兼容的 Intel 运行环境，可用 `LAWVERIFY_PARSER_RUNTIME_SOURCE` 指定该目录并执行 `--arch x64`。使用 `--arch all` 时分别准备 `tmp/parser-runtime-arm64` 和 `tmp/parser-runtime-x64`，并将 `LAWVERIFY_PARSER_MODELS_SOURCE` 指向共用模型目录。打包后会在与构建机同架构的应用上验证真实 PDF 解析。
+在 Intel Mac 原生环境准备运行时后，可执行 `npm --prefix app run build:mac -- --arch x64`。Apple 芯片与 Intel 分别使用 ONNX Runtime 1.32.0 和 1.23.2。使用 `--arch all` 时分别准备 `.work/textualization-runtime-arm64` 和 `.work/textualization-runtime-x64`，模型位于两者旁边的 `.work/textualization-models`。打包后会在同架构应用中验证解析引擎版本、原生 PDF 和旋转图 OCR。双架构的成品验收状态见 [解析已知缺陷](../document-parser/README.md#已知缺陷)。
 
 ## 验证与上线
 

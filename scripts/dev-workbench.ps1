@@ -11,7 +11,7 @@ LawVerify 本地工作台一键启动脚本（Windows / PowerShell）。
   .\dev-workbench.cmd start -Force        # 强制重装依赖
   .\dev-workbench.cmd start -OpenBrowser   # 启动后打开浏览器
 
-端口：API 8787 / Vite 5173。日志：tmp\dev-workbench\*.log
+端口：API 8787 / Vite 5173。日志：.work\dev-workbench\*.log
 #>
 param(
   [ValidateSet('install', 'start', 'stop', 'restart', 'status')]
@@ -24,7 +24,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$runtimeDir = Join-Path $repoRoot 'tmp\dev-workbench'
+$runtimeDir = Join-Path $repoRoot '.work\dev-workbench'
 $stateFile = Join-Path $runtimeDir 'state.json'
 $apiPort = 8787
 $webPort = 5173

@@ -51,8 +51,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-platform-r
 任务采用当前用户登录会话，注销、关机、休眠期间不能提供公网服务。
 
 `stop` 会写入手动停机标记，自动恢复不会干扰维护；`start` 或 `restart`
-清除标记。恢复日志位于 `tmp/platform-runtime/recovery.log`，状态位于
-`tmp/platform-runtime/state.json`。
+清除标记。恢复日志位于 `.work/platform-runtime/recovery.log`，状态位于
+`.work/platform-runtime/state.json`。
 
 ```powershell
 .\platform-dev.cmd ensure

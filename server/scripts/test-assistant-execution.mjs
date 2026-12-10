@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { env } from '../src/config/env.ts'
 
-const base = mkdtempSync(path.resolve(import.meta.dirname, '../../tmp/lawverify-assistant-execution-'))
+const scratch = path.resolve(import.meta.dirname, '../../.work')
+mkdirSync(scratch, { recursive: true })
+const base = mkdtempSync(path.join(scratch, 'lawverify-assistant-execution-'))
 env.WORKSPACE_DATA_DIR = base
 env.KNOWLEDGE_RAG_MODE = 'local'
 env.DATABASE_URL = undefined

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { env } from '../src/config/env.ts'
 
-const tempRoot = path.resolve(import.meta.dirname, '../../tmp')
+const tempRoot = path.resolve(import.meta.dirname, '../../.work')
 mkdirSync(tempRoot, { recursive: true })
 const directory = mkdtempSync(path.join(tempRoot, 'document-editing-'))
 env.WORKSPACE_DATA_DIR = directory

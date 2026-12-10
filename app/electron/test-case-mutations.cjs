@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
-const testRoot = path.resolve(__dirname, '../tmp')
+const testRoot = path.resolve(__dirname, '../../.work/app')
 fs.mkdirSync(testRoot, { recursive: true })
 const directory = fs.mkdtempSync(path.join(testRoot, 'lawverify-case-ui-'))
 app.setPath('userData', directory)

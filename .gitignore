@@ -7,7 +7,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 logs/
-tmp/
+.work/
 __pycache__/
 node_modules/
 .env
@@ -26,6 +26,7 @@ Thumbs.db
 .idea/
 
 # 根目录本地产物
+/tmp/
 /pay/
 # 本机运行数据（工作区 SQLite 等）
 /data/

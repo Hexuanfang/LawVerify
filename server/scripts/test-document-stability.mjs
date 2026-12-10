@@ -10,7 +10,7 @@ import { boundedMemoryStorage, maxUploadBatchBytes, reserveUpload } from '../src
 import { Readable } from 'node:stream'
 import { EventEmitter } from 'node:events'
 
-const tempRoot = path.resolve(import.meta.dirname, '../../tmp')
+const tempRoot = path.resolve(import.meta.dirname, '../../.work')
 mkdirSync(tempRoot, { recursive: true })
 env.WORKSPACE_DATA_DIR = mkdtempSync(path.join(tempRoot, 'document-stability-'))
 after(closeDocumentParser)

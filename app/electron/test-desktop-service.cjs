@@ -4,7 +4,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { ServiceSupervisor } = require('./service-supervisor.cjs')
 
-const directory = fs.mkdtempSync(path.resolve(__dirname, '../../tmp/lawverify-service-test-'))
+const scratch = path.resolve(__dirname, '../../.work')
+fs.mkdirSync(scratch, { recursive: true })
+const directory = fs.mkdtempSync(path.join(scratch, 'lawverify-service-test-'))
 app.setPath('userData', directory)
 let supervisor
 app.whenReady().then(async () => {

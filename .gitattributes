@@ -23,7 +23,7 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
-tmp/platform-runtime/*.json text eol=crlf
+.work/platform-runtime/*.json text eol=crlf
 
 *.png binary
 *.jpg binary

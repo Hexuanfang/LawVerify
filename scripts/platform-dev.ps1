@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$runtimeDir = Join-Path $repoRoot 'tmp\platform-runtime'
+$runtimeDir = Join-Path $repoRoot '.work\platform-runtime'
 $stateFile = Join-Path $runtimeDir 'state.json'
 $stopFile = Join-Path $runtimeDir 'manually-stopped'
 $webPort = 4273

@@ -5,7 +5,9 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const project = path.resolve(__dirname, '../..')
-const directory = fs.mkdtempSync(path.join(project, 'tmp/parser-review-ui-'))
+const scratch = path.join(project, '.work')
+fs.mkdirSync(scratch, { recursive: true })
+const directory = fs.mkdtempSync(path.join(scratch, 'parser-review-ui-'))
 app.setPath('userData', path.join(directory, 'profile'))
 app.disableHardwareAcceleration()
 let server, window

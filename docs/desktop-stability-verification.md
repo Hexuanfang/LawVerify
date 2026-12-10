@@ -97,9 +97,9 @@ Codex 受限进程中，Electron 44.4.2 主进程可启动，但 GPU 子进程�
 node --version
 $env:APP_RUNTIME_ROOT = (Resolve-Path server).Path
 $env:PARSER_SERVICE_URL = 'http://127.0.0.1:8790'
-$env:LAWVERIFY_REDESIGN_SERVER_DIST = Join-Path $env:APP_RUNTIME_ROOT 'tmp/v12-verification-loopback-dist'
-$env:LAWVERIFY_REDESIGN_FRONTEND_DIST = Join-Path (Resolve-Path app).Path 'tmp/v12-verification-current-dist'
-if ((Test-Path 'server/tmp/.env') -or (Test-Path 'server/tmp/.env.local')) {
+$env:LAWVERIFY_REDESIGN_SERVER_DIST = Join-Path $env:APP_RUNTIME_ROOT '.work/v12-verification-loopback-dist'
+$env:LAWVERIFY_REDESIGN_FRONTEND_DIST = Join-Path (Get-Location).Path '.work/app/v12-verification-current-dist'
+if ((Test-Path 'server/.work/.env') -or (Test-Path 'server/.work/.env.local')) {
   throw '隔离构建目录存在环境配置'
 }
 Remove-Item Env:DATABASE_URL, Env:CLOUD_API_BASE_URL -ErrorAction SilentlyContinue
@@ -118,7 +118,7 @@ npm.cmd --prefix app run test:redesign
 
 验收以退出码 0、前置单测全部通过和 `PASS redesign UI` 为准。页面能打开但后续失败时，按第一条套件断言排查。材料解析超时时，检查 `PARSER_SERVICE_URL`、调试凭据和解析服务的 `/health`。
 
-2026-11-20 使用独立构建和本机回环解析服务在 Windows 桌面复跑，前置 50 项及完整 Electron 均通过，退出码 0。[完整日志](../tmp/lawverify-v12-redesign-native-current.log) · [验收结果](../app/tmp/redesign-qa-1795146699476/result.json)
+2026-11-20 使用独立构建和本机回环解析服务在 Windows 桌面复跑，前置 50 项及完整 Electron 均通过，退出码 0。[完整日志](../.work/lawverify-v12-redesign-native-current.log) · [验收结果](../.work/app/redesign-qa-1795146699476/result.json)
 
 ## 数据与恢复边界
 

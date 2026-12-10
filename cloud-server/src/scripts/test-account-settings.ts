@@ -10,7 +10,7 @@ import { updateDevStore } from '../infrastructure/dev-store.js'
 
 test('账号设置允许本人更新资料，并在修改密码时换发令牌', async () => {
   const previous = { root: config.cloudServerRoot, database: config.DATABASE_URL }
-  const scratch = path.resolve(previous.root, '..', 'tmp')
+  const scratch = path.resolve(previous.root, '..', '.work')
   await mkdir(scratch, { recursive: true })
   const directory = await mkdtemp(path.join(scratch, 'account-settings-test-'))
   config.cloudServerRoot = directory

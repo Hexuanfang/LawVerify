@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { env } from '../src/config/env.ts'
 
-const root = mkdtempSync(path.resolve(import.meta.dirname, '../../tmp/lawverify-full-link-'))
+const scratch = path.resolve(import.meta.dirname, '../../.work')
+mkdirSync(scratch, { recursive: true })
+const root = mkdtempSync(path.join(scratch, 'lawverify-full-link-'))
 env.WORKSPACE_DATA_DIR = path.join(root, 'data')
 env.STORAGE_LOCAL_ROOT = path.join(root, 'storage')
 env.KNOWLEDGE_RAG_MODE = 'local'

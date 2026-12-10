@@ -5,8 +5,11 @@ const os = require('node:os')
 const path = require('node:path')
 const { registerCaseDirectories } = require('./case-directories.cjs')
 
+const scratch = path.resolve(__dirname, '../../.work/app')
+
 test('new case folder selection is private until attached to a created case', async t => {
-  const root = await fs.mkdtemp(path.join(__dirname, '../tmp/directory-setup-'))
+  await fs.mkdir(scratch, { recursive: true })
+  const root = await fs.mkdtemp(path.join(scratch, 'directory-setup-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const material = path.join(root, 'materials')
   await fs.mkdir(material)
@@ -70,7 +73,8 @@ test('folder picker opens without waiting for directory configuration or reading
 })
 
 test('an open folder picker cannot evict a material dropped while it was open', async t => {
-  const root = await fs.mkdtemp(path.join(__dirname, '../tmp/material-picker-'))
+  await fs.mkdir(scratch, { recursive: true })
+  const root = await fs.mkdtemp(path.join(scratch, 'material-picker-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const folder = path.join(root, 'materials')
   await fs.mkdir(folder)
@@ -100,7 +104,8 @@ test('an open folder picker cannot evict a material dropped while it was open', 
 })
 
 test('mixed material drop links only the selected files and folders across restarts', async t => {
-  const root = await fs.mkdtemp(path.join(__dirname, '../tmp/material-links-'))
+  await fs.mkdir(scratch, { recursive: true })
+  const root = await fs.mkdtemp(path.join(scratch, 'material-links-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const file = path.join(root, 'contract.txt')
   const folder = path.join(root, 'messages')

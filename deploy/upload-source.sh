@@ -56,8 +56,8 @@ if [[ ! -d "$repo_root/cloud-server" || ! -d "$repo_root/web" ]]; then
 fi
 
 # 打包成功后才开始传输，避免源文件读取失败时覆盖远端文件。
-mkdir -p -- "$repo_root/tmp"
-archive="$(mktemp "$repo_root/tmp/.lawverify-source.XXXXXXXX")"
+mkdir -p -- "$repo_root/.work"
+archive="$(mktemp "$repo_root/.work/.lawverify-source.XXXXXXXX")"
 trap 'rm -f -- "$archive"' EXIT
 (
   cd "$repo_root"

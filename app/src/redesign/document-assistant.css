@@ -1,7 +1,0 @@
-.document-assistant { display: grid; gap: 8px; font-family: var(--font-ui); font-size: 13px; color: var(--ink); }
-.document-assistant [role=alert] { color: var(--st-bad); }
-.document-assistant [role=status] { color: var(--ink-2); line-height: 1.6; }
-.document-assistant-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.document-generated-preview { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); line-height: 1.8; overflow-wrap: anywhere; }
-.document-generated-preview h3 { font-family: var(--font-disp); font-size: 16px; margin-bottom: 8px; }
-.document-generated-preview p { white-space: pre-wrap; margin-bottom: 8px; }

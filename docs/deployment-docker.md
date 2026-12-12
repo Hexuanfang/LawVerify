@@ -119,21 +119,6 @@ echo '新密码' | ./admin.sh set-password admin --password-stdin   # 指定密�
 
 此时 `WEB_PORT` 只需外层 nginx 能访问，安全组不必对公网开放。
 
-### 同域 HTTPS 代理材料解析
-
-已有独立运行的旧版云端解析服务时，可使用 `location = /parse`。官网与云端 API 的常规部署可删去该段。Nginx 将查询参数、请求体和 Bearer 票据直接转发给解析服务，允许 512 MiB 原件，读取超时为 960 秒。[外层 Nginx 示例](../deploy/web/nginx-outer-vhost.conf.example)
-
-- 外层 Nginx 在宿主机运行时，默认上游是 `http://127.0.0.1:8790`。
-- 外层 Nginx 在 Docker 内运行时，将它接入 `cloud-server` 和 `parser` 共用的 `lawverify_default` 网络。用以下三行替换解析路由里的 `proxy_pass http://127.0.0.1:8790;`，以便按服务名连接，并在解析容器重建后重新解析地址。
-
-  ```nginx
-  resolver 127.0.0.11 valid=10s ipv6=off;
-  set $parser_upstream http://parser:8790;
-  proxy_pass $parser_upstream;
-  ```
-
-配置后先执行 `nginx -t`，再重载。通过 `https://域名/parse` 发送无凭证 POST 应返回 `401`。保持解析端口只在回环或 Docker 网络可达。客户端配置见 [旧版客户端云端解析](deployment-parser.md)。
-
 ## 运维
 
 ```bash

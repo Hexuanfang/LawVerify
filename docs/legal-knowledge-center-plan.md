@@ -356,15 +356,11 @@
 - `createdBy`
 - `createdAt`
 
-## 9. 最小可落地 API
-
-建议优先落到 `/api/v1` 下。
+## 9. 计划中的查询与写入操作
 
 ### 9.1 案例库
 
-- `GET /api/v1/knowledge/cases`
-- `GET /api/v1/knowledge/cases/:caseId`
-- `GET /api/v1/knowledge/cases/:caseId/excerpts`
+- 列出案例、读取案例详情，以及按案读取摘录。
 
 查询参数建议支持：
 
@@ -380,9 +376,7 @@
 
 ### 9.2 条文库
 
-- `GET /api/v1/knowledge/statutes`
-- `GET /api/v1/knowledge/statutes/:documentId`
-- `GET /api/v1/knowledge/statutes/:documentId/articles`
+- 列出法规、读取法规详情，以及按法规读取具体条文。
 
 查询参数建议支持：
 
@@ -396,15 +390,11 @@
 
 ### 9.3 引用绑定
 
-- `POST /api/v1/knowledge/references`
-- `PATCH /api/v1/knowledge/references/:referenceId`
-- `DELETE /api/v1/knowledge/references/:referenceId`
-- `GET /api/v1/certificates/:certificateId/paragraphs/:paragraphId/references`
+- 新增、更新或删除引用，按文书及段落读取绑定的引用。
 
 ### 9.4 推荐能力
 
-- `POST /api/v1/knowledge/recommend/cases`
-- `POST /api/v1/knowledge/recommend/statutes`
+- 为当前核验上下文推荐案例和法条候选。
 
 入参可以是：
 

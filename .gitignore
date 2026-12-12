@@ -28,6 +28,7 @@ Thumbs.db
 # 根目录本地产物
 /tmp/
 /pay/
+/tests/LawVerify-Windows-portable/
 # 本机运行数据（工作区 SQLite 等）
 /data/
 

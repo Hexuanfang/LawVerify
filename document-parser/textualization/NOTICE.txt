@@ -1,6 +1,0 @@
-Textualization Engine
-Copyright 2026 YonghaoHe
-
-Original project source is licensed under Apache License 2.0.
-Bundled third-party software and models retain their own copyrights and licenses.
-See docs/THIRD_PARTY.md and licenses/ in the offline release.

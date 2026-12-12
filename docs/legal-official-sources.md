@@ -96,14 +96,9 @@ LawVerify 的法条原文库建议采用“1 个主法源 + 3 个官方补充源
    - “官方原文”跳转入口
 3. 若本地未命中，再走官方源检索与补库流程
 
-## 当前代码基础
+## 当前桌面入口
 
-本次已在代码中补齐：
-
-- `KnowledgeStatuteDocument` 官方法源元数据字段
-- 官方法源目录 `server/src/legal-source-catalog.ts`
-- 接口 `GET /api/v1/knowledge/sources`
-- 前端法条预览中的“官方原文”入口展示
+法条检索与详情由本机 Go sidecar 处理，结果在工作台中保留来源链接。 [桌面法源检索接入](legal-case-mcp.md)
 
 后续下一步，建议直接做：
 

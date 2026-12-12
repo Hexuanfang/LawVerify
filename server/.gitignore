@@ -1,11 +1,3 @@
-# 服务端构建产物和本地业务数据
-/dist/
-*.tsbuildinfo
+# 本机业务数据
 /data/
 /storage/
-/eval/reports/
-
-# Python 解析环境和模型
-/python/.venv/
-/python/.runtime/
-/python/.models/

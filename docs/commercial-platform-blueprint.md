@@ -69,7 +69,7 @@ LawVerify 不再按“演示型 AI 工具”建设，而按“律师证据质证
 ## 3. 目标系统架构
 
 ```text
-Web / Electron / 管理后台
+Web / 桌面工作台 / 管理后台
         |
    API Gateway / BFF
         |
@@ -90,7 +90,7 @@ Web / Electron / 管理后台
 
 - React + TypeScript
 - 路由与状态管理拆分
-- Web 与 Electron 共用业务层
+- Web 与桌面工作台通过云端接口使用账号和账务能力
 - 文档工作台独立模块化
 
 ### 4.2 后端
@@ -133,35 +133,7 @@ Web / Electron / 管理后台
 
 ## 6. 当前代码阶段与本次落地内容
 
-当前代码已经从原来的单文件演示接口，升级到更适合商用演进的基础骨架：
-
-- 新增环境配置校验
-- 新增统一请求上下文与 request id
-- 新增安全中间件与压缩中间件
-- 新增版本化 API：`/api/v1`
-- 新增统一错误响应结构
-- 保留旧版 `/api` 接口以兼容现有前端
-- 新增 PostgreSQL 迁移目录：`server/migrations`
-- 新增组织、成员、RBAC、审计日志的数据表
-- 新增文件上传与对象存储抽象，当前默认落本地存储
-
-### 6.1 已落地的商用接口
-
-- `POST /api/v1/iam/register`
-- `POST /api/v1/iam/login`
-- `GET /api/v1/iam/me`
-- `GET /api/v1/organizations/current/members`
-- `POST /api/v1/organizations/current/members`
-- `POST /api/v1/files/upload`
-- `GET /api/v1/audit-logs`
-
-### 6.2 启用 PostgreSQL 的方式
-
-1. 配置 `server/.env` 中的 `DATABASE_URL`
-2. 执行 `npm run migrate`
-3. 启动后端服务
-
-如果需要在服务启动时自动迁移，可将 `AUTO_RUN_MIGRATIONS=true`
+云端服务的数据库迁移位于 `cloud-server/migrations/`。账号、账务和发布接口及 PostgreSQL 联调方式见 [平台联调说明](platform-dev-commands.md)。桌面案件文件由本机 Go sidecar 管理。 [项目架构](architecture.md)
 
 ## 7. 下一阶段开发优先级
 

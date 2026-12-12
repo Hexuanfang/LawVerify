@@ -1,85 +1,46 @@
-# LawVerify 桌面开发常用命令
+# 桌面开发与验收
 
-## 推荐的最小动作打包入口
+使用 Node.js 22.12+、Go 1.25+、Rust stable、Tauri CLI 2.13 和 Python 3.11。Windows 构建需要 MSVC、Windows SDK 和 WebView2，macOS 构建需要 Xcode Command Line Tools。按 [Docling 环境](../parser/README.md) 配置本机 Python 和预置模型。
 
-以后优先使用仓库根目录的一键脚本，不需要再手动切到 `app` 目录：
+## Windows
 
-```powershell
-.\build-desktop.cmd
-```
-
-可选模式：
+从根目录安装 App 的锁定依赖。
 
 ```powershell
-.\build-desktop.cmd -Dir
-.\build-desktop.cmd -Signed
+npm --prefix app ci --ignore-scripts
+.\dev-workbench.cmd
+.\dev-workbench.cmd -Desktop
 ```
 
-- 默认：生成正式 `NSIS` 安装包
-- `-Dir`：生成免安装目录版
-- `-Signed`：生成签名安装包（需先注入证书环境变量）
-
-以下命令默认在目录 `D:\trae_projects\lexVerify\app` 下执行。
-
-## 1. 日常开发联调
-
-启动前端、后端和 Electron 桌面壳，适合平时改 UI 和交互后立即看效果：
-
-```bash
-npm run dev:desktop
-```
-
-## 2. 构建免安装桌面版
-
-生成 `win-unpacked` 目录，适合验证桌面运行效果，但不需要安装：
-
-```bash
-npm run build:desktop:dir
-```
-
-生成后可直接运行：
-
-```bash
-D:\trae_projects\lexVerify\app\release\win-unpacked\LawVerify.exe
-```
-
-## 3. 构建正式 Windows 安装包
-
-生成正式 NSIS 安装包：
-
-```bash
-npm run build:desktop
-```
-
-安装包位置：
-
-```text
-D:\trae_projects\lexVerify\app\release\LawVerify-Setup-<version>.exe
-```
-
-## 4. 构建已签名安装包
-
-在当前 PowerShell 会话先注入证书环境变量，再构建：
+分别运行浏览器模拟工作台和 Tauri 工作台。前者在 `http://127.0.0.1:1420` 提供界面。两者共用该端口，切换前使用 Ctrl+C 结束前一个开发进程。桌面命令会先构建本地 Go sidecar，再用 npm 运行固定版本的 Tauri CLI。若要接入本机 Node 账号服务，启动前设置 `$env:LAWVERIFY_ACCOUNT_URL = 'http://127.0.0.1:8788'`。
 
 ```powershell
-$env:CSC_IDENTITY_AUTO_DISCOVERY="false"
-$env:WIN_CSC_LINK="D:\certs\LawVerify-CodeSigning.pfx"
-$env:WIN_CSC_KEY_PASSWORD="替换为你的证书密码"
-npm run build:desktop:signed
+.\build-desktop.cmd -RuntimeSource 'C:\path\to\runtime'
 ```
 
-## 5. 验证安装包签名状态
+此命令构建 Windows 免安装调试目录，输出在 `.work/app/tauri-windows-*`。`-RuntimeSource` 指向已经准备好的同平台资源，包含 `python/` 与 `models/{docling,ocr,e5}`，可以同时包含原 Docling 分支的 `verification/`。省略此参数时，可在运行前用环境变量指定 Python 和模型。`lawverify-desktop.exe`、Go sidecar 与 `parser/` 需放在同一目录。此入口对应本机调试构建。正式安装包、签名和更新发布需要独立验收。
 
-默认检查 `app/release` 目录下最新的 `LawVerify-Setup-*.exe`：
+将免安装目录放到 `tests/LawVerify-Windows-portable/` 后，可直接启动 `lawverify-desktop.exe`。需要自定义账号服务、Go sidecar 或 Python 模型路径时，从 [桌面配置模板](../deploy/desktop/.env.example) 创建 `deploy/desktop/.env.local`，再执行 `./deploy/desktop/start-lawverify.ps1`。使用 `-ConfigPath` 可加载独立的联调配置。
 
-```powershell
-npm run verify:signature
+## macOS
+
+```sh
+npm --prefix app ci --ignore-scripts
+mkdir -p .work/bin
+(cd server && go build -o ../.work/bin/lawverify-server ./cmd/lawverify-server)
+(cd app && cargo tauri dev)
 ```
 
-## 推荐工作流
+在 `app/` 中可执行 `cargo tauri build --no-bundle -- --locked` 检查原生构建。macOS 签名、公证和安装包流程按发布环境验收。
 
-1. 平时开发：`npm run dev:desktop`
-2. 本地回归打包：`.\build-desktop.cmd -Dir`
-3. 正式 EXE 打包：`.\build-desktop.cmd`
-4. 交付前签名：`.\build-desktop.cmd -Signed`
-5. 发版前验签：`npm run verify:signature`
+## 验收
+
+```sh
+npm --prefix app test
+node --test 'tests/modules/app-ui/*.test.mjs' 'tests/modules/superdoc/*.test.mjs'
+npm --prefix app run build
+(cd server && go test ./...)
+PYTHONPATH=parser python -m unittest discover -s tests/modules/docling
+```
+
+本机冒烟使用合成文件，检查材料入库与原文定位、文书分片、证据候选和工作区重开。旧工作区内容仍可由旧客户端访问，当前应用在自己的应用数据目录下保存 `workspace-v1`。

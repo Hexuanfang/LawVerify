@@ -304,8 +304,9 @@ LawVerify 采用：
 
 ```text
 lawVerify/
-  app/                  # Electron 桌面端
-  server/               # 当前本地业务服务
+  app/                  # Tauri 桌面端
+  server/               # 本地 Go sidecar
+  parser/               # 本机 Docling worker
   web/                  # 官网 + 账户中心
   cloud-server/         # 云端账户/支付/订单/发票 API
   admin-console/        # 内部运营后台
@@ -455,24 +456,10 @@ lawVerify/
 
 ## 8.5 下载中心接口
 
-- `GET /api/releases/latest`
-- `GET /api/releases`
-- `GET /api/releases/:releaseId`
-- `POST /api/releases/:releaseId/download`
-
-## 8.6 EXE 联动接口
-
-- `GET /api/client/account-summary`
-- `GET /api/client/entitlements`
-- `GET /api/client/orders/latest`
-
-返回内容建议至少包含：
-
-- 当前昵称
-- 套餐名称
-- 到期时间
-- 积分余额
-- 最近订单状态
+- `GET /api/web/releases/latest`
+- `GET /api/web/releases`
+- `GET /api/web/releases/:releaseId/checksum`
+- `GET /api/web/releases/:releaseId/download`
 
 ## 9. 权限边界
 

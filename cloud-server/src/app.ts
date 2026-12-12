@@ -12,7 +12,6 @@ import { seedAdminAccount } from './commercial/auth-service.js'
 import { isDatabaseEnabled } from './infrastructure/postgres.js'
 import { accountRouter } from './routes/account.js'
 import { billingRouter } from './routes/billing.js'
-import { clientRouter } from './routes/client.js'
 import { invoicesRouter } from './routes/invoices.js'
 import { siteRouter } from './routes/site.js'
 import { adminRouter } from './routes/admin.js'
@@ -56,7 +55,6 @@ export function createApp() {
   app.use('/api/account', accountRouter)
   app.use('/api/billing', billingRouter)
   app.use('/api/invoices', invoicesRouter)
-  app.use('/api/client', clientRouter)
   app.use('/api/admin', adminRouter)
 
   app.use((request, response) => {

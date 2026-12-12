@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 项目入口 | LawVerify 桌面工作台 `app/src/redesign/` |
+| 项目入口 | LawVerify 桌面工作台 `app/src/App.jsx` |
 | 对应开发规格 | [操作流程、任务与验收](09-AI智能证据联动-开发任务-spec.md) |
 | 视觉与交互基线 | 2026-12-05《AI智能证据联动-交互原型-可交付版.html》，SHA-256 `de5fdd22b1886059df9cbcbe03d4f6e5cd38bbb59f6c9c5e544358a3ee133ad7`。[原型 HTML](/mnt/c/Users/htl_0/Downloads/AI智能证据联动-交互原型-可交付版.html) |
 | 实施口径 | 下文给出页面、状态和组件职责。原型的尺寸和文案用于复现核验体验，组件通过现有服务读取生产状态。导航、请求和存储沿用项目现有实现。 |
@@ -148,11 +148,11 @@
 
 | 职责 | 优先考察的现有入口 | 对接重点 |
 | --- | --- | --- |
-| 首页与案件范围 | `Home.tsx`、`useWorkspace.ts` | 案件切换、流程入口、材料批次和示例数据隔离 |
-| 工作台与文书导入 | `Workspace.tsx`、`DocumentTypeSelect.tsx`、`verificationProgress.ts` | 多实例标签、步骤化进度、正文及结构锚点、切块任务 |
-| 待办、声明和出处 | `ReviewTodos.tsx`、`ReviewSentence.tsx`、`PreviewDrawer.tsx` | 结果分组，当前块高亮和树／正文／详情同步，人工动作及出处回查 |
-| 材料与原位定位 | `WorkspaceMaterials.tsx`、`CaseMaterialCard.tsx`、`evidenceRegion.ts`、`app/src/EvidenceParsingPanel.tsx` | 文件树、原文坐标、预览回退、原位编辑和反向关联 |
-| 报告与账号 | `Report.tsx`、`workflow.ts`、`AccountServices.tsx` | 既有导出许可和下载回执，报告到工作台精准定位，账号状态 |
+| 首页与案件范围 | `features/cases/`、`App.jsx` | 案件切换、流程入口、材料批次和示例数据隔离 |
+| 工作台与文书导入 | `features/workspace/`、`features/file-selection/` | 多实例标签、步骤化进度、正文及结构锚点、切块任务 |
+| 待办、声明和出处 | `features/workspace/`、`features/document-editor/` | 结果分组，当前块高亮和树／正文／详情同步，人工动作及出处回查 |
+| 材料与原位定位 | `features/materials/`、`features/document-editor/` | 文件树、原文坐标、预览回退、原位编辑和反向关联 |
+| 报告与账号 | `features/report/`、`features/account/`、`features/auth/` | 既有导出许可和下载回执，报告到工作台精准定位，账号状态 |
 
 ## 5. 响应式和键盘验收
 

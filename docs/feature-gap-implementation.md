@@ -61,11 +61,10 @@ npm --prefix cloud-server run migrate
 ## 回归验证
 
 ```powershell
-npm --prefix server run test:legal
-npm --prefix server run test:linkage
+npm --prefix app test
+go -C server test ./...
 npm --prefix cloud-server run test:features
 npm --prefix cloud-server run test:features:postgres
-npm --prefix server run build
 npm --prefix cloud-server run build
 npm --prefix app run build
 npm --prefix web run build

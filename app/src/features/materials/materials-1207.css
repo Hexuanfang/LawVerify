@@ -1,0 +1,44 @@
+.material-1207 .material-ocr-scroll { background: var(--paper); }
+.material-1207 .material-ocr-heading { position: relative; }
+.material-1207 .material-evidence-tag { cursor: pointer; }
+.material-autosave-1207 { font-size: 11px; color: var(--ink-2); }
+.material-1207 .material-info-1207 { position: absolute; top: 100%; left: 12px; z-index: 4; max-width: calc(100% - 24px); width: max-content; padding: 12px; background: var(--paper); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow-lg); font-size: 12px; }
+.material-info-1207 h3 { margin: 0 0 6px; font-size: 14px; }
+.material-info-1207 p + p { margin-top: 6px; }
+#pg-materials .material-1207 .material-source-scroll.is-positioned { display: block; overflow: auto; padding: 12px; }
+.material-positioned-image { margin: 0; padding: 0; position: relative; }
+.material-positioned-image img { display: block; width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 8px; }
+.material-region-marker { position: absolute; background: #94b9fc38; border: 1px solid #8ab0f3; border-radius: 2px; cursor: pointer; }
+.material-region-marker[aria-pressed=true], .material-region-marker:focus-visible { outline: 2px solid var(--brand-blue); }
+.material-aligned-1207 { position: relative; }
+.material-aligned-region { display: flex; align-items: start; gap: 6px; position: absolute; inset-inline: 12px; }
+.material-aligned-region[data-selected=true] .material-aligned-text { background: #e9f1ff; outline: 1px solid #8ab0f3; }
+.material-aligned-text { min-width: 0; padding: 3px 4px; border: 0; border-radius: 3px; font: inherit; font-size: 13px; line-height: 1.45; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; background: transparent; color: var(--ink); cursor: pointer; }
+.material-aligned-region textarea { width: 100%; min-width: 0; min-height: 3em; padding: 3px 4px; font: inherit; resize: vertical; z-index: 2; }
+.material-edit-region { opacity: 0; flex: none; }
+.material-aligned-region:is(:hover,:focus-within) .material-edit-region { opacity: 1; }
+.material-legal-1207 { overflow: auto; padding: 24px; background: var(--paper); flex: 1; }
+.material-legal-1207 > :is(header, section) { max-width: 68ch; margin-inline: auto; }
+.material-legal-1207 > header { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.material-legal-1207 > header button { flex: none; }
+.material-legal-1207 h2 { margin: 0 0 6px; font-size: 18px; overflow-wrap: anywhere; }
+.material-legal-1207 h3 { margin: 0 0 8px; font-size: 14px; }
+.material-legal-1207 > section { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.material-legal-1207 :is(ul, blockquote) { margin: 0; }
+.material-legal-1207 ul { list-style: none; padding: 0; }
+.material-legal-1207 li + li { margin-top: 12px; }
+.material-legal-1207 li button { text-align: start; white-space: normal; }
+.material-legal-1207 li blockquote { margin: 4px 0; }
+.material-legal-1207 li p { color: var(--ink-2); }
+.material-legal-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.material-legal-state { padding: 8px; }
+.material-legal-count, .material-legal-state { color: var(--ink-2); font-size: 12px; }
+.material-legal-count { flex: none; }
+@media (max-width: 480px) {
+  .material-aligned-region { inset-inline: 3px; }
+  .material-edit-region { opacity: 1; }
+  .material-legal-1207 { padding: 16px; }
+}
+
+#pg-materials .material-1207 .material-ocr-scroll { background: var(--surface); }
+#pg-materials .material-1207 .material-info-1207 { background: var(--surface); }

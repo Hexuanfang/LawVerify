@@ -49,8 +49,19 @@ jobs:
           generate-run-shell: false
       - run: npm ci --prefix app --ignore-scripts
       - run: node --test 'tests/modules/app-ui/*.test.mjs' 'tests/modules/superdoc/*.test.mjs'
-      - run: go test ./...
+      - name: Test the native Go sidecar
         working-directory: server
+        shell: bash
+        run: |
+          mkdir -p ../.work/app/macos-release/evidence
+          log=../.work/app/macos-release/evidence/go-tests.log
+          if go test -count=1 ./... > "$log" 2>&1; then
+            cat "$log"
+            exit 0
+          fi
+          cat "$log"
+          awk '/^--- FAIL|^    .*: |^# |undefined:|cannot |malformed|^FAIL/ {print "::error::" $0; if (++count==12) exit}' "$log"
+          exit 1
       - name: Build and verify the offline DMG
         env:
           RELEASE_ARCH: ${{ matrix.arch }}

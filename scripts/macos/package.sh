@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$repo"
@@ -10,6 +10,12 @@ evidence="$work/evidence"
 mount="$work/mount"
 mkdir -p "$image" "$out" "$evidence" "$mount"
 exec > >(tee "$evidence/package.log") 2>&1
+phase=preflight
+report_failure() {
+  local status="$1" line="$2"
+  printf '::error title=macOS package failure::%s failed at package.sh:%s (exit %s)\n' "$phase" "$line" "$status"
+}
+trap 'report_failure "$?" "$LINENO"' ERR
 
 arch="${RELEASE_ARCH:?Expected arm64 or x64}"
 case "$arch:$(uname -m)" in
@@ -26,6 +32,7 @@ export HF_HUB_DISABLE_XET=1
 export PYTHONDONTWRITEBYTECODE=1
 
 echo "::group::Build the native app and Go sidecar"
+phase=native-build
 (cd app && npx --yes --package '@tauri-apps/cli@2.13.0' tauri build --bundles app \
   --config '{"bundle":{"active":true}}' --no-sign -- --locked)
 mv "$CARGO_TARGET_DIR/release/bundle/macos/LawVerify.app" "$image/LawVerify.app"
@@ -41,6 +48,7 @@ cp parser/worker/LICENSE.docling "$resources/runtime/verification/DOCLING-LICENS
 echo "::endgroup::"
 
 echo "::group::Install the architecture-specific Python runtime"
+phase=python-runtime
 runtime="$resources/runtime/python"
 verification="$resources/runtime/verification"
 case "$arch" in
@@ -65,6 +73,7 @@ test -x "$python"
 echo "::endgroup::"
 
 echo "::group::Fetch and verify offline resources"
+phase=offline-resources
 base=https://raw.githubusercontent.com/seabree-12/docling/9f2425ea0ad334ddb5f1e1272feaf9ce3f2ccedb/web
 while read -r digest filename; do
   curl --silent --show-error --fail --location --retry 3 "$base/$filename" --output "$verification/web/$filename"
@@ -107,6 +116,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ -n "${MAC_CSC_LINK:-}" && -n "${MAC_CSC_KEY_PASSWORD:-}" ]]; then
+  phase=signing-identity
   keychain="$RUNNER_TEMP/lawverify-signing.keychain-db"
   password="$(openssl rand -hex 24)"
   echo "::add-mask::$password"
@@ -125,6 +135,7 @@ if [[ -n "${MAC_CSC_LINK:-}" && -n "${MAC_CSC_KEY_PASSWORD:-}" ]]; then
 fi
 
 echo "::group::Sign the app and assemble its disk image"
+phase=dmg-build
 # All nested native libraries and executables need the same signing identity.
 "$python" - "$resources" <<'PY' > "$work/mach-files"
 import sys
@@ -151,6 +162,7 @@ fi
 echo "::endgroup::"
 
 echo "::group::Verify the disk image and installed app"
+phase=installed-app-verification
 hdiutil verify "$dmg"
 hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
 attached=true
@@ -184,6 +196,7 @@ launch_pid=
 echo "::endgroup::"
 
 if [[ "$status" = developer-id && -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+  phase=apple-notarization
   xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
     --team-id "$APPLE_TEAM_ID" --wait --timeout 20m --output-format json | tee "$evidence/notarization.json"
   test "$("$python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$evidence/notarization.json")" = Accepted

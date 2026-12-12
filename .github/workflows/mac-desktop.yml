@@ -55,13 +55,13 @@ jobs:
         run: |
           mkdir -p ../.work/app/macos-release/evidence
           log=../.work/app/macos-release/evidence/go-tests.log
-          if LAWVERIFY_CI_WORKSPACE_DIAGNOSTICS=1 go test -run 'TestWorkspaceConcurrentCaseName' -count=50 ./... > "$log" 2>&1 &&
+          if go test -run '^TestWorkspaceConcurrentCaseName$' -count=100 ./... > "$log" 2>&1 &&
              go test -count=1 ./... >> "$log" 2>&1; then
             cat "$log"
             exit 0
           fi
           cat "$log"
-          awk '/workspace diagnostic|^--- FAIL|^    .*: |^# |undefined:|cannot |malformed|^FAIL/ {print "::error::" $0; if (++count==12) exit}' "$log"
+          awk '/^--- FAIL|^    .*: |^# |undefined:|cannot |malformed|^FAIL/ {print "::error::" $0; if (++count==12) exit}' "$log"
           exit 1
       - name: Build and verify the offline DMG
         env:

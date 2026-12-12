@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -90,9 +91,6 @@ func runWorkspace(directory, staging string, input io.Reader, output io.Writer) 
 				} else if errors.Is(failure, errWorkspaceDuplicateName) {
 					response.Error = "DUPLICATE_CASE_NAME"
 				} else if failure != nil {
-					if os.Getenv("LAWVERIFY_CI_WORKSPACE_DIAGNOSTICS") == "1" {
-						fmt.Fprintf(os.Stderr, "workspace diagnostic: %s: %v\n", req.Op, failure)
-					}
 					response.Error = "本机工作区读写失败，请检查应用数据目录和磁盘空间后重试。"
 				}
 			}
@@ -114,12 +112,16 @@ func runWorkspace(directory, staging string, input io.Reader, output io.Writer) 
 func handleWorkspace(root, stage *os.Root, req workspaceRequest) (any, error) {
 	if req.Op != "loadWorkspaceCase" && req.Op != "stageWorkspaceBlob" {
 		lock, err := root.OpenFile(".workspace-lock", os.O_RDWR|os.O_CREATE, 0600)
+		if runtime.GOOS == "darwin" && errors.Is(err, fs.ErrNotExist) {
+			// macOS 并发首次创建可能误报 ENOENT，此时另一调用已创建锁文件。
+			lock, err = root.OpenFile(".workspace-lock", os.O_RDWR, 0)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("open workspace lock: %w", err)
+			return nil, err
 		}
 		defer lock.Close()
 		if err := lockWorkspace(lock); err != nil {
-			return nil, fmt.Errorf("acquire workspace lock: %w", err)
+			return nil, err
 		}
 	}
 	switch req.Op {

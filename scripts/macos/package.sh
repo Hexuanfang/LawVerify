@@ -40,7 +40,8 @@ app="$image/LawVerify.app"
 resources="$app/Contents/Resources"
 entry="$app/Contents/MacOS/lawverify-desktop"
 test -x "$entry"
-mkdir -p "$resources/parser/worker" "$resources/runtime/verification/web" "$resources/runtime/models"
+mkdir -p "$resources/parser/worker" "$resources/runtime/verification/web/static" "$resources/runtime/models"
+touch "$resources/runtime/verification/web/static/.gitkeep"
 (cd server && go build -trimpath -o "$resources/lawverify-server" ./cmd/lawverify-server)
 cp parser/worker/*.py parser/worker/LICENSE.docling "$resources/parser/worker/"
 cp deploy/desktop/lawverify_service.py "$resources/runtime/verification/"
@@ -84,6 +85,15 @@ while read -r digest filename; do
   curl --silent --show-error --fail --location --retry 3 "$base/$filename" --output "$verification/web/$filename"
 done < scripts/macos/verification-sources.sha256
 (cd "$verification/web" && shasum -a 256 -c "$repo/scripts/macos/verification-sources.sha256")
+"$python" -B - "$verification" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from web.provenance import create_app
+
+create_app()
+print("The bundled verification service can initialize all routes.")
+PY
 
 downloads="$work/model-downloads"
 mkdir -p "$downloads"

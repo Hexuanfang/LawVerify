@@ -19,6 +19,9 @@ const originalFetch = globalThis.fetch
 let failed = false
 let primaryUnavailable = false
 let upstreamCalls = 0
+const caseEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case-search-service'
+const statuteEndpoint = 'https://apim-gateway.pkulaw.com/mcp-law-search-service'
+const pkulawCalls: Array<{ url: string; session: string | null; body: Record<string, unknown> }> = []
 Object.assign(config, {
   AI_GATEWAY_ENABLED: true,
   LLM_BASE_URL: 'https://model.test.invalid/v1', LLM_API_KEY: 'test-secret', LLM_MODEL: 'test-model',
@@ -26,10 +29,12 @@ Object.assign(config, {
   LLM_VISION_BASE_URL: 'https://model.test.invalid/v1', LLM_VISION_API_KEY: 'test-secret', LLM_VISION_MODEL: 'fallback-model',
   EMBEDDING_BASE_URL: 'https://model.test.invalid/v1', EMBEDDING_API_KEY: 'test-secret', EMBEDDING_MODEL: 'test-embedding',
   YUANDIAN_MCP_URL: 'https://model.test.invalid/mcp', YUANDIAN_API_KEY: 'test-secret',
-  PKULAW_MCP_URL: 'https://model.test.invalid/mcp', PKULAW_API_KEY: 'test-secret',
+  PKULAW_MCP_URL: caseEndpoint, PKULAW_API_KEY: 'test-secret',
 })
 globalThis.fetch = async (input, init) => {
-  if (!String(input).startsWith('https://model.test.invalid')) return originalFetch(input, init)
+  const url = String(input)
+  const pkulaw = url === caseEndpoint || url === statuteEndpoint
+  assert.ok(pkulaw || url.startsWith('https://model.test.invalid/'), 'only mocked providers may receive requests')
   upstreamCalls += 1
   const headers = new Headers(init?.headers)
   assert.equal(headers.get('authorization'), 'Bearer test-secret')
@@ -41,6 +46,19 @@ globalThis.fetch = async (input, init) => {
   const body = JSON.parse(String(init?.body))
   if (failed) return new Response('upstream failed', { status: 503 })
   if (primaryUnavailable && body.model === 'test-model') return new Response('primary busy', { status: 503 })
+  if (pkulaw) {
+    const statute = url === statuteEndpoint
+    pkulawCalls.push({ url, session: headers.get('mcp-session-id'), body })
+    if (body.method === 'initialize') {
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: {} },
+        { headers: { 'mcp-session-id': statute ? 'statute-session' : 'case-session' } })
+    }
+    if (body.method === 'notifications/initialized') return new Response(null, { status: 202 })
+    const result = statute ? { result: [{ gid: 'law-577', law_title: '中华人民共和国民法典', article_label: '577.0' }] }
+      : { authoritative_cases: [{ gid: 'case-1', title: '民间借贷案例' }], ordinary_cases: [] }
+    const reply = { jsonrpc: '2.0', id: body.id, result: { structuredContent: result } }
+    return statute ? new Response(`data: ${JSON.stringify(reply)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }) : Response.json(reply)
+  }
   if (String(input).endsWith('/mcp')) return new Response('{"jsonrpc":"2.0","id":1,"result":{}}',
     { headers: { 'content-type': 'not-a-media-type' } })
   if (String(input).endsWith('/embeddings')) return Response.json({
@@ -95,9 +113,9 @@ try {
   }, config.JWT_SECRET)
   assert.equal((await accountRequest('profile', unregisteredToken)).status, 401)
   console.log('PASS: web/desktop simultaneous login, shared balance, independent logout, expiry and unknown-session rejection')
-  const request = (path: string, payload: unknown, token = session.token, id = randomUUID()) => originalFetch(
+  const request = (path: string, payload: unknown, token = session.token, id = randomUUID(), extra: Record<string, string> = {}) => originalFetch(
     `http://127.0.0.1:${port}/api/ai/${path}`, {
-      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-ai-request-id': id, 'Content-Type': 'application/json' },
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-ai-request-id': id, 'Content-Type': 'application/json', ...extra },
       body: JSON.stringify(payload),
     })
   const chat = { messages: [{ role: 'user', content: 'test' }] }
@@ -152,12 +170,51 @@ try {
     assert.equal((await callMcp('yuandian', name)).status, 200)
   }
   assert.equal((await callMcp('pkulaw', 'search_cases')).status, 200)
+  assert.equal((await callMcp('pkulaw', 'search_law_articles')).status, 200, '北大法宝法条工具应通过网关白名单')
+  const statuteMeta = { 'lawverify/source': 'statute' }
+  const beforePk = pkulawCalls.length
+  const pkRequest = (method: string, params?: Record<string, unknown>, sessionId?: string) => request('mcp/pkulaw',
+    { jsonrpc: '2.0', method, ...(method.startsWith('notifications/') ? {} : { id: 1 }), params },
+    session.token, randomUUID(), sessionId ? { 'Mcp-Session-Id': sessionId } : {})
+  const caseInit = await pkRequest('initialize', { protocolVersion: '2024-11-05' })
+  const statuteInit = await pkRequest('initialize', { protocolVersion: '2024-11-05', _meta: { ...statuteMeta, feature: 'test' } })
+  assert.equal(caseInit.status, 200)
+  assert.equal(statuteInit.status, 200)
+  assert.equal(caseInit.headers.get('mcp-session-id'), 'case-session')
+  assert.equal(statuteInit.headers.get('mcp-session-id'), 'statute-session')
+  assert.equal((await pkRequest('notifications/initialized', undefined, 'case-session')).status, 200)
+  assert.equal((await pkRequest('notifications/initialized', { _meta: statuteMeta }, 'statute-session')).status, 200)
+  const statute = await pkRequest('tools/call', { name: 'search_law_articles', arguments: { query_text: '《中华人民共和国民法典》第五百七十七条', size: 3 } }, 'statute-session')
+  assert.equal(statute.status, 200)
+  assert.match(statute.headers.get('content-type')!, /text\/event-stream/)
+  assert.match(await statute.text(), /law-577/)
+  const cases = await pkRequest('tools/call', { name: 'search_cases', arguments: { text: '民间借贷', size: 3 } })
+  assert.equal(cases.status, 200)
+  assert.match(await cases.text(), /case-1/)
+  const forged = await pkRequest('tools/call', { name: 'search_law_articles', _meta: statuteMeta }, 'case-session')
+  assert.equal(forged.status, 200)
+  assert.deepEqual(pkulawCalls.slice(beforePk).map(({ url, session, body }) => [url, session, body.method]), [
+    [caseEndpoint, null, 'initialize'],
+    [statuteEndpoint, null, 'initialize'],
+    [caseEndpoint, 'case-session', 'notifications/initialized'],
+    [statuteEndpoint, 'statute-session', 'notifications/initialized'],
+    [statuteEndpoint, 'statute-session', 'tools/call'],
+    [caseEndpoint, 'case-session', 'tools/call'],
+    [statuteEndpoint, null, 'tools/call'],
+  ])
+  assert.deepEqual(pkulawCalls[beforePk + 1].body.params, { protocolVersion: '2024-11-05', _meta: { feature: 'test' } })
+  assert.deepEqual(pkulawCalls[beforePk + 3].body.params, {})
+  assert.deepEqual(pkulawCalls[beforePk + 6].body.params, { name: 'search_law_articles' })
   const beforeBlockedTools = upstreamCalls
   assert.equal((await callMcp('yuandian', 'search_cases')).status, 403)
   assert.equal((await callMcp('wk', 'search_cases')).status, 403)
   assert.equal((await callMcp('pkulaw', 'yuandian_get_case_detail')).status, 403)
+  assert.equal((await callMcp('yuandian', 'search_law_articles')).status, 403)
+  assert.equal((await callMcp('wk', 'search_law_articles')).status, 403)
+  assert.equal((await pkRequest('tools/call', { name: 'search_cases', _meta: statuteMeta })).status, 403)
   assert.equal((await callMcp('yuandian', 'yuandian_authorize_cli')).status, 403)
   assert.equal(upstreamCalls, beforeBlockedTools)
+  console.log('PASS: PKULaw statute and case routes, separate sessions, sanitized metadata and upstream result formats')
   assert.equal((await request('chat/completions', { messages: [{ role: 'user', content: [
     { type: 'image_url', image_url: { url: 'http://127.0.0.1/private' } },
   ] }] })).status >= 400, true)

@@ -34,7 +34,7 @@ export PYTHONDONTWRITEBYTECODE=1
 echo "::group::Build the native app and Go sidecar"
 phase=native-build
 (cd app && npx --yes --package '@tauri-apps/cli@2.13.0' tauri build --bundles app \
-  --config '{"bundle":{"active":true}}' --no-sign -- --locked)
+  --config '{"bundle":{"active":true,"macOS":{"minimumSystemVersion":"15.0"}}}' --no-sign -- --locked)
 mv "$CARGO_TARGET_DIR/release/bundle/macos/LawVerify.app" "$image/LawVerify.app"
 app="$image/LawVerify.app"
 resources="$app/Contents/Resources"
@@ -58,12 +58,15 @@ case "$arch" in
     managed="$(uv python find --managed-python 3.11.14)"
     ditto "$(dirname "$(dirname "$managed")")" "$runtime"
     UV_LINK_MODE=copy uv --no-cache pip install --python "$runtime/bin/python3" \
-      -r parser/requirements.txt 'fastapi==0.136.1' 'starlette==1.10.0' 'uvicorn==0.47.0' ;;
+      -r parser/requirements.txt 'torchvision==0.24.1' 'docling-parse==7.28.0' 'opencv-python-headless==5.1.0.95' \
+      'fastapi==0.136.1' 'starlette==1.10.0' 'uvicorn==0.47.0' ;;
   x64)
-    # Conda-forge ships the locked CPU build of PyTorch for Intel macOS.
+    # Conda-forge ships the matching native packages unavailable as Intel PyPI wheels.
     micromamba create --yes --prefix "$runtime" --channel conda-forge --strict-channel-priority \
-      'python=3.11' 'pytorch=2.9.1=cpu_generic*' 'numpy=2.4.6' pip
+      'python=3.11' 'pytorch=2.9.1=cpu_generic*' 'torchvision=0.24.1=cpu*' \
+      'docling-parse=7.28.0' 'numpy=2.4.6' pip
     "$runtime/bin/python3" -m pip install --no-cache-dir -r parser/requirements.txt \
+      'torchvision==0.24.1' 'docling-parse==7.28.0' 'opencv-python-headless==5.1.0.95' \
       'fastapi==0.136.1' 'starlette==1.10.0' 'uvicorn==0.47.0' ;;
 esac
 python="$runtime/bin/python3"
@@ -175,6 +178,7 @@ attached=false
 codesign --verify --deep --strict "$installed"
 /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$installed/Contents/Info.plist" | grep -Fx com.lawverify.desktop
 /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist" | grep -Fx "$version"
+/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$installed/Contents/Info.plist" | grep -Fx '15.0'
 test "$(lipo -archs "$installed/Contents/MacOS/lawverify-desktop")" = "$machine"
 test "$(lipo -archs "$installed/Contents/Resources/lawverify-server")" = "$machine"
 (cd "$installed/Contents/Resources/runtime/models" && shasum -a 256 -c "$repo/scripts/macos/offline-models.sha256")

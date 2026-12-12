@@ -149,8 +149,9 @@ export function Badge({ status, children }: { status: string; children: ReactNod
   return <span className={`adm-badge adm-${status}`}>{children}</span>
 }
 
-export function DetailDialog({ title, description, children, action, pending, error, onCancel, onSubmit }: {
-  title: string; description?: string; children: ReactNode; action?: string; pending?: boolean; error?: string
+export function DetailDialog({ title, description, children, action, destructive, actionDisabled, pending, error, onCancel, onSubmit }: {
+  title: string; description?: string; children: ReactNode; action?: string; destructive?: boolean
+  actionDisabled?: boolean; pending?: boolean; error?: string
   onCancel: () => void; onSubmit?: (event: FormEvent<HTMLFormElement>) => void
 }) {
   const id = useId()
@@ -170,7 +171,7 @@ export function DetailDialog({ title, description, children, action, pending, er
   }}>
     <form onSubmit={event => {
       event.preventDefault()
-      if (!pending) onSubmit?.(event)
+      if (!pending && !actionDisabled) onSubmit?.(event)
     }} aria-busy={pending}>
       <header className="adm-dialog-head">
         <div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div>
@@ -181,7 +182,8 @@ export function DetailDialog({ title, description, children, action, pending, er
       </div>
       <footer className="adm-dialog-footer">
         <button className="adm-button" type="button" ref={cancelRef} disabled={pending} onClick={onCancel}>{action ? '取消' : '关闭'}</button>
-        {action && <button className="adm-button adm-primary" type="submit" disabled={pending}>{pending ? '提交中…' : action}</button>}
+        {action && <button className={`adm-button ${destructive ? 'adm-danger' : 'adm-primary'}`}
+          type="submit" disabled={pending || actionDisabled}>{pending ? '提交中…' : action}</button>}
       </footer>
     </form>
   </dialog>

@@ -193,7 +193,8 @@ export async function getAdminUsers() {
     created_at: string
     balance_points: number
   }>(`
-    SELECT u.id, u.email, u.phone, u.name, u.created_at, COALESCE(pa.balance_points, 0) as balance_points
+    SELECT u.id, u.email, COALESCE(u.verified_phone, u.phone) AS phone, u.name, u.created_at,
+      COALESCE(pa.balance_points, 0) as balance_points
     FROM users u
     LEFT JOIN point_accounts pa ON u.id = pa.user_id
     WHERE LOWER(u.email) <> ALL($1::text[])
@@ -210,6 +211,53 @@ export async function getAdminUsers() {
       pointsBalance: row.balance_points,
     }))
   }
+}
+
+export async function getAdminUsageActivity(now = new Date()) {
+  const excludedEmails = getExcludedAdminEmails()
+  const todayStart = Date.parse(`${trendDay.format(now)}T00:00:00+08:00`)
+  const daysAgo = (days: number) => todayStart - days * 86_400_000
+  const weekStart = daysAgo(6)
+  const monthStart = daysAgo(29)
+  const halfYearStart = daysAgo(179)
+
+  if (!isDatabaseEnabled()) {
+    const store = await readDevStore()
+    const userIds = new Set(store.users.filter(user => !isExcludedAdminEmail(user.email, excludedEmails)).map(user => user.id))
+    const latestByUser = new Map<string, number>()
+    for (const entry of store.pointLedgerEntries) {
+      if (entry.entryType !== 'consume' || entry.changePoints === 0 || !userIds.has(entry.userId)) continue
+      const time = Date.parse(entry.createdAt)
+      if (!Number.isFinite(time) || time < halfYearStart || time > now.getTime()) continue
+      const current = latestByUser.get(entry.userId)
+      if (current === undefined || time > current) latestByUser.set(entry.userId, time)
+    }
+    const latest = [...latestByUser.values()]
+    return {
+      daily: latest.filter(time => time >= todayStart).length,
+      weekly: latest.filter(time => time >= weekStart).length,
+      monthly: latest.filter(time => time >= monthStart).length,
+      halfYear: latest.length,
+    }
+  }
+
+  const { rows: [activity] } = await query<{ daily: number; weekly: number; monthly: number; halfYear: number }>(`
+    SELECT
+      COUNT(*) FILTER (WHERE latest_consumption >= $1::timestamptz)::int AS daily,
+      COUNT(*) FILTER (WHERE latest_consumption >= $2::timestamptz)::int AS weekly,
+      COUNT(*) FILTER (WHERE latest_consumption >= $3::timestamptz)::int AS monthly,
+      COUNT(*)::int AS "halfYear"
+    FROM (
+      SELECT MAX(ple.created_at) AS latest_consumption
+      FROM point_ledger_entries ple
+      JOIN users u ON u.id::text = COALESCE(ple.commercial_user_id::text, ple.workspace_user_id)
+      WHERE ple.entry_type = 'consume' AND ple.change_points <> 0
+        AND ple.created_at >= $4::timestamptz AND ple.created_at <= $5::timestamptz
+        AND LOWER(BTRIM(u.email)) <> ALL($6::text[])
+      GROUP BY u.id
+    ) recent_users
+  `, [new Date(todayStart), new Date(weekStart), new Date(monthStart), new Date(halfYearStart), now, excludedEmails])
+  return activity
 }
 
 export async function getAdminUsage() {

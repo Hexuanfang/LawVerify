@@ -447,6 +447,18 @@ export const api = {
       }>
     }>('/api/admin/users', { signal })
   },
+  deleteAdminUser(userId: string, email: string) {
+    return request<{ id: string }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ email }),
+    })
+  },
+  grantAdminUserPoints(userId: string, grant: { points: number; idempotencyKey: string }) {
+    return request<{ pointsGranted: number }>(`/api/admin/users/${encodeURIComponent(userId)}/grant-points`, {
+      method: 'POST',
+      body: JSON.stringify(grant),
+    })
+  },
   getAdminUsage(signal?: AbortSignal) {
     return request<{
       users: Array<{
@@ -466,6 +478,9 @@ export const api = {
         createdAt: string
       }>
     }>('/api/admin/usage', { signal })
+  },
+  getAdminUsageActivity(signal?: AbortSignal) {
+    return request<{ daily: number; weekly: number; monthly: number; halfYear: number }>('/api/admin/usage/activity', { signal })
   },
   getAdminFeedback(filters: {
     query: string

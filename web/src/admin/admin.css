@@ -11,6 +11,7 @@
   --soft-line: #e9edf4;
   --blue: #1f4aa8;
   --blue-light: #eaf0fc;
+  --danger: #9d2333;
   --radius: 14px;
   font: 15px/1.55 Inter, "PingFang SC", "Microsoft YaHei", "WenQuanYi Micro Hei", system-ui, sans-serif;
 }
@@ -93,6 +94,8 @@
 }
 .admin-console .adm-metric small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: normal; }
 .admin-console .adm-metric.adm-emphasis dd { color: var(--blue); }
+.admin-console .adm-usage-activity { overflow: hidden; }
+.admin-console .adm-usage-activity .adm-metrics { border: 0; border-top: 1px solid var(--soft-line); border-radius: 0; }
 .admin-console .adm-overview-grid, .admin-console .adm-usage-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(285px, 1fr); gap: 18px; }
 .admin-console .adm-chart-panel, .admin-console .adm-tasks { padding: 19px 20px; }
 .admin-console .adm-section-head { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 12px; }
@@ -159,6 +162,7 @@
   color: var(--blue); font-size: 13px; font-weight: 650; white-space: nowrap;
 }
 .admin-console .adm-text-button:hover, .admin-console .adm-text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.admin-console .adm-text-button.adm-danger { color: var(--danger); }
 .admin-console .adm-text-link { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; }
 .admin-console .adm-text-link .adm-icon { width: 15px; height: 15px; }
 .admin-console .adm-button {
@@ -169,6 +173,8 @@
 .admin-console .adm-button:hover:not(:disabled) { background: #edf3ff; color: var(--blue); }
 .admin-console .adm-button.adm-primary { color: #fff; background: var(--blue); border-color: var(--blue); }
 .admin-console .adm-button.adm-primary:hover:not(:disabled) { color: #fff; background: #193c88; }
+.admin-console .adm-button.adm-danger { color: #fff; background: var(--danger); border-color: var(--danger); }
+.admin-console .adm-button.adm-danger:hover:not(:disabled) { color: #fff; background: #7b1b29; }
 .admin-console .adm-toolbar {
   display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 10px;
   padding: 14px 18px; border-top: 1px solid var(--soft-line);
@@ -212,7 +218,7 @@
 }
 .admin-console .adm-chart-panel .adm-message, .admin-console .adm-tasks .adm-message { padding-inline: 0; }
 .admin-console .adm-success { color: #176046; background: #eff8f3; }
-.admin-console .adm-action-error { color: #9d2333; }
+.admin-console .adm-action-error { color: var(--danger); }
 .admin-console .adm-prewrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1120px) {
   .admin-console .adm-app { grid-template-columns: 190px minmax(0, 1fr); }

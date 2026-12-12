@@ -12,6 +12,7 @@ const orderOptions = { descending: '积分从高到低', ascending: '积分从�
 
 export function AdminUsagePage() {
   const usage = useAdminResource(api.getAdminUsage)
+  const activity = useAdminResource(api.getAdminUsageActivity)
   const analytics = useAdminResource(api.getProductAnalytics)
   const [order, setOrder] = useState<keyof typeof orderOptions>('descending')
   const users = usage.data?.users ?? []
@@ -21,7 +22,17 @@ export function AdminUsagePage() {
     ? left.totalConsumed - right.totalConsumed : right.totalConsumed - left.totalConsumed)
 
   return <>
-    <Heading title="使用统计" description="查看积分消耗、近期流水和已获授权的功能使用记录。" />
+    <Heading title="使用统计" description="查看活跃用户、积分消耗、近期流水和已获授权的功能使用记录。" />
+    <section className="adm-panel adm-usage-activity" aria-label="活跃用户" aria-busy={activity.loading}>
+      <SectionHead title="活跃用户" description="按北京时间统计有积分消耗的账号，每个时段去重。" table />
+      <LoadStatus loading={activity.loading} error={activity.error} onRetry={activity.refresh} />
+      {activity.data && <Metrics items={[
+        ['日活', number.format(activity.data.daily), '今天'],
+        ['周活', number.format(activity.data.weekly), '近 7 天'],
+        ['月活', number.format(activity.data.monthly), '近 30 天'],
+        ['半年活跃', number.format(activity.data.halfYear), '近 180 天'],
+      ]} />}
+    </section>
     {usage.data && <Metrics items={[
       ['累计消耗积分', number.format(users.reduce((sum, user) => sum + user.totalConsumed, 0)), '按积分消耗流水统计'],
       ['扣费记录', number.format(users.reduce((sum, user) => sum + user.actionCount, 0)), '消耗流水条数'],

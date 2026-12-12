@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { AppError } from './core/app-error.js'
 import { getPool, query } from './infrastructure/postgres.js'
+import { creditStoredPoints } from './point-grant.js'
 
 function formField(label: string, max: number) {
   return z.string().trim().min(1, `请填写${label}。`).max(max, `${label}最多 ${max} 个字符。`)
@@ -210,25 +211,19 @@ export async function grantCocreatePoints(id: string, idempotencyKey: string, re
       if (recipient.blocked_reason) throw new AppError(recipient.blocked_reason, 409, 'COCREATE_POINTS_NOT_ELIGIBLE')
       if (recipient.user_id !== expectedRecipient) throw recipientChanged()
 
-      const { rows: [account] } = await client.query<{ balance_points: number }>(`
-        INSERT INTO point_accounts (organization_id, user_id, balance_points) VALUES ($1, $2, $3)
-        ON CONFLICT (organization_id, user_id) DO UPDATE
-          SET balance_points = point_accounts.balance_points + EXCLUDED.balance_points, updated_at = NOW()
-        RETURNING balance_points
-      `, [recipient.organization_id, recipient.user_id, cocreateRewardPoints])
-      await client.query(`
-        INSERT INTO point_ledger_entries (
-          organization_id, commercial_user_id, workspace_user_id, entry_type, operation_key, change_points, note, metadata
-        ) VALUES ($1, $2::uuid, $2::text, 'adjust', $3, $4, '共创律师积分赠送', $5::jsonb)
-      `, [recipient.organization_id, recipient.user_id, operationKey, cocreateRewardPoints, JSON.stringify({
-        source: 'cocreate_reward', applicationId: id, grantedByUserId: adminUserId,
-      })])
+      pointsBalance = await creditStoredPoints(client, {
+        organizationId: recipient.organization_id,
+        userId: recipient.user_id,
+        points: cocreateRewardPoints,
+        operationKey,
+        note: '共创律师积分赠送',
+        metadata: { source: 'cocreate_reward', applicationId: id, grantedByUserId: adminUserId },
+      })
       const { rows: [updated] } = await client.query<{ pointsGranted: string }>(`
         UPDATE cocreate_applications SET points_granted = points_granted + $2 WHERE id = $1
         RETURNING points_granted::text AS "pointsGranted"
       `, [id, cocreateRewardPoints])
       pointsGranted = updated.pointsGranted
-      pointsBalance = account.balance_points
     }
 
     await client.query('COMMIT')

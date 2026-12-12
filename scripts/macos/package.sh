@@ -57,7 +57,9 @@ case "$arch" in
     uv python install 3.11.14 --no-bin
     managed="$(uv python find --managed-python 3.11.14)"
     ditto "$(dirname "$(dirname "$managed")")" "$runtime"
-    UV_LINK_MODE=copy uv --no-cache pip install --python "$runtime/bin/python3" \
+    test "$("$runtime/bin/python3" -c 'import sys; print(sys.prefix)')" = "$runtime"
+    # 安装目标是应用内的独立副本，uv 保留的管理标记不适用于该目录。
+    UV_LINK_MODE=copy uv --no-cache pip install --break-system-packages --python "$runtime/bin/python3" \
       -r parser/requirements.txt 'torchvision==0.24.1' 'docling-parse==7.28.0' 'opencv-python-headless==5.1.0.95' \
       'fastapi==0.136.1' 'starlette==1.10.0' 'uvicorn==0.47.0' ;;
   x64)

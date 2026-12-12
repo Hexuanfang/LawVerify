@@ -74,7 +74,7 @@ esac
 python="$runtime/bin/python3"
 test -x "$python"
 "$python" -c 'import platform, sys, torch; assert platform.machine() == sys.argv[1]; assert torch.__version__.split("+")[0] == "2.9.1"; print(sys.version, torch.__version__)' "$machine"
-"$python" -m unittest discover -s tests/modules/docling
+PYTHONPATH="$repo/parser" "$python" -m unittest discover -s tests/modules/docling
 echo "::endgroup::"
 
 echo "::group::Fetch and verify offline resources"

@@ -63,6 +63,14 @@ jobs:
           cat "$log"
           awk '/^--- FAIL|^    .*: |^# |undefined:|cannot |malformed|^FAIL/ {print "::error::" $0; if (++count==12) exit}' "$log"
           exit 1
+      - name: Restore the native build cache
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .work/app/macos-release/target/release
+          key: lawverify-macos-15-native-${{ matrix.arch }}-${{ hashFiles('app/src-tauri/Cargo.lock') }}
       - name: Build and verify the offline DMG
         env:
           RELEASE_ARCH: ${{ matrix.arch }}
@@ -72,6 +80,14 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash scripts/macos/package.sh
+      - name: Save the native build cache
+        if: always() && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .work/app/macos-release/target/release
+          key: lawverify-macos-15-native-${{ matrix.arch }}-${{ hashFiles('app/src-tauri/Cargo.lock') }}
       - name: Upload the verified installer
         uses: actions/upload-artifact@v4
         with:

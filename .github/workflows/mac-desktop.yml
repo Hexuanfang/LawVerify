@@ -1,4 +1,4 @@
-name: Verify Mac desktop
+name: Verify and package Mac desktop
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  package:
     name: macOS ${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -21,6 +21,7 @@ jobs:
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,9 +35,46 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        if: matrix.arch == 'arm64'
+        with:
+          version: '0.10.2'
+          enable-cache: false
+      - name: Set up micromamba for Intel
+        if: matrix.arch == 'x64'
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2
+        with:
+          init-shell: none
+          micromamba-version: '2.3.3-0'
+          generate-run-shell: false
       - run: npm ci --prefix app --ignore-scripts
       - run: node --test 'tests/modules/app-ui/*.test.mjs' 'tests/modules/superdoc/*.test.mjs'
       - run: go test ./...
         working-directory: server
-      - run: npx --yes --package @tauri-apps/cli@2.13.0 tauri build --no-bundle -- --locked
-        working-directory: app
+      - name: Build and verify the offline DMG
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/macos/package.sh
+      - name: Upload the verified installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LawVerify-Mac-${{ matrix.arch }}
+          path: .work/app/macos-release/out/*
+          if-no-files-found: error
+          compression-level: 0
+          include-hidden-files: true
+          retention-days: 14
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LawVerify-Mac-${{ matrix.arch }}-verification
+          path: .work/app/macos-release/evidence/
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14

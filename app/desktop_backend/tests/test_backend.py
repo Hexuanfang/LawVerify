@@ -1,0 +1,390 @@
+import base64
+import io
+import json
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from threading import Event, Thread
+from time import sleep
+from unittest.mock import patch
+
+from desktop_backend.account import run_account
+from desktop_backend.files import RequestError
+from desktop_backend.legal import Legal
+from desktop_backend.legal_sources import search_sources, statute_citations
+from desktop_backend.materials import MaterialParser, process_material, render_pdf, valid_artifact
+from desktop_backend.review import ReviewProgress, Reviews, stage_review
+from desktop_backend.workspace import Workspace
+from document_review.desktop_parse import artifact, segment
+
+
+class ReviewProgressTests(unittest.TestCase):
+    def test_parallel_batch_progress_is_attributed_to_its_own_batch(self):
+        tracker = ReviewProgress()
+        tracker.update({"kind": "batch", "number": 1, "batch": 1})
+        tracker.update({"kind": "batch", "number": 2, "batch": 2})
+        tracker.update({"kind": "progress", "id": None, "stage": "model_initial", "state": "completed", "batch": 1})
+        current = tracker.read(0)
+        self.assertEqual(current["batch"]["number"], 2)
+        self.assertEqual(current["batch"]["stages"], {})
+        self.assertEqual(current["events"][-1]["batch"], 1)
+        tracker.update({"kind": "progress", "id": None, "stage": "model_initial", "state": "started", "batch": 2})
+        self.assertEqual(tracker.read(current["version"])["batch"]["stages"], {"model_initial": "started"})
+
+    def test_activity_cursor_keeps_model_chunks_and_repeated_actions(self):
+        tracker = ReviewProgress()
+        tracker.update({"kind": "batch", "number": 1})
+        tracker.update({"kind": "progress", "id": None, "stage": "recall", "state": "started", "round": 1})
+        first = tracker.read(0)
+        model = {"kind": "model_output", "id": None, "callId": "call-1", "model": "test-model",
+                 "stage": "model_reassess"}
+        tracker.update({**model, "state": "streaming", "offset": 0, "text": "模型"})
+        tracker.update({**model, "state": "streaming", "offset": 2, "text": "输出"})
+        tracker.update({"kind": "progress", "id": None, "stage": "recall", "state": "started", "round": 2})
+        second = tracker.read(first["version"])
+        self.assertEqual([event["kind"] for event in second["events"]], ["model_output", "model_output", "progress"])
+        self.assertEqual([event["text"] for event in second["events"][:2]], ["模型", "输出"])
+        self.assertEqual(second["events"][-1]["round"], 2)
+        self.assertFalse(second["eventsDropped"])
+        self.assertEqual(first["events"][-1]["round"], 1)
+
+    def test_preparation_updates_are_available_before_any_fragment(self):
+        tracker = ReviewProgress()
+        tracker.collect(io.BytesIO(b'{"kind":"phase","stage":"index_materials","done":1,"total":3}\n'))
+        snapshot = tracker.read(0)
+        self.assertEqual(snapshot["phase"], {"stage": "index_materials", "done": 1, "total": 3})
+        self.assertEqual(snapshot["fragments"], [])
+        tracker.collect(io.BytesIO(b'{"kind":"fragment","id":"f1","number":1,"total":1,"bodyIndex":0,"text":"example"}\n'))
+        self.assertEqual(tracker.read(snapshot["version"])["phase"]["stage"], "verification")
+
+    def test_reads_only_complete_records_and_returns_an_independent_latest_view(self):
+        tracker = ReviewProgress()
+        plan = b'{"kind":"fragment","id":"f1","number":1,"total":1,"bodyIndex":2,"text":"inline"}'
+        progress = b'{"kind":"progress","id":"f1","stage":"model_split","state":"started"}'
+        stream = io.BytesIO(plan + b"\n" + progress)
+        tracker.collect(stream)
+        first = tracker.read(0)
+        self.assertEqual(first["fragments"][0]["stages"], {})
+        self.assertIsNone(tracker.read(first["version"]))
+
+        stream = io.BytesIO(progress + b'\n{"kind":"result","id":"f1","status":"REVIEW_REQUIRED","reason":"","error":null}\n')
+        tracker.collect(stream)
+        result = tracker.read(first["version"])
+        self.assertEqual(result["fragments"][0]["stages"], {"model_split": "started"})
+        self.assertEqual(result["fragments"][0]["status"], "REVIEW_REQUIRED")
+        self.assertEqual(first["fragments"][0]["stages"], {})
+
+
+class ReviewPublicationTests(unittest.TestCase):
+    def test_p0_b05_omitted_material_and_late_revision(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        revision = 1
+        workspace = SimpleNamespace(staging=folder, lock=nullcontext, latest=lambda _: {"revision": revision})
+        reviews = Reviews(workspace)
+        self.addCleanup(reviews.close)
+        digest = "a" * 64
+        scope = {"case_id": "case-1", "snapshot_id": "app-1", "index_generation": "gen"}
+        manifest = {"case_id": "case-1", "snapshot_id": "app-1"}
+        result = {"scope": scope, "document": {"sha256": digest}, "coverage": {"status": "COMPLETE", "limitations": []}}
+        request = {"caseId": "case-1", "revision": 1, "review": {"hash": digest, "stage": "first_instance"}}
+        job = {"cancelled": Event(), "step": 0, "progress": ReviewProgress()}
+
+        def restore(_workspace, _request, folder, _cancelled):
+            associated = folder / "review" / "associated"
+            associated.mkdir(parents=True)
+            (associated / "connections.json").write_text(json.dumps({"blocks": []}), encoding="utf-8")
+            return manifest, ["缺失材料"], []
+
+        with patch("desktop_backend.review.preparation.restore", side_effect=restore), \
+                patch("desktop_backend.review.python_module", return_value=json.dumps(result).encode("utf-8")):
+            output = reviews.run(request, job)
+            self.assertEqual(output["coverage"]["status"], "PARTIAL")
+            self.assertEqual(output["coverage"]["limitations"], [{"reason": "MATERIAL_NOT_INCLUDED", "material": "缺失材料"}])
+            revision = 2
+            with self.assertRaisesRegex(RequestError, "案卷已更新"):
+                reviews.run(request, job)
+
+    def test_p0_b04_recovery_only_uses_current_incomplete_checkpoint(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        workspace = SimpleNamespace(staging=root, lock=nullcontext, latest=lambda _: {"revision": 1})
+        reviews = Reviews(workspace)
+        self.addCleanup(reviews.close)
+        digest = "b" * 64
+        scope = {"case_id": "case-2", "snapshot_id": "app-1", "index_generation": "gen"}
+        manifest = {"case_id": "case-2", "snapshot_id": "app-1"}
+        snapshot = {"case_id": "case-2", "snapshot_id": "app-1"}
+        receipt = {"scope": scope, "snapshot": snapshot, "document": {"sha256": digest}, "summary": {"complete": False},
+                   "coverage": {"status": "PARTIAL", "limitations": []}}
+        request = {"caseId": "case-2", "revision": 1, "review": {"hash": digest, "stage": "first_instance"}}
+        job = {"cancelled": Event(), "step": 0, "progress": ReviewProgress()}
+
+        def restore(_workspace, _request, folder, _cancelled):
+            associated = folder / "review" / "associated"
+            associated.mkdir(parents=True)
+            (associated / "connections.json").write_text(json.dumps({"scope": scope, "snapshot": snapshot,
+                "sha256": digest, "blocks": []}), encoding="utf-8")
+            return manifest, [], []
+
+        def process(python, cwd, module, command, folder, *args, **options):
+            self.assertEqual(command, "finish")
+            (folder / "review" / ".verification-partial.json").write_text(json.dumps(receipt), encoding="utf-8")
+            raise RequestError("模拟任务中止")
+
+        with patch("desktop_backend.review.preparation.restore", side_effect=restore), \
+                patch("desktop_backend.review.python_module", side_effect=process):
+            output = reviews.run(request, job)
+            self.assertFalse(output["summary"]["complete"])
+            self.assertEqual(output["initial_candidates"], {})
+            receipt["summary"]["complete"] = True
+            with self.assertRaisesRegex(RequestError, "检查点与当前案卷不符"):
+                reviews.run(request, job)
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.staging = self.root / "staging"
+        self.staging.mkdir()
+        self.workspace = Workspace(self.root / "workspace-v1", self.staging)
+
+    def test_review_excludes_duplicate_draft_and_original_but_preserves_evidence(self):
+        case_id = "case-1"
+        files = []
+        for index, text in enumerate((b"original draft", b"current draft", b"independent evidence"), 1):
+            name = f"input-{index}.bin"
+            (self.staging / name).write_bytes(text)
+            digest = self.workspace.handle({"op": "storeWorkspaceBlob", "file": name, "caseId": case_id})
+            files.append({"hash": digest, "name": f"material-{index}.docx"})
+        original, current, evidence = files
+        snapshot = {"id": case_id, "name": "Synthetic case", "schemaVersion": 1,
+                    "documents": [{"id": "doc-1", "file": original, "workingFile": current, "items": []}],
+                    "materials": [{"id": f"material-{index}", "name": file["name"], "file": file}
+                                  for index, file in enumerate(files, 1)]}
+        revision = self.workspace.handle({"op": "saveDocumentProjection", "caseId": case_id,
+                                          "revision": 0, "snapshot": snapshot})
+        stage = self.root / "review"
+        stage.mkdir()
+        manifest, omitted = stage_review(self.workspace, stage, case_id, revision,
+                                          {"documentId": "doc-1", "hash": current["hash"]}, Event())
+        self.assertEqual((stage / "document.docx").read_bytes(), b"current draft")
+        self.assertEqual([row["sha256"] for row in manifest["documents"]], [evidence["hash"]])
+        self.assertEqual(omitted, [])
+        self.assertEqual((stage / "materials" / manifest["documents"][0]["path"]).read_bytes(), b"independent evidence")
+        self.assertEqual(self.workspace.latest(case_id)["snapshot"], snapshot)
+
+    def save(self, case_id, revision, name, digest=None):
+        materials = [{"file": {"hash": digest}}] if digest else []
+        return self.workspace.handle({"op": "saveDocumentProjection", "caseId": case_id, "revision": revision,
+                                     "snapshot": {"id": case_id, "name": name, "schemaVersion": 1,
+                                                  "materials": materials, "documents": []}})
+
+    def test_reads_old_go_snapshot_and_supports_retry_and_shared_blob_deletion(self):
+        folder = self.workspace.root / "cases" / "old"
+        folder.mkdir()
+        data = b'{"id":"old","name":"Old","schemaVersion":1,"materials":[],"documents":[]}'
+        original = b'{"revision":1,"digest":"' + sha256(data).hexdigest().encode() + b'","snapshot":' + data + b"}"
+        (folder / "1.json").write_bytes(original)
+        self.assertEqual(self.workspace.latest("old")["snapshot"]["name"], "Old")
+        self.assertEqual(self.save("old", 0, "Old"), 1)
+        self.assertEqual((folder / "1.json").read_bytes(), original)
+
+        (self.staging / "input-1.bin").write_bytes(b"shared")
+        digest = self.workspace.handle({"op": "storeWorkspaceBlob", "caseId": "old", "file": "input-1.bin"})
+        self.assertEqual(self.save("old", 1, "Old", digest), 2)
+        self.assertEqual(self.save("other", 0, "Other", digest), 1)
+        with self.assertRaisesRegex(RequestError, "VERSION_CONFLICT"):
+            self.workspace.handle({"op": "deleteWorkspaceCase", "caseId": "old", "revision": 1})
+        self.assertTrue(self.workspace.handle({"op": "deleteWorkspaceCase", "caseId": "old", "revision": 2}))
+        reopened = Workspace(self.workspace.root, self.staging)
+        self.assertEqual(reopened.blob(digest), b"shared")
+        self.assertEqual(reopened.handle({"op": "listWorkspaceCases"}), ["other"])
+        self.assertTrue(reopened.handle({"op": "stageWorkspaceBlob", "file": "input-2.bin", "hash": digest}))
+        self.assertEqual((self.staging / "input-2.bin").read_bytes(), b"shared")
+        self.assertTrue(reopened.handle({"op": "deleteWorkspaceCase", "caseId": "other", "revision": 1}))
+        with self.assertRaises(FileNotFoundError):
+            reopened.blob(digest)
+        with self.assertRaisesRegex(RequestError, "VERSION_CONFLICT"):
+            self.save("old", 0, "Old")
+
+    def test_same_name_and_concurrent_versions_have_one_winner(self):
+        def save(request):
+            try:
+                return self.save(*request)
+            except RequestError as error:
+                return str(error)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(save, [("first", 0, "same"), ("second", 0, "same")]))
+            self.assertCountEqual(results, [1, "DUPLICATE_CASE_NAME"])
+            case_id, = self.workspace.cases()
+            results = list(executor.map(save, [(case_id, 1, "new A"), (case_id, 1, "new B")]))
+            self.assertCountEqual(results, [2, "VERSION_CONFLICT"])
+
+
+class GatewayTests(unittest.TestCase):
+    def setUp(self):
+        self.requests = []
+        requests = self.requests
+
+        class Mock(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append((self.path, self.headers.get("Authorization"), None))
+                self.send_json({"success": True, "data": {"user": {"name": "mock"}}})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append((self.path, self.headers.get("Authorization"), body))
+                if self.path.startswith("/api/account/"):
+                    self.send_json({"success": True})
+                    return
+                method = body["method"]
+                assert self.headers["X-Ai-Request-Id"]
+                if method == "initialize":
+                    self.send_json({"jsonrpc": "2.0", "id": body["id"], "result": {}}, session=True)
+                elif method == "notifications/initialized":
+                    assert self.headers["Mcp-Session-Id"] == "local-session"
+                    self.send_response(202)
+                    self.end_headers()
+                else:
+                    assert self.headers["Mcp-Session-Id"] == "local-session"
+                    name = body["params"]["name"]
+                    row = {"article_id": "article-1", "regulation_name": "中华人民共和国民法典",
+                           "article_number": "第五百零九条", "regulation_id": "v1", "content": "<p>样例条文。</p>"}
+                    data = {"data": [row]} if name.endswith("_detail") else {"results": [row]}
+                    response = {"jsonrpc": "2.0", "id": body["id"], "result": {"structuredContent": {"success": True, **data}}}
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b"data: " + json.dumps(response).encode() + b"\r\n\r\n")
+
+            def send_json(self, value, *, session=False):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                if session:
+                    self.send_header("Mcp-Session-Id", "local-session")
+                self.end_headers()
+                self.wfile.write(json.dumps(value).encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Mock))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        self.enterContext(patch.dict(os.environ, {"LAWVERIFY_ACCOUNT_URL": origin, "LAWVERIFY_CLOUD_URL": origin,
+                                                 "LAWVERIFY_CLOUD_TOKEN": "mock-token", "LAWVERIFY_MCP_PRIMARY": "yuandian"}))
+
+    def test_account_forwarding(self):
+        reply = run_account(io.BytesIO(b'{"action":"profile","token":"mock-account"}'))
+        self.assertEqual(reply["status"], 200)
+        self.assertEqual(self.requests[-1], ("/api/account/profile", "Bearer mock-account", None))
+        run_account(io.BytesIO(b'{"action":"login","body":{"email":"sample@example.invalid"}}'))
+        self.assertEqual(self.requests[-1][2], {"email": "sample@example.invalid"})
+
+    def test_legal_search_detail_session_and_deduplication(self):
+        service = Legal()
+        self.addCleanup(service.close)
+        chunks = [{"id": number, "start": number, "end": number, "text": "根据《民法典》第５０９条。"} for number in (1,2)]
+        def finish(op, request):
+            job = service.handle(op, request)["jobId"]
+            for _ in range(100):
+                result = service.handle("readLegalJob", {"jobId": job})
+                if result["done"]:
+                    return result
+                sleep(0.01)
+            self.fail("gateway did not finish")
+
+        search = finish("startLegalSearch", {"chunks": chunks})
+        self.assertEqual(search["message"], "")
+        hits = [row for row in search["updates"] if row["state"] == "ready"]
+        self.assertEqual(len(hits), 2)
+        detail = finish("startLegalDetail", {"source": hits[0]["sources"][0]})
+        self.assertEqual(detail["detail"]["text"], "样例条文。")
+        self.assertEqual([body["method"] for _, _, body in self.requests],
+                         ["initialize", "notifications/initialized", "tools/call", "tools/call"])
+        self.assertEqual(statute_citations("《民法典》第五百零九条第一款、第510条")[-1]["key"], "《中华人民共和国民法典》第510条")
+
+    def test_numbered_statutes_keep_original_references_and_filter_provider_rows(self):
+        citations = statute_citations("依据《民法典》第九百六十八、969条及第９７２条第一款和第九百七十二条第（二）项，"
+                                      "结合《生态环境法典》第一千二百四十二条。《刑法》第133条之一。")
+        self.assertEqual([item["article"] for item in citations], ["第九百六十八条", "第969条", "第972条", "第一千二百四十二条", "第133条之一"])
+        self.assertEqual(citations[2]["references"], ["第９７２条第一款", "第九百七十二条第（二）项"])
+        rows = {"result": [{"gid": "wrong", "law_title": "中华人民共和国民法典", "article_label": "第969条", "article_content": "财产"},
+                           {"gid": "right", "law_title": "民法典", "article_label": "第972条", "article_content": "分担"}]}
+        sources = search_sources(rows, ("search_law_articles", {"query_text": "《民法典》第九百七十二条", "size": 3}), "statute")
+        self.assertEqual([source["id"] for source in sources], ["pkulaw:right:第972条"])
+
+
+class PreviewTests(unittest.TestCase):
+    def test_renders_local_pdf_and_rejects_invalid_page(self):
+        source = next((Path(__file__).resolve().parents[2] / "retrieval/example/corpus").rglob("*接机记录原件.pdf"))
+        result = render_pdf(source.read_bytes(), 1)
+        self.assertEqual(result["count"], 1)
+        self.assertTrue(base64.b64decode(result["image"]).startswith(b"\xff\xd8"))
+        with self.assertRaisesRegex(RequestError,"页码"):
+            render_pdf(source.read_bytes(), 2)
+
+
+class MaterialTests(unittest.TestCase):
+    def test_resident_parser_reuses_process_and_recovers_from_invalid_file(self):
+        staging = Path(self.enterContext(TemporaryDirectory()))
+        parser = MaterialParser()
+        self.addCleanup(parser.close)
+        for number in (1, 2):
+            (staging / f"input-{number}.txt").write_text(f"合成材料 {number}", encoding="utf-8")
+        def parse(name):
+            return process_material(staging, {"op":"parse", "file":name, "materialId":"material", "parseRevision":1},
+                                    "task", Event(), lambda *_: None, parser=parser)
+        first = parse("input-1.txt")
+        process = parser.process
+        second = parse("input-2.txt")
+        self.assertIs(parser.process, process)
+        self.assertNotEqual(first["sourceSha256"], second["sourceSha256"])
+        (staging / "input-3.bad").write_bytes(b"unsupported")
+        with self.assertRaises(RequestError):
+            parse("input-3.bad")
+        self.assertIsNone(parser.process)
+        self.assertEqual(parse("input-2.txt")["segments"], second["segments"])
+
+    def test_text_import_uses_current_backend_and_keeps_source_lines(self):
+        staging = Path(self.enterContext(TemporaryDirectory()))
+        data = "\ufeff第一行\r\n \r\n 第三行 ".encode("utf-8")
+        (staging / "input-1.txt").write_bytes(data)
+        request = {"op": "parse", "file": "input-1.txt", "materialId": "material-1", "parseRevision": 2}
+        events = []
+        result = process_material(staging, request, "task-1", Event(), lambda *event: events.append(event))
+        self.assertEqual(events, [(0, 0, "local"), (0, 0, "finalize")])
+        self.assertFalse((staging / "input-1.txt.progress.jsonl").exists())
+        self.assertEqual(result["sourceSha256"], sha256(data).hexdigest())
+        self.assertEqual(result["parseRevision"], 2)
+        self.assertEqual([(item["text"], item["locator"]) for item in result["segments"]],
+                         [("第一行", {"paragraph": 1}), ("第三行", {"paragraph": 3})])
+        self.assertFalse(result["requiresManualInput"])
+        self.assertEqual(result["unparsedRegions"], [])
+
+    def test_unparsed_region_on_readable_page_is_nonblocking_marker(self):
+        digest = "a" * 64
+        metadata = {"sourceSha256": digest}
+        region = {"id": "unreadable-1", "status": "unable_to_parse", "text": None,
+                  "requiresManualInput": True, "reason": "识别结果冲突",
+                  "locator": {"page": 1, "boxes": [[0.1, 0.2, 0.3, 0.4]]}}
+        result = artifact([segment(1, "可读内容", {"page": 1})], digest, 1, unparsed_regions=[region])
+        self.assertTrue(valid_artifact(result, metadata))
+        self.assertEqual(result["status"], "ready")
+        self.assertTrue(result["requiresManualInput"])
+        self.assertEqual(result["unparsedRegions"], [region])
+        self.assertEqual([row["text"] for row in result["segments"]], ["可读内容"])
+        for invalid in ({"text": "猜测文字"}, {"requiresManualInput": False},
+                        {"locator": {"page": 2}}, {"locator": {"page": 1, "boxes": [[0, 0, 2, 1]]}}):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(valid_artifact({**result, "unparsedRegions": [{**region, **invalid}]}, metadata))
+        self.assertFalse(valid_artifact({**result, "requiresManualInput": False}, metadata))
+        self.assertTrue(valid_artifact({key: value for key, value in result.items()
+                                        if key not in {"unparsedRegions", "requiresManualInput"}}, metadata))

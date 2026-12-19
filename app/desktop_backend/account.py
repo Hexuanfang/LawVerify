@@ -1,0 +1,71 @@
+import ipaddress
+import json
+import os
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from .files import RequestError, encode
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def server_origin(address, *, localhost=False):
+    try:
+        url = urlsplit(address.strip())
+        host = url.hostname
+        _ = url.port
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = localhost and host == "localhost"
+        if (not host or url.username is not None or url.password is not None or url.path not in ("", "/")
+                or url.query or url.fragment or "?" in address or "#" in address or "\\" in address
+                or not (url.scheme == "https" or url.scheme == "http" and loopback)):
+            raise ValueError
+        return f"{url.scheme}://{url.netloc}"
+    except ValueError:
+        raise RequestError("平台服务地址无效，须使用 HTTPS 或本机回环地址。") from None
+
+
+def run_account(stream):
+    payload = stream.read(16385)
+    try:
+        if len(payload) > 16384:
+            raise ValueError
+        value = json.loads(payload)
+        action = value["action"]
+        if action not in ("profile", "login", "register", "sms/send", "phone/login", "phone/register", "logout"):
+            raise RequestError("不支持的平台账号操作。")
+        token = value.get("token", "")
+        if not isinstance(token, str) or any(not 33 <= ord(char) < 127 for char in token):
+            raise ValueError
+    except (TypeError, KeyError, ValueError) as error:
+        if isinstance(error, RequestError):
+            raise
+        raise RequestError("无效的平台账号请求。") from None
+    origin = server_origin(os.environ.get("LAWVERIFY_ACCOUNT_URL", "").strip() or "https://lawverify.zhijing.fun", localhost=True)
+    body = encode(value["body"]) if "body" in value else None
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = Request(f"{origin}/api/account/{action}", body, headers, method="GET" if action == "profile" else "POST")
+    try:
+        try:
+            response = build_opener(NoRedirect()).open(request, timeout=12)
+        except HTTPError as error:
+            response = error
+        with response:
+            raw = response.read(262145)
+            status = response.code
+    except (URLError, OSError, ValueError):
+        raise RequestError("暂时无法连接平台账号服务，请稍后重试。") from None
+    try:
+        if len(raw) > 262144:
+            raise ValueError
+        return {"status": status, "envelope": json.loads(raw)}
+    except ValueError:
+        raise RequestError("平台账号服务返回了无效回执，请稍后重试。") from None

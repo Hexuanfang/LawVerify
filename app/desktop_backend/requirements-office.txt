@@ -1,0 +1,5 @@
+# Docling 的 format-pptx 和 format-opendocument，取自 parsing/docling-cpu/uv.lock。
+# Windows 内置运行时已经提供 lxml、Pillow 和 typing-extensions。
+odfdo==3.27.2 --hash=sha256:9a092b10b61562f396df9ff3b20db83f51c85c36409e865151d3ce231f543dc9
+python-pptx==1.0.2 --hash=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba
+xlsxwriter==3.3.0 --hash=sha256:5f04772d43281da5109af66f39b65153359a203e896847c416476e709b024469

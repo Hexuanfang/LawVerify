@@ -6,18 +6,33 @@ LawVerify helps lawyers parse case materials, review documents, and verify sourc
 
 [Website](https://lawverify.zhijing.fun/) · [Download](https://lawverify.zhijing.fun/download)
 
-## Desktop workbench
+## Repository layout
 
-`app/` uses React, SuperDoc, and Tauri. The local Go sidecar in `server/` delegates parsing and OCR to the Python Docling worker in `parser/`. The desktop app can retrieve evidence candidates from the current case. Account access and online legal-source lookup use the Node cloud API.
+| Directory | Contents |
+| --- | --- |
+| [app/](app/) | Python desktop backend, parsing, review, retrieval, and workbench frontend |
+| [app/src-tauri/](app/src-tauri/) | Native Tauri host, Windows file picker, and Python backend bridge |
+| [cloud-server/](cloud-server/) | Node cloud API and PostgreSQL migrations |
+| [web/](web/) | Website, account center, and admin console |
+| [deploy/](deploy/) | Deployment configuration, desktop launcher, signing material, and release archives |
+| [scripts/](scripts/) | Development, build, and platform operations scripts |
+| [tests/](tests/) | Integration tests and desktop acceptance tests |
+| [docs/](docs/README.md) | Architecture, interfaces, and developer guides |
+
+Desktop development uses the Python backend, parsing, retrieval, review and offline models in `app/`. Releases retain the bundled `local-evidence-cpu` runtime directory. Desktop scripts are under [scripts/desktop/](scripts/desktop/).
+
+## Native Tauri project
+
+Tauri launches the Python desktop backend over local JSON Lines. The backend owns case storage, PDF preview, document parsing, retrieval, and Harness review. Account access and online legal-source lookup use the Node cloud API. The native project currently has no workbench interface.
 
 ```powershell
-npm --prefix app ci --ignore-scripts
+cargo test --locked --manifest-path app/src-tauri/Cargo.toml
 .\dev-workbench.cmd
 ```
 
-Open `http://127.0.0.1:1420` to try the simulated workbench. For the desktop build, offline models, and verification commands, see the [desktop guide](docs/desktop-dev-commands.md) and [Docling setup](parser/README.md).
+For native desktop builds, backend configuration, and verification commands, see the [desktop guide](docs/development/desktop-dev-commands.md).
 
-The desktop app stores case data in `workspace-v1` under the current user's application data directory. [Workspace storage](docs/workspace-storage.md)
+The desktop app stores case data in `workspace-v1` under the current user's application data directory. [Workspace storage](docs/development/workspace-storage.md)
 
 ## Website and cloud platform
 
@@ -38,4 +53,4 @@ npm --prefix cloud-server run migrate
 
 The script manages ports `4273` and `8788`. Check which processes own those ports before running it, since it stops their current owners. Run `platform-dev.cmd stop` to stop the local services. Set `LAWVERIFY_ACCOUNT_URL=http://127.0.0.1:8788` to connect the desktop app to the local account service.
 
-[Platform development](docs/platform-dev-commands.md) · [Deployment](deploy/README.md) · [Docker](docs/deployment-docker.md)
+[Platform development](docs/development/platform-dev-commands.md) · [Deployment](deploy/README.md) · [Docker](docs/deployment/deployment-docker.md)

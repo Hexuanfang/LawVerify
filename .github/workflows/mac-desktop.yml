@@ -28,15 +28,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: server/go.mod
-          cache: false
-      - run: npm ci --prefix app --ignore-scripts
-      - run: node --test 'tests/modules/app-ui/*.test.mjs' 'tests/modules/superdoc/*.test.mjs'
-      - run: go test ./...
-        working-directory: server
-      - run: npx --yes --package @tauri-apps/cli@2.13.0 tauri build --no-bundle -- --locked
-        working-directory: app
+      - run: npm ci
+        working-directory: app/law-view
+      - run: npm run build
+        working-directory: app/law-view
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked
+        working-directory: app/src-tauri
+      - run: cargo +stable build --release --locked --features tauri/custom-protocol
+        working-directory: app/src-tauri

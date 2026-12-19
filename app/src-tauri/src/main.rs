@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod bridge;
 
@@ -15,13 +15,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bridge::account::account_request,
             bridge::account::open_account_website,
+            bridge::release::current_app_version,
+            bridge::release::check_system_update,
             bridge::save_word,
             bridge::docling::process_docling_file,
-            bridge::docling::match_docling,
             bridge::docling::workspace_snapshot,
             bridge::docling::store_workspace_blob,
             bridge::docling::read_workspace_blob,
-            bridge::material_preview::render_material_pdf,
             bridge::windows_picker::pick_import_files,
             bridge::windows_picker::read_import_file,
         ]);
@@ -29,9 +29,10 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         bridge::account::account_request,
         bridge::account::open_account_website,
+        bridge::release::current_app_version,
+        bridge::release::check_system_update,
         bridge::save_word,
         bridge::docling::process_docling_file,
-        bridge::docling::match_docling,
         bridge::docling::workspace_snapshot,
         bridge::docling::store_workspace_blob,
         bridge::docling::read_workspace_blob,

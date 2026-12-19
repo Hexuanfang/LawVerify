@@ -12,7 +12,6 @@ fn build_windows_picker() {
     println!("cargo:rerun-if-env-changed=VCToolsInstallDir");
     println!("cargo:rerun-if-env-changed=WindowsSdkDir");
     println!("cargo:rerun-if-changed=native/picker.cpp");
-    println!("cargo:rerun-if-changed=native/material-preview.hpp");
     println!("cargo:rerun-if-changed=native/build-picker.cmd");
     let object = PathBuf::from(env::var_os("OUT_DIR").expect("missing OUT_DIR")).join("lawverify_picker.obj");
 

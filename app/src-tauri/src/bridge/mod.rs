@@ -1,7 +1,6 @@
 pub mod account;
 pub mod docling;
-#[cfg(windows)]
-pub mod material_preview;
+pub mod release;
 #[cfg(windows)]
 pub mod windows_picker;
 

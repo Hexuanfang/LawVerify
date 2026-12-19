@@ -4,10 +4,7 @@
   "version": "0.3.0",
   "identifier": "com.lawverify.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "frontendDist": "../law-view/dist"
   },
   "app": {
     "withGlobalTauri": true,
@@ -16,6 +13,7 @@
         "label": "main",
         "title": "LawVerify",
         "dragDropEnabled": false,
+        "maximized": true,
         "width": 1440,
         "height": 900,
         "minWidth": 390,
@@ -23,8 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src ipc: http://ipc.localhost 'self'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'",
-      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src ipc: http://ipc.localhost ws://127.0.0.1:1420 'self'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src ipc: http://ipc.localhost 'self'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'"
     }
   },
   "bundle": {

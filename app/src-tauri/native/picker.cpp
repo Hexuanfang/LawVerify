@@ -132,5 +132,3 @@ extern "C" HRESULT lawverify_pick_paths(HWND owner, BOOL documentsOnly, PathRece
     CoUninitialize();
     return result;
 }
-
-#include "material-preview.hpp"

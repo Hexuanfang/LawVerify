@@ -1,9 +1,0 @@
-# 桌面端构建和发布产物
-/dist/
-/release*/
-
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-/src-tauri/target/
-/src-tauri/gen/

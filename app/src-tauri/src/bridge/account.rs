@@ -1,10 +1,9 @@
 use std::io::Write;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::{ipc::InvokeResponseBody, utils::acl::{Number, Value}, Manager, Url, WebviewWindow};
 
-use super::docling::{clear_workspace_account, restore_workspace_account, workspace_account_revision};
+use super::docling::{clear_workspace_account, evidence_command, restore_workspace_account, workspace_account_revision};
 
 const ACCOUNT_ORIGIN: &str = "https://lawverify.zhijing.fun";
 
@@ -101,16 +100,7 @@ pub async fn account_request(window: WebviewWindow, payload: String) -> Result<S
     if window.label() != "main" || payload.len() > 16 * 1024 {
         return Err("无效的平台账号请求。".into());
     }
-    let name = if cfg!(windows) { "lawverify-server.exe" } else { "lawverify-server" };
-    let resource = window.app_handle().path().resource_dir()
-        .map_err(|_| "无法定位账号服务组件。")?.join(name);
-    let binary = std::env::var_os("LAWVERIFY_GO_SERVER").map(PathBuf::from).unwrap_or_else(|| {
-        if cfg!(debug_assertions) && !resource.is_file() {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.work/bin").join(name)
-        } else {
-            resource
-        }
-    });
+    let mut command = evidence_command(window.app_handle())?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let action = AccountAction::parse(&payload);
@@ -118,13 +108,7 @@ pub async fn account_request(window: WebviewWindow, payload: String) -> Result<S
         if let AccountAction::Logout(token) = &action {
             clear_workspace_account(&app, None, token);
         }
-        let mut command = Command::new(binary);
-        command.arg("--account").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
+        command.arg("account").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|_| "无法启动账号服务组件，请检查本机配置。")?;
         // 凭据走匿名管道，关闭输入后子进程才读取完整请求。
         let sent = child.stdin.take().expect("piped stdin").write_all(payload.as_bytes());
@@ -168,6 +152,7 @@ pub fn open_account_website(window: WebviewWindow, page: &str) -> Result<(), Str
         "home" => "https://lawverify.zhijing.fun/",
         "register" => "https://lawverify.zhijing.fun/register",
         "account" => "https://lawverify.zhijing.fun/console",
+        "download" => "https://lawverify.zhijing.fun/download",
         _ => return Err("无效的账号网页。".into()),
     };
     #[cfg(windows)]

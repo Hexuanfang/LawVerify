@@ -38,9 +38,12 @@ async function request(provider: Provider, payload: Record<string, unknown>, tim
 }
 
 export async function requestChatProvider(payload: Record<string, unknown>, vision: boolean, explicitModel?: string) {
+  // 云网关可显式选择已配置的第二提供方模型，默认文本请求仍使用主提供方。
+  const useVisionProvider = vision || (explicitModel !== undefined && explicitModel !== config.LLM_MODEL
+    && explicitModel === config.LLM_VISION_MODEL && Boolean(config.LLM_VISION_BASE_URL && config.LLM_VISION_API_KEY))
   const primary = {
-    base: vision ? config.LLM_VISION_BASE_URL || config.LLM_BASE_URL : config.LLM_BASE_URL,
-    key: vision ? config.LLM_VISION_API_KEY || config.LLM_API_KEY : config.LLM_API_KEY,
+    base: useVisionProvider ? config.LLM_VISION_BASE_URL || config.LLM_BASE_URL : config.LLM_BASE_URL,
+    key: useVisionProvider ? config.LLM_VISION_API_KEY || config.LLM_API_KEY : config.LLM_API_KEY,
     model: vision ? config.LLM_VISION_MODEL || config.LLM_MODEL : explicitModel || config.LLM_MODEL,
   }
   if (!primary.base || !primary.key || !primary.model) {

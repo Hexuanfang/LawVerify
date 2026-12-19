@@ -14,6 +14,16 @@ const pending = new Map<string, number>()
 const mcpSessions = new Map<string, string[]>()
 const pkulawCaseEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case-search-service'
 const pkulawStatuteEndpoint = 'https://apim-gateway.pkulaw.com/mcp-law-search-service'
+const pkulawBranches: Record<string, string> = {
+  statute: pkulawStatuteEndpoint,
+  'statute-history': 'https://apim-gateway.pkulaw.com/pkulaw-statute-history/mcp',
+  'article-detail': 'https://apim-gateway.pkulaw.com/mcp-fatiao',
+  'case-keyword': 'https://apim-gateway.pkulaw.com/mcp-case',
+}
+const yuandianBranches: Record<string, string> = {
+  statute: 'https://open.chineselaw.com/mcp/law/stream',
+  case: 'https://open.chineselaw.com/mcp/case/stream',
+}
 const legalSourceMetadata = 'lawverify/source'
 const text = z.string().max(150000)
 const image = z.string().max(18000000).regex(/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/)
@@ -29,7 +39,15 @@ const chatSchema = z.object({
   mode: z.enum(['text', 'vision']).default('text'),
   temperature: z.number().min(0).max(1).default(0.1),
   max_tokens: z.number().int().min(1).max(12000).default(3000),
-  response_format: z.object({ type: z.enum(['json_object', 'text']) }).optional(),
+  response_format: z.union([
+    z.object({ type: z.enum(['json_object', 'text']) }),
+    z.object({ type: z.literal('json_schema'), json_schema: z.object({
+      name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+      strict: z.boolean().optional(),
+      schema: z.record(z.string(), z.unknown()).refine(value => JSON.stringify(value).length <= 150000),
+    }) }),
+  ]).optional(),
+  enable_thinking: z.boolean().optional(),
   stream: z.boolean().default(false),
   model: z.string().trim().min(1).max(200).optional(),
 })
@@ -56,7 +74,7 @@ async function upstream(url: string, key: string, body: unknown, extra: Record<s
   return response
 }
 
-export async function billedAiRequest<T>(actor: AuthenticatedActor, actionType: 'evidence_summary' | 'document_parse' | 'case_reference', task: () => Promise<T>, requestId: string = randomUUID()) {
+export async function billedAiRequest<T>(actor: AuthenticatedActor, actionType: 'evidence_summary' | 'document_parse' | 'case_reference' | null, task: () => Promise<T>, requestId: string = randomUUID()) {
   const key = `${actor.organizationId}:${actor.userId}`
   if ((pending.get(key) ?? 0) >= 3) throw new AppError('当前分析任务较多，请稍后再试。', 429, 'AI_CONCURRENCY_LIMIT')
   pending.set(key, (pending.get(key) ?? 0) + 1)
@@ -65,16 +83,20 @@ export async function billedAiRequest<T>(actor: AuthenticatedActor, actionType: 
   try {
     await beginAiRequest(requestId, actor)
     started = true
-    const consumed = await consumePointAction(actor, {
-      actionType, idempotencyKey: `ai:${requestId}`, resourceType: 'cloud_ai', note: '云端智能分析',
-    })
-    entryId = consumed.entry.id
-    await updateAiRequest(requestId, 'running', entryId)
+    if (actionType !== null) {
+      const consumed = await consumePointAction(actor, {
+        actionType, idempotencyKey: `ai:${requestId}`, resourceType: 'cloud_ai', note: '云端智能分析',
+      })
+      entryId = consumed.entry.id
+      await updateAiRequest(requestId, 'running', entryId)
+    }
     const result = await task()
     await updateAiRequest(requestId, 'succeeded')
     return result
   } catch (error) {
-    if (started) {
+    if (started && actionType === null) {
+      await updateAiRequest(requestId, 'refunded')
+    } else if (started) {
       await updateAiRequest(requestId, 'refund_pending', entryId)
       try {
         await refundPointAction(actor, {
@@ -110,6 +132,7 @@ aiRouter.use((request, _response, next) => {
 aiRouter.get('/status', (_request, response) => response.json({
   chat: Boolean(config.LLM_BASE_URL && config.LLM_API_KEY && config.LLM_MODEL),
   embedding: Boolean(config.EMBEDDING_BASE_URL && config.EMBEDDING_API_KEY && config.EMBEDDING_MODEL),
+  ocr: Boolean(config.GLM_OCR_API_KEY),
   cases: { yuandian: Boolean(config.YUANDIAN_API_KEY), wk: Boolean(config.WK_API_KEY), pkulaw: Boolean(config.PKULAW_API_KEY) },
 }))
 
@@ -200,6 +223,24 @@ aiRouter.post('/embeddings', async (request, response) => {
   }, z.string().uuid().parse(request.header('x-ai-request-id')))
 })
 
+aiRouter.post('/ocr/layout-parsing', async (request, response) => {
+  const { file } = z.object({ file: image.refine(value => /^data:image\/(?:png|jpeg|webp);base64,/.test(value)) }).parse(request.body)
+  if (!config.GLM_OCR_API_KEY) throw new AppError('区域补充识别服务尚未配置。', 503, 'OCR_NOT_CONFIGURED')
+  const requestId = z.string().uuid().parse(request.header('x-ai-request-id'))
+  await billedAiRequest(request.actor!, 'document_parse', async () => {
+    const upstreamResponse = await upstream(config.GLM_OCR_URL, config.GLM_OCR_API_KEY!, {
+      model: 'glm-ocr', file, request_id: `hybrid-${requestId.replace(/-/g, '')}`, return_crop_images: false,
+      need_layout_visualization: false,
+    })
+    const result = await upstreamResponse.json() as { layout_details?: unknown[]; data_info?: { pages?: unknown[] } }
+    if (!Array.isArray(result.layout_details) || result.layout_details.length !== 1 ||
+        !Array.isArray(result.data_info?.pages) || result.data_info.pages.length !== 1) {
+      throw new AppError('区域识别结果格式无效。', 502, 'OCR_INVALID_RESPONSE')
+    }
+    response.json(result)
+  }, requestId)
+})
+
 aiRouter.post('/mcp/:provider', async (request, response) => {
   const provider = z.enum(['yuandian', 'wk', 'pkulaw']).parse(request.params.provider)
   const rpc = z.object({
@@ -215,10 +256,24 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
   const suppliedMeta = rpc.params?._meta
   const meta = suppliedMeta && typeof suppliedMeta === 'object' && !Array.isArray(suppliedMeta)
     ? suppliedMeta as Record<string, unknown> : undefined
-  const pkulawStatute = provider === 'pkulaw' &&
-    (meta?.[legalSourceMetadata] === 'statute' || (rpc.method === 'tools/call' && tool === 'search_law_articles'))
-  if (provider === 'pkulaw') allowedTools.push('search_cases', 'search_law_articles')
-  if (rpc.method === 'tools/call' && (!allowedTools.includes(tool) || (pkulawStatute && tool !== 'search_law_articles'))) {
+  const requestedBranch = meta?.[legalSourceMetadata]
+  const pkulawTools: Record<string, string[]> = {
+    statute: ['search_law_articles'],
+    'statute-history': ['list_law_versions', 'get_law_article_history'],
+    'article-detail': ['get_law_article'],
+    'case-keyword': ['search_cases_by_keyword', 'get_case_detail', 'get_judicial_case_detail', 'get_case_fulltext'],
+  }
+  const inferred = Object.entries(pkulawTools).find(([, tools]) => tools.includes(tool))?.[0]
+  let branch = ''
+  if (provider === 'pkulaw') {
+    branch = typeof requestedBranch === 'string' && Object.hasOwn(pkulawBranches, requestedBranch)
+      ? requestedBranch : inferred ?? ''
+    allowedTools.push('search_cases', ...Object.values(pkulawTools).flat())
+  } else if (provider === 'yuandian' && typeof requestedBranch === 'string' && Object.hasOwn(yuandianBranches, requestedBranch)) {
+    branch = requestedBranch
+  }
+  if (rpc.method === 'tools/call' && (!allowedTools.includes(tool) ||
+    (provider === 'pkulaw' && branch && !pkulawTools[branch]?.includes(tool)))) {
     throw new AppError('仅允许已配置的法源检索和详情操作。', 403, 'MCP_TOOL_FORBIDDEN')
   }
   const credentials = {
@@ -227,16 +282,21 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
   }[provider]
   const [configuredUrl, apiKey] = credentials
   if (!configuredUrl || !apiKey) throw new AppError('法源检索服务未配置。', 503, 'MCP_NOT_CONFIGURED')
-  const endpoint = pkulawStatute && configuredUrl.replace(/\/$/, '') === pkulawCaseEndpoint ? pkulawStatuteEndpoint : configuredUrl
-  if (pkulawStatute && rpc.params && meta && Object.hasOwn(meta, legalSourceMetadata)) {
+  const configured = configuredUrl.replace(/\/$/, '')
+  const endpoint = provider === 'pkulaw' && configured === pkulawCaseEndpoint
+    ? pkulawBranches[branch] ?? configuredUrl
+    : provider === 'yuandian' && configured === 'https://open.chineselaw.com/mcp'
+      ? yuandianBranches[branch] ?? configuredUrl : configuredUrl
+  if (rpc.params && meta && Object.hasOwn(meta, legalSourceMetadata)) {
     const upstreamMeta = { ...meta }
     delete upstreamMeta[legalSourceMetadata]
     if (Object.keys(upstreamMeta).length) rpc.params._meta = upstreamMeta
     else delete rpc.params._meta
   }
-  await billedAiRequest(request.actor!, 'case_reference', async () => {
+  // 协议协商及工具目录不执行法源检索，仍保留鉴权、并发限制和请求去重。
+  await billedAiRequest(request.actor!, rpc.method === 'tools/call' ? 'case_reference' : null, async () => {
     const headers: Record<string, string> = { Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2024-11-05' }
-    const sessionKey = `${request.actor!.organizationId}:${request.actor!.userId}:${provider}${pkulawStatute ? ':statute' : ''}`
+    const sessionKey = `${request.actor!.organizationId}:${request.actor!.userId}:${provider}${branch ? ':' + branch : ''}`
     const sessions = mcpSessions.get(sessionKey) ?? []
     const requestedSession = request.header('mcp-session-id')
     const session = requestedSession ? sessions.find(value => value === requestedSession) : sessions.at(-1)

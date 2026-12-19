@@ -61,6 +61,8 @@ const schema = z.object({
   LLM_VISION_BASE_URL: z.string().optional(),
   LLM_VISION_API_KEY: z.string().optional(),
   LLM_VISION_MODEL: z.string().optional(),
+  GLM_OCR_URL: z.string().url().default('https://api.z.ai/api/paas/v4/layout_parsing'),
+  GLM_OCR_API_KEY: z.string().optional(),
   LLM_TIMEOUT_MS: z.coerce.number().positive().default(120000),
   LLM_TEXT_FALLBACK_ENABLED: booleanFromEnv.default(true),
   EMBEDDING_BASE_URL: z.string().optional(),

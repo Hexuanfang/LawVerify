@@ -21,30 +21,53 @@ let primaryUnavailable = false
 let upstreamCalls = 0
 const caseEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case-search-service'
 const statuteEndpoint = 'https://apim-gateway.pkulaw.com/mcp-law-search-service'
+const historyEndpoint = 'https://apim-gateway.pkulaw.com/pkulaw-statute-history/mcp'
+const articleEndpoint = 'https://apim-gateway.pkulaw.com/mcp-fatiao'
+const keywordEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case'
+const ocrEndpoint = 'https://model.test.invalid/layout_parsing'
+const yuanLawEndpoint = 'https://open.chineselaw.com/mcp/law/stream'
+const yuanCaseEndpoint = 'https://open.chineselaw.com/mcp/case/stream'
+const yuanCalls: string[] = []
 const pkulawCalls: Array<{ url: string; session: string | null; body: Record<string, unknown> }> = []
 Object.assign(config, {
   AI_GATEWAY_ENABLED: true,
   LLM_BASE_URL: 'https://model.test.invalid/v1', LLM_API_KEY: 'test-secret', LLM_MODEL: 'test-model',
   LLM_TEXT_FALLBACK_ENABLED: false,
-  LLM_VISION_BASE_URL: 'https://model.test.invalid/v1', LLM_VISION_API_KEY: 'test-secret', LLM_VISION_MODEL: 'fallback-model',
+  LLM_VISION_BASE_URL: 'https://secondary.test.invalid/v1', LLM_VISION_API_KEY: 'secondary-test-secret', LLM_VISION_MODEL: 'fallback-model',
   EMBEDDING_BASE_URL: 'https://model.test.invalid/v1', EMBEDDING_API_KEY: 'test-secret', EMBEDDING_MODEL: 'test-embedding',
   YUANDIAN_MCP_URL: 'https://model.test.invalid/mcp', YUANDIAN_API_KEY: 'test-secret',
   PKULAW_MCP_URL: caseEndpoint, PKULAW_API_KEY: 'test-secret',
+  GLM_OCR_URL: ocrEndpoint, GLM_OCR_API_KEY: 'test-secret',
 })
 globalThis.fetch = async (input, init) => {
   const url = String(input)
-  const pkulaw = url === caseEndpoint || url === statuteEndpoint
-  assert.ok(pkulaw || url.startsWith('https://model.test.invalid/'), 'only mocked providers may receive requests')
+  const pkulaw = [caseEndpoint, statuteEndpoint, historyEndpoint, articleEndpoint, keywordEndpoint].includes(url)
+  const yuan = [yuanLawEndpoint, yuanCaseEndpoint].includes(url)
+  const secondary = url === 'https://secondary.test.invalid/v1/chat/completions'
+  assert.ok(pkulaw || yuan || secondary || url.startsWith('https://model.test.invalid/'), 'only mocked providers may receive requests')
   upstreamCalls += 1
   const headers = new Headers(init?.headers)
-  assert.equal(headers.get('authorization'), 'Bearer test-secret')
+  assert.equal(headers.get('authorization'), secondary ? 'Bearer secondary-test-secret' : 'Bearer test-secret')
   if (String(input).endsWith('/audio/transcriptions')) {
     assert.ok(init?.body instanceof FormData)
     assert.equal(init.body.get('model'), 'test-speech')
     return Response.json({ text: '我代理被告。' })
   }
   const body = JSON.parse(String(init?.body))
+  if (body.model === 'fallback-model') assert.ok(secondary)
   if (failed) return new Response('upstream failed', { status: 503 })
+  if (url === ocrEndpoint) {
+    assert.equal(body.model, 'glm-ocr')
+    assert.match(body.file, /^data:image\/png;base64,/)
+    assert.equal(body.return_crop_images, false)
+    assert.equal(body.need_layout_visualization, false)
+    return Response.json({ layout_details: [[]], data_info: { num_pages: 1, pages: [{}] } })
+  }
+  if (yuan) {
+    yuanCalls.push(url)
+    assert.equal(body.params?._meta?.['lawverify/source'], undefined)
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: {} })
+  }
   if (primaryUnavailable && body.model === 'test-model') return new Response('primary busy', { status: 503 })
   if (pkulaw) {
     const statute = url === statuteEndpoint
@@ -67,6 +90,11 @@ globalThis.fetch = async (input, init) => {
   if (body.stream) return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\ndata: [DONE]\r\n\r\n',
     { headers: { 'content-type': 'text/event-stream' } })
   assert.ok(['test-model', 'approved-model', 'fallback-model'].includes(body.model), 'only approved models reach provider')
+  if (body.response_format?.type === 'json_schema') {
+    assert.equal(body.response_format.json_schema.name, 'evidence_test')
+    assert.equal(body.response_format.json_schema.strict, true)
+    assert.equal(body.enable_thinking, false)
+  }
   return Response.json({ choices: [{ message: { content: 'ok' } }] })
 }
 let server: ReturnType<ReturnType<typeof createApp>['listen']> | undefined
@@ -77,7 +105,7 @@ try {
     email: `gateway-${randomUUID()}@test.invalid`, password: 'test-password-123',
     ownerName: '测试律师', organizationName: '测试机构',
   })
-  await query('UPDATE point_accounts SET balance_points=100 WHERE user_id=$1', [session.user.id])
+  await query('UPDATE point_accounts SET balance_points=300 WHERE user_id=$1', [session.user.id])
   const app = createApp()
   server = app.listen(0, '127.0.0.1')
   await new Promise<void>(resolve => server!.once('listening', resolve))
@@ -122,12 +150,20 @@ try {
   assert.equal((await request('chat/completions', chat, '')).status, 401)
   const beforeRejected = upstreamCalls
   assert.equal((await request('chat/completions', { ...chat, model: 'attacker-model' })).status, 400)
+  assert.equal((await request('chat/completions', { ...chat, model: 'fallback-model' })).status, 400)
   assert.equal(upstreamCalls, beforeRejected, 'unapproved models must not reach provider')
-  config.LLM_CHAT_MODELS = 'approved-model'
+  config.LLM_CHAT_MODELS = 'approved-model,fallback-model'
   assert.equal((await request('chat/completions', { ...chat, model: 'approved-model' })).status, 200)
+  assert.equal((await request('chat/completions', { ...chat, model: 'fallback-model', enable_thinking: false, response_format: {
+    type: 'json_schema', json_schema: { name: 'evidence_test', strict: true, schema: { type: 'object' } },
+  } })).status, 200)
+  const ocr = await request('ocr/layout-parsing', { file: 'data:image/png;base64,aGVsbG8=' })
+  assert.equal(ocr.status, 200)
+  assert.deepEqual((await ocr.json() as {layout_details:unknown}).layout_details, [[]])
+  assert.equal((await request('ocr/layout-parsing', { file: 'http://127.0.0.1/private' })).status, 400)
   const capabilitiesUrl = `http://127.0.0.1:${port}/api/ai/assistant/capabilities`
   const capabilities = await originalFetch(capabilitiesUrl, { headers: { Authorization: `Bearer ${session.token}` } })
-  assert.deepEqual((await capabilities.json() as { models: Array<{ id: string }> }).models.map(m => m.id), ['test-model', 'approved-model'])
+  assert.deepEqual((await capabilities.json() as { models: Array<{ id: string }> }).models.map(m => m.id), ['test-model', 'approved-model', 'fallback-model'])
   Object.assign(config, { ASR_BASE_URL: 'https://model.test.invalid/v1', ASR_API_KEY: 'test-secret', ASR_MODEL: 'test-speech' })
   const speech = await originalFetch(`http://127.0.0.1:${port}/api/ai/audio/transcriptions`, {
     method: 'POST', headers: { Authorization: `Bearer ${session.token}`, 'x-ai-request-id': randomUUID(), 'Content-Type': 'audio/webm' },
@@ -161,6 +197,21 @@ try {
   config.LLM_TEXT_FALLBACK_ENABLED = false
   const embedding = await request('embeddings', { input: ['test'] })
   assert.equal((await embedding.json() as { data: Array<{ embedding: number[] }> }).data[0].embedding.length, 1024)
+  const protocolIds: string[] = []
+  for (const method of ['initialize', 'notifications/initialized', 'tools/list']) {
+    const id = randomUUID()
+    protocolIds.push(id)
+    const payload = { jsonrpc: '2.0', method, ...(method.startsWith('notifications/') ? {} : { id: 1 }) }
+    assert.equal((await request('mcp/yuandian', payload, session.token, id)).status, 200)
+    assert.equal((await request('mcp/yuandian', payload, session.token, id)).status, 409)
+  }
+  const lookupId = randomUUID()
+  assert.equal((await request('mcp/yuandian', { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'yuandian_get_legal_article_detail', arguments: {} } }, session.token, lookupId)).status, 200)
+  const mcpCharges = await query<{ operation_key: string }>(
+    'SELECT operation_key FROM point_ledger_entries WHERE operation_key = ANY($1)',
+    [[...protocolIds, lookupId].map(id => `ai:${id}`)])
+  assert.deepEqual(mcpCharges.rows.map(row => row.operation_key), [`ai:${lookupId}`])
   const mcp = await request('mcp/yuandian', { jsonrpc: '2.0', id: 1, method: 'tools/list' })
   assert.equal(mcp.status, 200)
   assert.match(mcp.headers.get('content-type')!, /application\/json/)
@@ -214,6 +265,24 @@ try {
   assert.equal((await pkRequest('tools/call', { name: 'search_cases', _meta: statuteMeta })).status, 403)
   assert.equal((await callMcp('yuandian', 'yuandian_authorize_cli')).status, 403)
   assert.equal(upstreamCalls, beforeBlockedTools)
+  for (const [branch, tool, endpoint] of [
+    ['statute-history', 'list_law_versions', historyEndpoint],
+    ['statute-history', 'get_law_article_history', historyEndpoint],
+    ['article-detail', 'get_law_article', articleEndpoint],
+    ['case-keyword', 'search_cases_by_keyword', keywordEndpoint],
+    ['case-keyword', 'get_case_detail', keywordEndpoint],
+  ]) {
+    const response = await pkRequest('tools/call', { name: tool, _meta: { 'lawverify/source': branch }, arguments: {} })
+    assert.equal(response.status, 200)
+    assert.equal(pkulawCalls.at(-1)?.url, endpoint)
+    assert.deepEqual(pkulawCalls.at(-1)?.body.params, { name: tool, arguments: {} })
+  }
+  config.YUANDIAN_MCP_URL='https://open.chineselaw.com/mcp'
+  for (const [branch, tool] of [['statute','yuandian_search_legal_articles'], ['case','yuandian_search_judicial_cases']]) {
+    assert.equal((await request('mcp/yuandian', { jsonrpc:'2.0', id:1, method:'tools/call',
+      params:{name:tool,arguments:{},_meta:{'lawverify/source':branch}}})).status, 200)
+  }
+  assert.deepEqual(yuanCalls,[yuanLawEndpoint,yuanCaseEndpoint])
   console.log('PASS: PKULaw statute and case routes, separate sessions, sanitized metadata and upstream result formats')
   assert.equal((await request('chat/completions', { messages: [{ role: 'user', content: [
     { type: 'image_url', image_url: { url: 'http://127.0.0.1/private' } },
@@ -224,6 +293,10 @@ try {
   assert.equal(Number(refunds.rows[0].count), 1)
   failed = false
   await query('UPDATE point_accounts SET balance_points=0 WHERE user_id=$1', [session.user.id])
+  assert.equal((await request('mcp/pkulaw', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 200)
+  const beforeUnfundedMcp = upstreamCalls
+  assert.equal((await callMcp('pkulaw', 'search_cases')).status, 400)
+  assert.equal(upstreamCalls, beforeUnfundedMcp)
   const beforeDenied = upstreamCalls
   assert.equal((await request('chat/completions', chat)).status, 400)
   assert.equal(upstreamCalls, beforeDenied)

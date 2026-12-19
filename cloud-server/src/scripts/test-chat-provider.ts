@@ -41,6 +41,24 @@ test('explicit model selection and vision requests never silently switch provide
   assert.equal(calls, 2)
 })
 
+test('explicit secondary text model uses its own provider and structured response format', async t => {
+  fixture(t)
+  const calls: string[] = []
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    calls.push(url)
+    assert.equal(url, 'https://fallback.test.invalid/v1/chat/completions')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fallback-key')
+    const body = JSON.parse(String(init?.body))
+    assert.equal(body.model, 'fallback-model')
+    assert.equal(body.response_format.type, 'json_schema')
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }] })
+  }
+  const response = await requestChatProvider({ response_format: { type: 'json_schema' } }, false, 'fallback-model')
+  assert.equal((await response.json()).choices[0].message.content, '{"ok":true}')
+  assert.equal(calls.length, 1)
+})
+
 test('invalid credentials are not retried against another provider', async t => {
   fixture(t)
   let calls = 0

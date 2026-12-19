@@ -28,7 +28,17 @@ Thumbs.db
 # 根目录本地产物
 /tmp/
 /pay/
+/app/release*/
 /tests/LawVerify-Windows-portable/
+
+# 本机离线解析、检索运行资源
+/app/parsing/docling-cpu/runtime/
+/app/parsing/docling-cpu/models/
+/app/parsing/docling-cpu/docling/_cpu20/assets/
+/app/retrieval/models/e5/
+/app/retrieval/models/rerank/
+/app/retrieval/deploy/query/wheels-win-x64-py313/
+
 # 本机运行数据（工作区 SQLite 等）
 /data/
 

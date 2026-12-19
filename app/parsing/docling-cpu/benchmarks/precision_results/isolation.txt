@@ -1,0 +1,19 @@
+D:\Projects\docling-cpu-round20\runtime\python.exe D:\Projects\docling-cpu-round20\docling\__init__.py
+
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]
+Loading weights:  42%|████▏     | 322/770 [00:00<00:00, 3157.85it/s]
+Loading weights: 100%|██████████| 770/770 [00:00<00:00, 4957.46it/s]
+<class 'docling.models.stages.ocr.rapid_ocr_model.RapidOcrModel'> 1
+projections 36
+ConversionStatus.SUCCESS 1 94
+RapidOCR returned empty result!
+ConversionStatus.SUCCESS 4 8415
+True True 1
+smoke_seconds 16.013
+python_modules 4627 foreign 0
+packed.dll OK
+front.dll OK
+rec.dll OK
+layout.dll OK
+point.dll OK
+blocked 0

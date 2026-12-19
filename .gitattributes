@@ -37,3 +37,6 @@
 *.7z binary
 *.exe binary
 *.dll binary
+
+# Docling SDK 的 SHA256SUMS 按原始文件字节校验。
+app/parsing/docling-cpu/** -text

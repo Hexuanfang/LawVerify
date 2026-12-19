@@ -1,0 +1,19 @@
+
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]
+Loading weights:  44%|████▍     | 339/770 [00:00<00:00, 3387.11it/s]
+Loading weights: 100%|██████████| 770/770 [00:00<00:00, 4971.18it/s]
+<class 'docling.models.stages.ocr.rapid_ocr_model.RapidOcrModel'> 4
+projections 36
+ConversionStatus.SUCCESS 1 94
+RapidOCR returned empty result!
+ConversionStatus.SUCCESS 4 8415
+True True 1
+smoke_seconds 25.319
+python_modules 4627 foreign 0
+packed.dll OK
+front.dll OK
+rec.dll OK
+layout.dll OK
+point.dll OK
+blocked 0
+total_seconds 27.0083207

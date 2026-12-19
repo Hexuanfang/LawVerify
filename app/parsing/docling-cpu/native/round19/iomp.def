@@ -1,0 +1,12 @@
+LIBRARY libiomp5md.dll
+EXPORTS
+_vcomp_fork
+_vcomp_for_static_simple_init
+_vcomp_for_static_init
+_vcomp_for_static_end
+_vcomp_barrier
+omp_get_max_threads
+omp_in_parallel
+omp_get_thread_num
+omp_get_num_threads
+_You_must_link_with_Microsoft_OpenMP_library

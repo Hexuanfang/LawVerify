@@ -145,6 +145,28 @@ test('returns 502 when the origin never sends headers', async (t) => {
   assert.equal(result.headers['cache-control'], 'no-store')
 })
 
+test('waits thirty minutes for installer headers and five minutes for other APIs', async (t) => {
+  const timeoutValues = []
+  const schedule = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (delay === 300_000 || delay === 1_800_000) timeoutValues.push(delay)
+    return schedule(callback, delay, ...args)
+  })
+  const url = await setup(t, (_req, res) => res.end('ok'))
+  for (const [path, expectedTimeout] of [
+    ['/api/web/releases/windows/download', 1_800_000],
+    ['/api/web/releases/windows/files/hash/LawVerify-Setup-0.3.0.exe', 1_800_000],
+    ['/api/web/releases/windows/download?retry=1', 1_800_000],
+    ['/api/web/releases/latest', 300_000],
+    ['/api/web/releases/windows/checksum', 300_000],
+    ['/api/account/profile', 300_000],
+  ]) {
+    const previous = timeoutValues.length
+    assert.equal((await receive(`${url}${path}`)).status, 200)
+    assert.deepEqual(timeoutValues.slice(previous), [expectedTimeout])
+  }
+})
+
 test('cancels the origin stream when the client cancels its download', async (t) => {
   let originClosed
   const closed = new Promise((resolve) => { originClosed = resolve })

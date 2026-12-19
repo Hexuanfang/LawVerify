@@ -7,6 +7,10 @@ const hopByHopHeaders = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade',
 ])
 
+const installerDownloadPath = /^\/api\/web\/releases\/[^/]+\/(?:download|files\/[^/]+\/[^/]+)\/?$/
+const defaultHeaderTimeoutMs = 300_000
+const downloadHeaderTimeoutMs = 1_800_000
+
 function forwardHeaders(headers) {
   const excluded = new Set(hopByHopHeaders)
   for (const name of String(headers.connection || '').split(',')) {
@@ -16,8 +20,9 @@ function forwardHeaders(headers) {
     value != null && !excluded.has(name.toLowerCase()) && name.toLowerCase() !== 'host'))
 }
 
-export function proxyApiRequest(request, response, apiBase, headerTimeoutMs = 300_000) {
+export function proxyApiRequest(request, response, apiBase, headerTimeoutMs) {
   const target = new URL(`${apiBase}${request.url}`)
+  const responseTimeoutMs = headerTimeoutMs ?? (installerDownloadPath.test(target.pathname) ? downloadHeaderTimeoutMs : defaultHeaderTimeoutMs)
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest
   const upstream = send(target, {
     method: request.method,
@@ -41,7 +46,7 @@ export function proxyApiRequest(request, response, apiBase, headerTimeoutMs = 30
 
   const headerTimer = setTimeout(() => {
     upstream.destroy(new Error('Upstream response timeout'))
-  }, headerTimeoutMs)
+  }, responseTimeoutMs)
   headerTimer.unref()
 
   upstream.on('error', fail)

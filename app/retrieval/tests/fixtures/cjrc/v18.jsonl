@@ -1,0 +1,34 @@
+{"query": "向原告投保的人是否收到保险赔偿款？", "source": "案01/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "两被告人赔偿了两被害人多少钱？", "source": "案02/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁支付了评估费？", "source": "案03/裁判文书.docx", "relevant": [{"source": "案03/裁判文书.docx", "quote": "原告并支付了评估费2600元"}], "category": "付款人"}
+{"query": "被告人有无对被害人进行赔偿？", "source": "案04/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人朱1某是否退还收受的贿赂？", "source": "案05/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人许3某有无赔偿受害人损失？", "source": "案06/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人黄2某是否退还了从被害人游某和伍某的处勒索得到的钱财？", "source": "案07/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人毛某将如何赔偿公司损失？", "source": "案08/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "案外人梁x2为什么要给未某甲转账？", "source": "案09/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人黄2某在收到莫某支付的4万某借款后将车开往到何处？", "source": "案10/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "蔡某某将玉米淀粉的货款打至何人账户？", "source": "案11/裁判文书.docx", "relevant": [{"source": "案11/裁判文书.docx", "quote": "蔡某某将货款32000元打到了丁公司供应商丙商贸公司许某乙的账户上"}], "category": "收款人"}
+{"query": "双方有没有达成一致的赔偿意见？", "source": "案12/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人秦某、刘某甲等人是否赔偿了经济损失？", "source": "案13/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "勾x2为何不支付欠款？", "source": "案14/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "张某甲将货款交给了谁？", "source": "案15/裁判文书.docx", "relevant": [{"source": "案15/裁判文书.docx", "quote": "张某甲将货款21800元交给被告雇佣的司机刘某乙"}], "category": "收款人"}
+{"query": "何人替被告退还部分赃款？", "source": "案16/裁判文书.docx", "relevant": [{"source": "案16/裁判文书.docx", "quote": "被告人陈1某前女友蓝某某代为退赃人民币52000元"}], "category": "付款人"}
+{"query": "谁支付了代偿款？", "source": "案17/裁判文书.docx", "relevant": [{"source": "案17/裁判文书.docx", "quote": "保险公司于2016年4月28日根据个人信用贷款保证保险合同向光大银行无锡分行支付代偿款"}], "category": "付款人"}
+{"query": "由谁支付鉴定费？", "source": "案18/裁判文书.docx", "relevant": [{"source": "案18/裁判文书.docx", "quote": "原告支付鉴定费10,000元"}], "category": "付款人"}
+{"query": "孙x15有无遗产？", "source": "案18/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "何人收受黄某某好处费？", "source": "案19/裁判文书.docx", "relevant": [{"source": "案19/裁判文书.docx", "quote": "被告人刘某某收受黄某某好处费共计5000余元"}], "category": "收款人"}
+{"query": "实际支付律师费的是谁？", "source": "案20/裁判文书.docx", "relevant": [{"source": "案20/裁判文书.docx", "quote": "原告支付律师费1300元"}], "category": "付款人"}
+{"query": "齐2某的160万某交给了谁？", "source": "案21/裁判文书.docx", "relevant": [{"source": "案21/裁判文书.docx", "quote": "齐2某交给韩2某韩XX160万某"}], "category": "收款人"}
+{"query": "谁代为赔偿被害人姚某某的经济损失7031元？", "source": "案22/裁判文书.docx", "relevant": [{"source": "案22/裁判文书.docx", "quote": "被告人李1某的亲属代为赔偿被害人姚某某的经济损失人民币7031元"}], "category": "付款人"}
+{"query": "原告把钱款汇入了谁的银行卡内？", "source": "案23/裁判文书.docx", "relevant": [{"source": "案23/裁判文书.docx", "quote": "原告按侯x2要求将现金300000元汇入案外人郑某甲银行卡内"}], "category": "收款人"}
+{"query": "甲银行支行将贷款300万元打到了谁的账上？", "source": "案24/裁判文书.docx", "relevant": [{"source": "案24/裁判文书.docx", "quote": "甲银行支行将贷款300万元发放到乙物资公司的帐户上"}], "category": "收款人"}
+{"query": "首付款中16万元转到了谁的账户？", "source": "案25/裁判文书.docx", "relevant": [{"source": "案25/裁判文书.docx", "quote": "45万元首付款中16万元转至卞x3账户"}], "category": "收款人"}
+{"query": "谁取走了存款？", "source": "案26/裁判文书.docx", "relevant": [{"source": "案26/裁判文书.docx", "quote": "被告潘x2回家,在被告朱x1不知情的情况下将原告的三张卡拿走,并将403000元现金取走"}], "category": "收款人"}
+{"query": "谁代被告人向被害人孔某赔偿60600元？", "source": "案27/裁判文书.docx", "relevant": [{"source": "案27/裁判文书.docx", "quote": "被告人谢某甲的父亲代其向被害人孔某赔偿60600元"}], "category": "付款人"}
+{"query": "定金是谁支付给被告的？", "source": "案28/裁判文书.docx", "relevant": [{"source": "案28/裁判文书.docx", "quote": "该定金是赵7支付给被告的"}], "category": "付款人"}
+{"query": "法院如何判决？", "source": "案28/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁支付了施救费？", "source": "案29/裁判文书.docx", "relevant": [{"source": "案29/裁判文书.docx", "quote": "关于施救费1400元,因属原告实际支出"}], "category": "付款人"}
+{"query": "保险赔偿款转入了谁的账户？", "source": "案30/裁判文书.docx", "relevant": [{"source": "案30/裁判文书.docx", "quote": "通过银行转账的方式全部转入了被告罗x2的银行账户内"}], "category": "收款人"}
+{"query": "该笔贷款打到了哪家公司账上？", "source": "案31/裁判文书.docx", "relevant": [{"source": "案31/裁判文书.docx", "quote": "将贷款62107元从该公司账户打入甲汽车公司"}], "category": "收款人"}
+{"query": "谁赔偿了两名被害人的经济损失？", "source": "案32/裁判文书.docx", "relevant": [{"source": "案32/裁判文书.docx", "quote": "被告人周某、朱某共同赔偿了两名被害人的经济损失"}], "category": "付款人"}

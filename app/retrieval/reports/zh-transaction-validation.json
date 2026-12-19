@@ -1,0 +1,1787 @@
+{
+  "cjrc18": {
+    "before": {
+      "passed": false,
+      "precision": 1.0,
+      "final_recall_at_k": 0.6,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 0.6,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 20,
+      "negative_queries": 14,
+      "returned_fragments": 12,
+      "correct_fragments": 12
+    },
+    "after": {
+      "passed": true,
+      "precision": 1.0,
+      "final_recall_at_k": 1.0,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 1.0,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 20,
+      "negative_queries": 14,
+      "returned_fragments": 20,
+      "correct_fragments": 20
+    },
+    "index_sha256": "eb09de77f2f09dff050cc182d39ce915729d8e9e177d6977b0efe80f5a25d3b7",
+    "dataset_sha256": "b92f621f0e9f0a2ed911a67e975f4f7d18a4b63a8ad023669164933a9ef9406e",
+    "cases": [
+      {
+        "query": "向原告投保的人是否收到保险赔偿款？",
+        "source": "案01/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 1,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 1,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "两被告人赔偿了两被害人多少钱？",
+        "source": "案02/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 2,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 2,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁支付了评估费？",
+        "source": "案03/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案03/裁判文书.docx",
+            "quote": "原告并支付了评估费2600元"
+          }
+        ],
+        "before": {
+          "line": 3,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 3,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "被告人有无对被害人进行赔偿？",
+        "source": "案04/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 4,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 4,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人朱1某是否退还收受的贿赂？",
+        "source": "案05/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 5,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 5,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人许3某有无赔偿受害人损失？",
+        "source": "案06/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 6,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 6,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人黄2某是否退还了从被害人游某和伍某的处勒索得到的钱财？",
+        "source": "案07/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 7,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 7,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人毛某将如何赔偿公司损失？",
+        "source": "案08/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 8,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 8,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "案外人梁x2为什么要给未某甲转账？",
+        "source": "案09/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 9,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 9,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人黄2某在收到莫某支付的4万某借款后将车开往到何处？",
+        "source": "案10/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 10,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 10,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "蔡某某将玉米淀粉的货款打至何人账户？",
+        "source": "案11/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案11/裁判文书.docx",
+            "quote": "蔡某某将货款32000元打到了丁公司供应商丙商贸公司许某乙的账户上"
+          }
+        ],
+        "before": {
+          "line": 11,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 11,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "用紧邻交货分句确认货物，再从该笔货款的入账语句识别账户持有人。"
+      },
+      {
+        "query": "双方有没有达成一致的赔偿意见？",
+        "source": "案12/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 12,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 12,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人秦某、刘某甲等人是否赔偿了经济损失？",
+        "source": "案13/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 13,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 13,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "勾x2为何不支付欠款？",
+        "source": "案14/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 14,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 14,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "张某甲将货款交给了谁？",
+        "source": "案15/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案15/裁判文书.docx",
+            "quote": "张某甲将货款21800元交给被告雇佣的司机刘某乙"
+          }
+        ],
+        "before": {
+          "line": 15,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 15,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "何人替被告退还部分赃款？",
+        "source": "案16/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案16/裁判文书.docx",
+            "quote": "被告人陈1某前女友蓝某某代为退赃人民币52000元"
+          }
+        ],
+        "before": {
+          "line": 16,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 16,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "区分代退者、被告和受害单位，用发还记录及同案较大本金核对部分退赃。"
+      },
+      {
+        "query": "谁支付了代偿款？",
+        "source": "案17/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案17/裁判文书.docx",
+            "quote": "保险公司于2016年4月28日根据个人信用贷款保证保险合同向光大银行无锡分行支付代偿款"
+          }
+        ],
+        "before": {
+          "line": 17,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 17,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "由谁支付鉴定费？",
+        "source": "案18/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案18/裁判文书.docx",
+            "quote": "原告支付鉴定费10,000元"
+          }
+        ],
+        "before": {
+          "line": 18,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 18,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "孙x15有无遗产？",
+        "source": "案18/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 19,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 19,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "何人收受黄某某好处费？",
+        "source": "案19/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案19/裁判文书.docx",
+            "quote": "被告人刘某某收受黄某某好处费共计5000余元"
+          }
+        ],
+        "before": {
+          "line": 20,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 20,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "实际支付律师费的是谁？",
+        "source": "案20/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案20/裁判文书.docx",
+            "quote": "原告支付律师费1300元"
+          }
+        ],
+        "before": {
+          "line": 21,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 21,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "齐2某的160万某交给了谁？",
+        "source": "案21/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案21/裁判文书.docx",
+            "quote": "齐2某交给韩2某韩XX160万某"
+          }
+        ],
+        "before": {
+          "line": 22,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 22,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "谁代为赔偿被害人姚某某的经济损失7031元？",
+        "source": "案22/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案22/裁判文书.docx",
+            "quote": "被告人李1某的亲属代为赔偿被害人姚某某的经济损失人民币7031元"
+          }
+        ],
+        "before": {
+          "line": 23,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 23,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "原告把钱款汇入了谁的银行卡内？",
+        "source": "案23/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案23/裁判文书.docx",
+            "quote": "原告按侯x2要求将现金300000元汇入案外人郑某甲银行卡内"
+          }
+        ],
+        "before": {
+          "line": 24,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 24,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "区分按他人要求已汇款与指示他人汇款，读取实际入账账户。"
+      },
+      {
+        "query": "甲银行支行将贷款300万元打到了谁的账上？",
+        "source": "案24/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案24/裁判文书.docx",
+            "quote": "甲银行支行将贷款300万元发放到乙物资公司的帐户上"
+          }
+        ],
+        "before": {
+          "line": 25,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 25,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "首付款中16万元转到了谁的账户？",
+        "source": "案25/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案25/裁判文书.docx",
+            "quote": "45万元首付款中16万元转至卞x3账户"
+          }
+        ],
+        "before": {
+          "line": 26,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 26,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "将首付款与其中转入的金额绑定，再取该笔款项的收款账户。"
+      },
+      {
+        "query": "谁取走了存款？",
+        "source": "案26/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案26/裁判文书.docx",
+            "quote": "被告潘x2回家,在被告朱x1不知情的情况下将原告的三张卡拿走,并将403000元现金取走"
+          }
+        ],
+        "before": {
+          "line": 27,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 27,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "区分存款人和取款人，以存款额、取卡、取走款项及随后返还的叙述核对主体。"
+      },
+      {
+        "query": "谁代被告人向被害人孔某赔偿60600元？",
+        "source": "案27/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案27/裁判文书.docx",
+            "quote": "被告人谢某甲的父亲代其向被害人孔某赔偿60600元"
+          }
+        ],
+        "before": {
+          "line": 28,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 28,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "绑定代赔亲属、被害人及赔偿额，区分代赔者与被告。"
+      },
+      {
+        "query": "定金是谁支付给被告的？",
+        "source": "案28/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案28/裁判文书.docx",
+            "quote": "该定金是赵7支付给被告的"
+          }
+        ],
+        "before": {
+          "line": 29,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 29,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "法院如何判决？",
+        "source": "案28/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 30,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 30,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁支付了施救费？",
+        "source": "案29/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案29/裁判文书.docx",
+            "quote": "关于施救费1400元,因属原告实际支出"
+          }
+        ],
+        "before": {
+          "line": 31,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 31,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "费用出现在前一分句，从后一分句的实际支出事实识别付款人。"
+      },
+      {
+        "query": "保险赔偿款转入了谁的账户？",
+        "source": "案30/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案30/裁判文书.docx",
+            "quote": "通过银行转账的方式全部转入了被告罗x2的银行账户内"
+          }
+        ],
+        "before": {
+          "line": 32,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 32,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "以保险公司的赔偿款汇入事实识别收款账户。"
+      },
+      {
+        "query": "该笔贷款打到了哪家公司账上？",
+        "source": "案31/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案31/裁判文书.docx",
+            "quote": "将贷款62107元从该公司账户打入甲汽车公司"
+          }
+        ],
+        "before": {
+          "line": 33,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 33,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "谁赔偿了两名被害人的经济损失？",
+        "source": "案32/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案32/裁判文书.docx",
+            "quote": "被告人周某、朱某共同赔偿了两名被害人的经济损失"
+          }
+        ],
+        "before": {
+          "line": 34,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 34,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      }
+    ],
+    "controls": [
+      {
+        "query": "蔡某某将玉米淀粉的货款打至何人账户？",
+        "source": "案11/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "案11/裁判文书.docx",
+            "quote": "蔡某某将货款32000元打到了丁公司供应商丙商贸公司许某乙的账户上"
+          }
+        ],
+        "result": {
+          "line": 1,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "蔡某某将水泥的货款打至何人账户？",
+        "source": "案11/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 2,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "季某将玉米淀粉的货款打至何人账户？",
+        "source": "案11/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 3,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "何人替原告退还部分赃款？",
+        "source": "案16/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 4,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "何人替被告退还部分保险费？",
+        "source": "案16/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 5,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告把钱款汇入了谁的银行卡内？",
+        "source": "案23/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 6,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "原告把邮寄费汇入了谁的银行卡内？",
+        "source": "案23/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 7,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "首付款中19万元转到了谁的账户？",
+        "source": "案25/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 8,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "手续费中16万元转到了谁的账户？",
+        "source": "案25/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 9,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁取走了维修押金？",
+        "source": "案26/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 10,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁取走了913000元存款？",
+        "source": "案26/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 11,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁代被告人向被害人孔某赔偿80800元？",
+        "source": "案27/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 12,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁代被告人向被害人魏某赔偿60600元？",
+        "source": "案27/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 13,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁支付了仓储服务费？",
+        "source": "案29/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 14,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁支付了车船使用税？",
+        "source": "案29/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 15,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "专利许可费转入了谁的账户？",
+        "source": "案30/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 16,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "保险赔偿款转入了谁的证券账户？",
+        "source": "案30/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 17,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      }
+    ]
+  },
+  "cjrc19": {
+    "before": {
+      "passed": false,
+      "precision": 1.0,
+      "final_recall_at_k": 0.6428571428571429,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 0.6428571428571429,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 14,
+      "negative_queries": 12,
+      "returned_fragments": 9,
+      "correct_fragments": 9
+    },
+    "after": {
+      "passed": true,
+      "precision": 1.0,
+      "final_recall_at_k": 1.0,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 1.0,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 14,
+      "negative_queries": 12,
+      "returned_fragments": 14,
+      "correct_fragments": 14
+    },
+    "index_sha256": "d44fde964a53903df3ea51e393bec8acb6459e6c2033cdf310b73e281d2bf7df",
+    "dataset_sha256": "1a7281d5cd27c4c441cfb01419452c3de5fa9647c3fc16301bf57868f352a05e",
+    "cases": [
+      {
+        "query": "离婚后谁支付了朱x7因教育、医疗产生的费用？",
+        "source": "新案01/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案01/裁判文书.docx",
+            "quote": "原告支付了朱x7因教育、医疗产生的费用"
+          }
+        ],
+        "before": {
+          "line": 1,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 1,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "谁赔偿金某的经济损失？",
+        "source": "新案02/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案02/裁判文书.docx",
+            "quote": "其近亲属积极赔偿被害方的经济损失"
+          }
+        ],
+        "before": {
+          "line": 2,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 2,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "用同一案件中唯一的被害人及谅解事实，对齐被害方与问题中的姓名。"
+      },
+      {
+        "query": "刘0把钱借给了谁？",
+        "source": "新案03/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案03/裁判文书.docx",
+            "quote": "赵某、戴某共同向原告刘0出具借条一份,载明:“今借到刘0人民币壹拾万元"
+          }
+        ],
+        "before": {
+          "line": 3,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 3,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "原告转给被告的借款转到了谁的账户上？",
+        "source": "新案04/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案04/裁判文书.docx",
+            "quote": "向被告指定的案外人杨8的账户转账585000元"
+          }
+        ],
+        "before": {
+          "line": 4,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 4,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "核对贷款本金、现金与委托转账的合计，以及借款人事后确认的实收金额。"
+      },
+      {
+        "query": "刘x7的大部分学费和生活费由谁支付？",
+        "source": "新案05/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案05/裁判文书.docx",
+            "quote": "刘x7的大部分学费和生活费都由原告来支付"
+          }
+        ],
+        "before": {
+          "line": 5,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 5,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "谁支付了车辆的修理费？",
+        "source": "新案06/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案06/裁判文书.docx",
+            "quote": "原告就找回的车架前往某维修店内做车辆盗抢寻回维修,共支付修理费用42000元"
+          }
+        ],
+        "before": {
+          "line": 6,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 6,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "用紧邻分句中的车辆和共同主语，核对修理费及实际支付人。"
+      },
+      {
+        "query": "为赵2某代为赔偿被害人张某经济损失的是谁？",
+        "source": "新案07/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案07/裁判文书.docx",
+            "quote": "赵2某的家人代为赔偿被害人张某经济损失28000元"
+          }
+        ],
+        "before": {
+          "line": 7,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 7,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "追回的电动车、电脑及现金由公安局退回给了谁？",
+        "source": "新案08/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案08/裁判文书.docx",
+            "quote": "现金已由商丘市公安局于2012年12月18日退给某商业银行"
+          }
+        ],
+        "before": {
+          "line": 8,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 8,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "核对追回物品清单、发还机关及已发还的动作，定位实际受领方。"
+      },
+      {
+        "query": "原告把钱借给了谁？",
+        "source": "新案09/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案09/裁判文书.docx",
+            "quote": "原告将260万元款项转入被告账户,被告向原告出具一份借条"
+          }
+        ],
+        "before": {
+          "line": 9,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 9,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "工伤赔偿款由谁代收？",
+        "source": "新案10/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案10/裁判文书.docx",
+            "quote": "工伤赔偿款566982元由李x13生前工作单位某建筑公司代收"
+          }
+        ],
+        "before": {
+          "line": 10,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 10,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "朱x0把钱借给谁了？",
+        "source": "新案11/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案11/裁判文书.docx",
+            "quote": "今借到朱x0现金壹拾万元正￥100000元正(月息叁仟元正)借款人:王x8"
+          }
+        ],
+        "before": {
+          "line": 11,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 11,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "谁向光大银行进行了理赔？",
+        "source": "新案12/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案12/裁判文书.docx",
+            "quote": "平安保险公司依据保证保险合同约定向光大银行进行了理赔"
+          }
+        ],
+        "before": {
+          "line": 12,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 12,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "本案中4000元评估费由谁支付？",
+        "source": "新案13/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案13/裁判文书.docx",
+            "quote": "被告支出评估费4000元"
+          }
+        ],
+        "before": {
+          "line": 13,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 13,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "支付公估费的是谁？",
+        "source": "新案14/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案14/裁判文书.docx",
+            "quote": "原告阳光保险苏州公司应普9司曼(天津)电缆有限公司的请求赔偿了保险金454814.2元,并支付公估费36000元"
+          }
+        ],
+        "before": {
+          "line": 14,
+          "expected_evidence": 1,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 1
+        },
+        "after": {
+          "line": 14,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        },
+        "verification": "从前一分句继承并列支出的付款人，费用名称及支付金额须出现在支付分句中。"
+      },
+      {
+        "query": "吴x10的工行账户是多少？",
+        "source": "新案15/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 15,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 15,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "陈某某等人赔偿了受害人多少钱？",
+        "source": "新案16/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 16,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 16,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告借款后偿还的借款中利息是多少？",
+        "source": "新案17/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 17,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 17,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "原被告就赔偿问题有没有达成一致？",
+        "source": "新案18/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 18,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 18,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "贺x1为何不代贺x4偿还借款？",
+        "source": "新案19/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 19,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 19,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "闫1某有无退还其收受的贿赂？",
+        "source": "新案20/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 20,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 20,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人对被害人的赔偿金额是多少？",
+        "source": "新案21/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 21,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 21,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "李某是否赔偿了变压器损失？",
+        "source": "新案22/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 22,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 22,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "保险公司赔偿都按基本保险金额的300%给吗？",
+        "source": "新案23/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 23,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 23,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "本案中被告需支付多少赔偿金？",
+        "source": "新案24/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 24,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 24,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "陈x15已经偿还了多少债务？",
+        "source": "新案25/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 25,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 25,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告人是否退还盗窃所得赃款？",
+        "source": "新案26/裁判文书.docx",
+        "relevant": [],
+        "before": {
+          "line": 26,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        },
+        "after": {
+          "line": 26,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      }
+    ],
+    "controls": [
+      {
+        "query": "谁赔偿金某的经济损失？",
+        "source": "新案02/裁判文书.docx",
+        "relevant": [
+          {
+            "source": "新案02/裁判文书.docx",
+            "quote": "其近亲属积极赔偿被害方的经济损失"
+          }
+        ],
+        "result": {
+          "line": 1,
+          "expected_evidence": 1,
+          "returned": 1,
+          "correct": 1,
+          "candidate_evidence_found": 1
+        }
+      },
+      {
+        "query": "谁赔偿陆某的经济损失？",
+        "source": "新案02/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 2,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁赔偿金某的设备维修费？",
+        "source": "新案02/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 3,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "被告转给原告的借款转到了谁的账户上？",
+        "source": "新案04/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 4,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "原告转给被告的货物运费转到了谁的账户上？",
+        "source": "新案04/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 5,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁支付了飞机的修理费？",
+        "source": "新案06/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 6,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "谁支付了车辆的燃油费？",
+        "source": "新案06/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 7,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "追回的电脑、现金及摩托艇由公安局退回给了谁？",
+        "source": "新案08/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 8,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "追回的电动车、电脑及现金由海关退回给了谁？",
+        "source": "新案08/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 9,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "支付设备保管费的是谁？",
+        "source": "新案14/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 10,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      },
+      {
+        "query": "支付检疫费的是谁？",
+        "source": "新案14/裁判文书.docx",
+        "relevant": [],
+        "result": {
+          "line": 11,
+          "expected_evidence": 0,
+          "returned": 0,
+          "correct": 0,
+          "candidate_evidence_found": 0
+        }
+      }
+    ]
+  },
+  "additional_chinese_regressions": {
+    "cjrc17": {
+      "passed": false,
+      "precision": 1.0,
+      "final_recall_at_k": 0.9375,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 0.9375,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 16,
+      "negative_queries": 18,
+      "returned_fragments": 15,
+      "correct_fragments": 15
+    },
+    "legal15": {
+      "passed": true,
+      "precision": 1.0,
+      "final_recall_at_k": 1.0,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 1.0,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 41,
+      "negative_queries": 24,
+      "returned_fragments": 41,
+      "correct_fragments": 41
+    },
+    "example": {
+      "passed": true,
+      "precision": 1.0,
+      "final_recall_at_k": 1.0,
+      "k": 5,
+      "false_return_queries": 0,
+      "positive_hit_rate": 1.0,
+      "negative_false_return_rate": 0.0,
+      "candidate_recall_at_40": 1.0,
+      "positive_queries": 41,
+      "negative_queries": 24,
+      "returned_fragments": 41,
+      "correct_fragments": 41
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "release": "zh-top5-stable-recall",
+  "frozen_utc": "2026-12-17T09:32:57.850142+08:00",
+  "default_k": 5,
+  "rerank_limit": 40,
+  "app": {
+    "doclingrag/__init__.py": "0b0f295aee8061c0dc64ea004a36d15189ca4ac9f3a0743ad72885c9637c38ce",
+    "doclingrag/__main__.py": "9e379bdad70318d5d0181674a14344fa37f52202ced2c42e22044a04e881c9c8",
+    "doclingrag/evaluate.py": "46cbd1247047f09b94c9f621925c82c12352dc78ea3e98a3ffc17994b5246a59",
+    "doclingrag/evidence_fields.py": "14d7951446e2fb7c10d933ff8cff736e4a0a2df0936859dcba477632cb6bfe7f",
+    "doclingrag/evidence_v2.py": "41da2970d9489f923b18896498f5acb498c447378a8eab2db104b6a462315586",
+    "doclingrag/facet_rerank.py": "f5070465c4ca01a76536deca239fbc9af3d75f7bb675174b3cf89d1efce96d43",
+    "doclingrag/index.py": "01b089745b3d7ed664c67cc13b40ab243f2c719efe85c158386407d0ccdb16ea",
+    "doclingrag/judgment_facts.py": "1f3b1c18a9c5482dad5dc4812a642eaad49053eef3a2c8cc9d81f933b6f46dbc",
+    "doclingrag/legal.py": "c057fd1d2b2e7a191117a2aeb946892422864accca6499eed844297629069559",
+    "doclingrag/legal_flow.py": "239a57073da8a215639acea3b63c99cb960fb4da504e8cfccb343f82cc807c05",
+    "doclingrag/matching.py": "bb2b946978a6d96d026f488d33c22bed2927052d714a4662b7bd56eb929ca287",
+    "doclingrag/neural.py": "e2f96ba4bdfe99b5bb43d887f69fca03ca6196d79f2337e2b11f55d3aff337c3",
+    "doclingrag/numeric_windows.py": "4d7fd4a7849b8d813b56341277021e0333023d8b9d55c829e63231cdc0bca506",
+    "doclingrag/payment_alignment.py": "032fc8aa86db41851a4fbf5b6ffc78ca0bb259ce3a2543709ccb95e4d3b77def",
+    "doclingrag/recovery.py": "1c52e14e933e0bfd9717f6820cc6ca61ec0fac6608de7026baf6c76af9a7b867",
+    "doclingrag/rerank_coverage.py": "aed5a235cdf50564c2f6bf3fde59b5e7c312832fbb0174942aa281b4be341b6c",
+    "doclingrag/targets.py": "7cb0a6b18354a4cd53ee0c056cec036bc1c16bbad056909004f89003dc2a8788",
+    "doclingrag/transaction_facts.py": "493c7d71fe097c1d6b087f63c43584a2c53975b620f9a82af158d47ecb7250dd",
+    "models/e5/model.onnx": "8da4c9ba0ad59f58e8566839425d7fd6339d31414d0ce5cba2d7d0afb75dd8b6",
+    "models/e5/tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "models/rerank/model.onnx": "6c2513767fb63d008a4377bef7a7a3555433d9436342bb53e35a3a72ffc52d4b",
+    "models/rerank/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+    "requirements.txt": "a587a9994c225bc725ff7ecf63d6d05dae48daaf5372b04f5b89e944d6ab8a95"
+  },
+  "launchers": {
+    "retrieval/evidence.cmd": "2c4fa77f05dc1e2379704148a0bb6d8e1b22f7c650bf497ab4c48ac65100ab35",
+    "retrieval/run.py": "75d0a9cac57297cd34fd4d721149fcae1e3a87fb8f20f7067659e5ece2788dbc",
+    "retrieval/zh-top5-stable-recall/run.py": "1a4704b9e5ec60a1d10c896ac1c9899afe5e30ad68028987cf79fc82b18fbd2c"
+  },
+  "runtime": {
+    "path": "parsing/docling-cpu/runtime/python.exe",
+    "sha256": "081786173866d86cda1b06aa671848217fa0d635edb6dcd2218644466f4229cd"
+  },
+  "cpu_replay": {
+    "A": {
+      "questions_with_answers": 20,
+      "questions_without_answers": 20,
+      "recall_at_5": 0.975,
+      "false_returns": 19,
+      "quotes_found": 36,
+      "quotes_total": 37,
+      "version_lock_sha256": "b8bebbe8e0eac61be572cfeb13f3f6ccd836b96780b395709936dbe3c49bee91",
+      "data_lock_sha256": "d25555a8740df30789f4d991f23532deda5f3563227e4fc80bc0409ca9fa55dd"
+    },
+    "B": {
+      "questions_with_answers": 20,
+      "questions_without_answers": 20,
+      "recall_at_5": 1.0,
+      "false_returns": 20,
+      "quotes_found": 38,
+      "quotes_total": 38,
+      "version_lock_sha256": "757ee5c7eef5154beb2d9bffa0607d3c611b6c4fca6d42905836684eb30f506d",
+      "data_lock_sha256": "d355999022e424fdc571748d02156ad94a9e607c0955b19302805cf2452042b7"
+    }
+  }
+}

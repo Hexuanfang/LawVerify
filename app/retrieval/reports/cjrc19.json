@@ -1,0 +1,201 @@
+{
+  "passed": false,
+  "precision": 1.0,
+  "final_recall_at_k": 0.5714285714285714,
+  "k": 5,
+  "false_return_queries": 0,
+  "positive_hit_rate": 0.5714285714285714,
+  "negative_false_return_rate": 0.0,
+  "candidate_recall_at_40": 1.0,
+  "positive_queries": 14,
+  "negative_queries": 12,
+  "returned_fragments": 8,
+  "correct_fragments": 8,
+  "cases": [
+    {
+      "line": 1,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 2,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 3,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 4,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 5,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 6,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 7,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 8,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 9,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 10,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 11,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 12,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 13,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 14,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 15,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 16,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 17,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 18,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 19,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 20,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 21,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 22,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 23,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 24,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 25,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 26,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    }
+  ],
+  "fragments": 135,
+  "seconds": 4.235994499998924,
+  "index_bytes": 704512
+}

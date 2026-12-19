@@ -1,0 +1,9 @@
+{
+  "cold_seconds": 5.973680499999318,
+  "warm_median_ms": 178.22290000185603,
+  "warm_p95_ms": 212.71920000071987,
+  "peak_working_set_mib": 900.50390625,
+  "queries": 65,
+  "concurrency": 1,
+  "cpu": "Intel Core i9-13900HX"
+}

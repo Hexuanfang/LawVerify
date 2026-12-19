@@ -1,0 +1,34 @@
+{"query": "原告把保管费交给了谁？", "source": "dev-0101/裁判文书.docx", "relevant": [{"source": "dev-0101/裁判文书.docx", "quote": "向当天值班人员被告刘x1交付保管费"}], "category": "收款人"}
+{"query": "丢失车辆的去向？", "source": "dev-0101/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁支付了1500元评估费？", "source": "dev-0112/裁判文书.docx", "relevant": [{"source": "dev-0112/裁判文书.docx", "quote": "向原告史x0收取评估费1500元"}], "category": "付款人"}
+{"query": "原告的五羊牌摩托车购买时间是何时？", "source": "dev-0112/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁收取了费用？", "source": "dev-0144/裁判文书.docx", "relevant": [{"source": "dev-0144/裁判文书.docx", "quote": "当值保安周某甲收取了50元费用"}], "category": "收款人"}
+{"query": "原告车辆被谁盗取？", "source": "dev-0144/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告向谁发放的贷款？", "source": "dev-0404/裁判文书.docx", "relevant": [{"source": "dev-0404/裁判文书.docx", "quote": "被告向甲企业(以下简称甲企业)发放贷款25万元"}, {"source": "dev-0404/裁判文书.docx", "quote": "被告向甲企业发放贷款25万元"}], "category": "收款人"}
+{"query": "原告覃x0与彭x8有几个子女？", "source": "dev-0404/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "是谁赔偿了詹某、宋某的医疗费等费用？", "source": "dev-0549/裁判文书.docx", "relevant": [{"source": "dev-0549/裁判文书.docx", "quote": "被告人许某赔偿被害人詹某、宋某医药费"}], "category": "付款人"}
+{"query": "祝某、汪某庚两人在餐厅与人斗殴时是否受伤？", "source": "dev-0549/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "崔某将50000元现金交给了谁？", "source": "dev-0784/裁判文书.docx", "relevant": [{"source": "dev-0784/裁判文书.docx", "quote": "会计崔某于2012年8月10日将50000元现金交给了某农委会计白某"}], "category": "收款人"}
+{"query": "某农委设立的小金库用于？", "source": "dev-0784/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁向相关涉案单位和个人索要和收取相关的案件赞助费或感谢费？", "source": "dev-0786/裁判文书.docx", "relevant": [{"source": "dev-0786/裁判文书.docx", "quote": "某支队在办理经济犯罪案件过程中，向相关涉案单位和个人索要和收取相关的案件赞助费或感谢费"}], "category": "收款人"}
+{"query": "王某何时开始设立小金库？", "source": "dev-0786/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁对韦某某、肖某某的损失进行了赔付，取得上述人员的谅解？", "source": "dev-0935/裁判文书.docx", "relevant": [{"source": "dev-0935/裁判文书.docx", "quote": "被告人的近亲属对本案当事人韦某某、肖某某的损失进行了赔付"}], "category": "付款人"}
+{"query": "被告人的近亲属赔付了多少当事人的损失？", "source": "dev-0935/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "拆迁补偿款由谁领走？", "source": "test-0122/裁判文书.docx", "relevant": [{"source": "test-0122/裁判文书.docx", "quote": "所得拆迁赔偿款全部被崔x2、崔3领走"}], "category": "收款人"}
+{"query": "崔某甲年龄多大？", "source": "test-0122/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁支付了住院医疗费？", "source": "test-0304/裁判文书.docx", "relevant": [{"source": "test-0304/裁判文书.docx", "quote": "原告曹x0支付门诊及住院医疗费"}], "category": "付款人"}
+{"query": "双方当事人分别作了什么陈述？", "source": "test-0304/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "2015年6月12日上午谁给被告人李某某转了5000元？", "source": "test-0505/裁判文书.docx", "relevant": [{"source": "test-0505/裁判文书.docx", "quote": "2015年6月12日上午，被告人李某某收到郑某某妻子转来的5000元"}], "category": "付款人"}
+{"query": "被告等人何时到案的？", "source": "test-0505/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁赔偿了被害人高某的经济损失？", "source": "test-0512/裁判文书.docx", "relevant": [{"source": "test-0512/裁判文书.docx", "quote": "被告人马某丈夫赔偿了被害人高某因伤造成的经济损失"}], "category": "付款人"}
+{"query": "被告人马某丈夫赔偿了被害人高某多少损失？", "source": "test-0512/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "哪些人共同出资成立了某公司甲？", "source": "test-0544/裁判文书.docx", "relevant": [{"source": "test-0544/裁判文书.docx", "quote": "应某某、罗某桂、李某海、黄某清共同出资于2010年9月15日注册成立某公司甲"}], "category": "付款人"}
+{"query": "案发时间是何时？", "source": "test-0544/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "案发后，谁退赃了人民币？", "source": "test-0572/裁判文书.docx", "relevant": [{"source": "test-0572/裁判文书.docx", "quote": "被告人侯2某亲友退赃人民币6865元"}], "category": "付款人"}
+{"query": "声霸王麦克风价值多少？", "source": "test-0572/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人陈某某收取了哪些人共计48万某贿赂？", "source": "test-0726/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "案件后哪个被告人退还非法所得？", "source": "test-0826/裁判文书.docx", "relevant": [{"source": "test-0826/裁判文书.docx", "quote": "案发后，被告人陈某甲已退出非法所得"}], "category": "付款人"}
+{"query": "案发时间是何时？", "source": "test-0826/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人鲍某向谁发放34万某贷款？", "source": "test-0910/裁判文书.docx", "relevant": [{"source": "test-0910/裁判文书.docx", "quote": "向王某违法发放贷款共计人民币34万某"}, {"source": "test-0910/裁判文书.docx", "quote": "向金某某违法发放贷款共计人民币34万某"}], "category": "收款人"}
+{"query": "鲍某违法发放贷款的方式是？", "source": "test-0910/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谁为被告人胡某出资买密封件？", "source": "test-0924/裁判文书.docx", "relevant": [], "category": "无证据"}

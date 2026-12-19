@@ -1,0 +1,257 @@
+{
+  "passed": false,
+  "precision": 1.0,
+  "final_recall_at_k": 0.55,
+  "k": 5,
+  "false_return_queries": 0,
+  "positive_hit_rate": 0.55,
+  "negative_false_return_rate": 0.0,
+  "candidate_recall_at_40": 1.0,
+  "positive_queries": 20,
+  "negative_queries": 14,
+  "returned_fragments": 11,
+  "correct_fragments": 11,
+  "cases": [
+    {
+      "line": 1,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 2,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 3,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 4,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 5,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 6,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 7,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 8,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 9,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 10,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 11,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 12,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 13,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 14,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 15,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 16,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 17,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 18,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 19,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 20,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 21,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 22,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 23,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 24,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 25,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 26,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 27,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 28,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 29,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 30,
+      "expected_evidence": 0,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 0
+    },
+    {
+      "line": 31,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 32,
+      "expected_evidence": 1,
+      "returned": 0,
+      "correct": 0,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 33,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    },
+    {
+      "line": 34,
+      "expected_evidence": 1,
+      "returned": 1,
+      "correct": 1,
+      "candidate_evidence_found": 1
+    }
+  ],
+  "fragments": 174,
+  "seconds": 4.159552499997517,
+  "index_bytes": 819200
+}

@@ -1,0 +1,22 @@
+{"query": "谁垫付了生日所花的费用？", "source": "留出案01/裁判文书.docx", "relevant": [{"source": "留出案01/裁判文书.docx", "quote": "魏x2、熊4因生日垫付的部分"}], "category": "付款人"}
+{"query": "赌场的出资人是谁?", "source": "留出案02/裁判文书.docx", "relevant": [{"source": "留出案02/裁判文书.docx", "quote": "被告人孙某出资"}], "category": "付款人"}
+{"query": "贷款是发放在谁的账户？", "source": "留出案03/裁判文书.docx", "relevant": [{"source": "留出案03/裁判文书.docx", "quote": "44万某贷款打入彭某乌海银行卡中"}], "category": "收款人"}
+{"query": "余x10公积金已由谁领取？", "source": "留出案04/裁判文书.docx", "relevant": [{"source": "留出案04/裁判文书.docx", "quote": "余x10公积金23,480.14元已由李x1领取"}], "category": "收款人"}
+{"query": "谁对被害人的损失进行了赔偿？", "source": "留出案05/裁判文书.docx", "relevant": [{"source": "留出案05/裁判文书.docx", "quote": "被告人易某甲赔偿了易某乙、易某丙、易某己、易某丁经济损失"}], "category": "付款人"}
+{"query": "该笔款项由谁领取？", "source": "留出案06/裁判文书.docx", "relevant": [], "category": "收款人"}
+{"query": "是谁赔偿被害人张某乙的？", "source": "留出案07/裁判文书.docx", "relevant": [{"source": "留出案07/裁判文书.docx", "quote": "被告人吴某家属已代为赔偿被害人张某乙人民币1500元"}], "category": "付款人"}
+{"query": "以报销工资的名将从郧西县某公司处征收的港务费等规费16.8万某中的13.5万分给了谁？", "source": "留出案08/裁判文书.docx", "relevant": [{"source": "留出案08/裁判文书.docx", "quote": "港务费等规费16.8万某中的13.5万某集体私分给单位职工"}], "category": "收款人"}
+{"query": "谁将8.3万1某现金退还给了倪某甲的妻子李某甲？", "source": "留出案09/裁判文书.docx", "relevant": [{"source": "留出案09/裁判文书.docx", "quote": "被告人张2某将8.3万1某现金退还给了倪某甲的妻子李某甲"}], "category": "付款人"}
+{"query": "梁x10去世后由谁收取租金？", "source": "留出案10/裁判文书.docx", "relevant": [{"source": "留出案10/裁判文书.docx", "quote": "梁x10亡故之后的租金,由梁8、薛x4共同收取"}], "category": "收款人"}
+{"query": "谁出资2000万元为吕某注册了由其任法定代表人的“锐嘉公司”？", "source": "留出案11/裁判文书.docx", "relevant": [{"source": "留出案11/裁判文书.docx", "quote": "由孙某出资2000万元为其注册了"}], "category": "付款人"}
+{"query": "30万专项资金被转到何人账户上？", "source": "留出案12/裁判文书.docx", "relevant": [{"source": "留出案12/裁判文书.docx", "quote": "将30万某转到戊纸业公司总经理李某2个人账户"}], "category": "收款人"}
+{"query": "李某某赔偿了黄某某医疗费？", "source": "留出案13/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "原告？于何时支付给第三人20万元？", "source": "留出案14/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "道路客运承运人责任保险累计赔偿限额是多少？", "source": "留出案15/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "案发后被告人是否对被害人进行赔偿？", "source": "留出案16/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告曲x3应偿还贷款本息多少？", "source": "留出案17/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人对被害人赔偿了多少？", "source": "留出案18/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "被告人褚某某等人是否有赔偿其因破坏水渠造成的损失？", "source": "留出案19/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "陈x7的借款由谁偿还？", "source": "留出案20/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "谭x3偿还了多少贷款？", "source": "留出案21/裁判文书.docx", "relevant": [], "category": "无证据"}
+{"query": "许某医药费谁来支付？", "source": "留出案22/裁判文书.docx", "relevant": [], "category": "无证据"}

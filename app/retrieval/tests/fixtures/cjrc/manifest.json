@@ -1,0 +1,39 @@
+{
+  "encoder_fingerprint": "c5ac08973a50dca8130461757b73510048cf62b15950b986d555d8372442f3cb",
+  "documents_archive_sha256": "ec22ffc423fce28446d7832ed65d0e9342dbf9752431403d6c3f1ea19bff02c9",
+  "court_dataset_sha256": "d577b4ef56b996dff43ab3605a4331801c12679dbec44c044837fbe27daafcae",
+  "groups": {
+    "v17": {
+      "questions": 34,
+      "source_documents": 18,
+      "archive_index_sha256": "4cb222a9e7d6ead65f1af9a18eb90f2be344fc4d189fd7534c50d31e8817f1f4",
+      "archive_gold_sha256": "d8844f5af1ac4077d3f9c12ec0f5040b32b048ec9219f2db313acf66ea91b01b",
+      "index_sha256": "b06301b5221236fad7fe0426448fe08ec98b9836cc33c432ab4a68b48b8bf7ed",
+      "dataset_sha256": "772171dcd8f85f68e90291ab8a10e0c771e2d7151823525170688445a59a6f9a"
+    },
+    "v18": {
+      "questions": 34,
+      "source_documents": 32,
+      "archive_index_sha256": "76251f3af1e38c013b6fa47bba068aeec79887c89ca044729ea381f59df8de1c",
+      "archive_gold_sha256": "04e68c8acbec275c9b0d3308732a11d19416163ea962a158591f87a1f18046de",
+      "index_sha256": "c7045fbb46130bcc58b34a8d9284459e3ce579293e51866058e5a80a4ad1622a",
+      "dataset_sha256": "9668eb6c1584d9ab326dff68edd7c53d53087f8363381badad835064e070fa34"
+    },
+    "v19": {
+      "questions": 26,
+      "source_documents": 26,
+      "archive_index_sha256": "29ce7f1d0e851904dfd1654f72ef2b425d6c1a43b5d5dc43632a188aae37739d",
+      "archive_gold_sha256": "0dcffc6846cd8af8f6fae83a6a04e8eeab6de05eb1483a184d32d8c30d95d70f",
+      "index_sha256": "df8229403f8f31c3e69614414f7240bbc37f97a17c0ca82320c76911e7bb1e1e",
+      "dataset_sha256": "4c83b0f839e33181b93048e80ae0a6789f1ec041b516babdb1d3ff9302725734"
+    },
+    "v19-holdout": {
+      "questions": 22,
+      "source_documents": 22,
+      "archive_index_sha256": "4b03b920db17890b150ea689bd7951140545589052351c47781b52902fed23fc",
+      "archive_gold_sha256": "cffbeaebb34b5eff34fc006c0b1d4574d889b206ab4a410bff48958a5fe3941c",
+      "index_sha256": "f799b9b36c9022d4a9da706ac8da32770110757901a9e49493db89dc89787c56",
+      "dataset_sha256": "3520a0c9527e081000731dc6d5e75e3f7fdb30d92653e23edb1adeb2f2a1ec7c"
+    }
+  }
+}

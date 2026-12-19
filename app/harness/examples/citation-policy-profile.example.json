@@ -1,0 +1,19 @@
+{
+  "citation_policy": {
+    "approved": true,
+    "snapshot_rule_version": "requirements-v1",
+    "sources": {
+      "测试条例": {
+        "kind": "ADMIN_REGULATION",
+        "issuer": "合成示例机关",
+        "url": "https://example.invalid/source"
+      },
+      "(2024)京01民终123号": {
+        "kind": "TYPICAL_CASE",
+        "url": "https://example.invalid/case"
+      }
+    },
+    "reviews": [],
+    "conflicts": []
+  }
+}

@@ -1,0 +1,763 @@
+{
+  "/healthz": {
+    "summary": "服务探活",
+    "response": {
+      "status": "ok"
+    }
+  },
+  "/v2/verify": {
+    "summary": "统一核验文书片段",
+    "description": "按案件轨道和程序阶段核对文书及证据，自动补检并核对引用的法条、案例。启用经评审的案卷援引规则时，单片段与批量元素各自可返回 legal_references.citation_policy。示例响应来自合成模型和法源回包。",
+    "direction_request": {
+      "schema_version": 2,
+      "track": "litigation",
+      "stage": "first_instance",
+      "snapshot": {
+        "case_id": "synthetic-payment",
+        "snapshot_id": "payment-demo",
+        "document_version": "draft-v1",
+        "parse_version": "parse-v1",
+        "rule_version": "requirements-v1"
+      },
+      "fragment": "甲于5月10日向乙支付50万元。",
+      "initial_evidence": [
+        {
+          "evidence_id": "receipt-1"
+        }
+      ],
+      "review_check_ids": [
+        "payment"
+      ]
+    },
+    "direction_response": {
+      "schema_version": 2,
+      "model_id": "qwen3.8-flash",
+      "procedure": {
+        "track": "litigation",
+        "stage": "first_instance"
+      },
+      "snapshot": {
+        "case_id": "synthetic-payment",
+        "snapshot_id": "payment-demo",
+        "document_version": "draft-v1",
+        "parse_version": "parse-v1",
+        "rule_version": "requirements-v1"
+      },
+      "event_date": null,
+      "run_id": "synthetic-reviewed-payment",
+      "conclusion": {
+        "status": "ALL_CHECKED_SUPPORTED",
+        "claim_counts": {},
+        "legal_reference_count": 0
+      },
+      "evidence": {
+        "run_status": "COMPLETE",
+        "summary": {
+          "status": "NO_CLAIMS",
+          "counts": {},
+          "incomplete": 0
+        },
+        "claims": [],
+        "excluded_spans": [],
+        "unprocessed_spans": [],
+        "issues": []
+      },
+      "legal_references": {
+        "status": "COMPLETE",
+        "items": [],
+        "issues": []
+      },
+      "review": {
+        "status": "COMPLETE",
+        "checks": [
+          {
+            "check_id": "payment",
+            "anchors": [
+              {
+                "utf16": {
+                  "start": 0,
+                  "end": 16,
+                  "unit": "utf16",
+                  "quote": "甲于5月10日向乙支付50万元。"
+                },
+                "codepoints": {
+                  "start": 0,
+                  "end": 16,
+                  "unit": "unicode_codepoint",
+                  "quote": "甲于5月10日向乙支付50万元。"
+                },
+                "fragment": {
+                  "start": 0,
+                  "end": 16,
+                  "unit": "unicode_codepoint",
+                  "quote": "甲于5月10日向乙支付50万元。"
+                }
+              }
+            ],
+            "sources": [
+              {
+                "requirement_id": "receipt",
+                "necessary": true,
+                "purpose": "核对实际付款",
+                "source_state": "resolved",
+                "search_status": "NOT_NEEDED",
+                "error": null,
+                "verdict": "SUPPORTED",
+                "assessment_complete": true,
+                "reason": "按给定材料比对。",
+                "missing": [],
+                "references": [
+                  {
+                    "evidence_id": "receipt-1",
+                    "document_id": "bank-001",
+                    "document_version": "v1",
+                    "locator": {
+                      "line_start": 1,
+                      "line_end": 1
+                    },
+                    "start": 0,
+                    "end": 23,
+                    "quote": "银行回单记载：甲于5月10日向乙支付50万元。",
+                    "relation": "SUPPORT",
+                    "reason": "按合成凭证核对。"
+                  }
+                ],
+                "evaluated_evidence_ids": [
+                  "receipt-1"
+                ],
+                "scope": {
+                  "case_id": "synthetic-payment",
+                  "period": null,
+                  "document_id": null,
+                  "document_version": null,
+                  "kinds": [
+                    "银行回单"
+                  ],
+                  "subject": "甲",
+                  "matter": "",
+                  "account": "",
+                  "channel": ""
+                }
+              }
+            ],
+            "all_necessary_supported": true,
+            "issue_id": "payment-issue"
+          }
+        ],
+        "issues": [
+          {
+            "issue_id": "payment-issue",
+            "title": "付款事实",
+            "check_ids": [
+              "payment"
+            ],
+            "facts": {
+              "amount": {
+                "fact_id": "amount",
+                "check_id": "payment",
+                "status": "VERIFIED",
+                "value": "50万元",
+                "anchors": [
+                  {
+                    "utf16": {
+                      "start": 0,
+                      "end": 16,
+                      "unit": "utf16",
+                      "quote": "甲于5月10日向乙支付50万元。"
+                    },
+                    "codepoints": {
+                      "start": 0,
+                      "end": 16,
+                      "unit": "unicode_codepoint",
+                      "quote": "甲于5月10日向乙支付50万元。"
+                    },
+                    "fragment": {
+                      "start": 0,
+                      "end": 16,
+                      "unit": "unicode_codepoint",
+                      "quote": "甲于5月10日向乙支付50万元。"
+                    }
+                  }
+                ]
+              }
+            },
+            "citation_ids": [],
+            "citation_display_order": []
+          }
+        ],
+        "diagnostics": [],
+        "coverage": {
+          "facts": {
+            "status": "COMPLETE",
+            "reviewed_checks": 1
+          },
+          "statutes": {
+            "status": "NOT_REQUESTED",
+            "explicit_references": 0
+          },
+          "reasoning": {
+            "status": "NOT_REQUESTED"
+          },
+          "cases": {
+            "status": "NOT_REQUESTED",
+            "explicit_reference_status": "NOT_REQUESTED",
+            "explicit_references": 0
+          }
+        }
+      }
+    },
+    "citation_policy_example": {
+      "rule_version": "requirements-v1",
+      "status": "COMPLETE",
+      "items": [
+        {
+          "citation_id": "legal-1",
+          "category": "ADMIN_REGULATION",
+          "role": "BASIS_ELIGIBLE",
+          "status": "COMPLETE",
+          "temporal": {"status": "WITHIN_DOCUMENTED_WINDOW"},
+          "reasons": [],
+          "asserted_usage": "UNSPECIFIED",
+          "classification_url": "https://example.invalid/source"
+        },
+        {
+          "citation_id": "legal-2",
+          "category": "TYPICAL_CASE",
+          "role": "REASONING_ONLY",
+          "status": "COMPLETE",
+          "temporal": {"status": "NOT_APPLICABLE"},
+          "reasons": [],
+          "asserted_usage": "UNSPECIFIED",
+          "classification_url": "https://example.invalid/case"
+        }
+      ],
+      "conflicts": [],
+      "display_order": ["legal-1", "legal-2"]
+    },
+    "request": {
+      "schema_version": 2,
+      "fragment": "甲于5月10日向乙支付50万元，并引用《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。合同A货款已付清，并引用（2024）京01民终123号裁判主文：“驳回甲的请求。”。",
+      "initial_evidence": [
+        {
+          "evidence_id": "receipt-1"
+        }
+      ],
+      "track": "litigation",
+      "stage": "second_instance",
+      "snapshot": {
+        "case_id": "synthetic-payment",
+        "snapshot_id": "payment-demo",
+        "document_version": "draft-v1",
+        "parse_version": "parse-v1",
+        "rule_version": "requirements-v1"
+      },
+      "event_date": "2019-06-01"
+    },
+    "response": {
+      "schema_version": 2,
+      "run_id": "example-verification-run",
+      "model_id": "qwen3.8-flash",
+      "procedure": {
+        "track": "litigation",
+        "stage": "second_instance"
+      },
+      "snapshot": {
+        "case_id": "synthetic-payment",
+        "snapshot_id": "payment-demo",
+        "document_version": "draft-v1",
+        "parse_version": "parse-v1",
+        "rule_version": "requirements-v1"
+      },
+      "event_date": "2019-06-01",
+      "conclusion": {
+        "status": "ALL_CHECKED_SUPPORTED",
+        "claim_counts": {
+          "SUPPORTED": 2
+        },
+        "legal_reference_count": 2
+      },
+      "evidence": {
+        "run_status": "COMPLETE",
+        "summary": {
+          "status": "ALL_SUPPORTED",
+          "counts": {
+            "SUPPORTED": 2
+          },
+          "incomplete": 0
+        },
+        "claims": [
+          {
+            "claim_id": "c1",
+            "start": 0,
+            "end": 15,
+            "quote": "甲于5月10日向乙支付50万元",
+            "statement": "甲于5月10日向乙支付50万元",
+            "verdict": "SUPPORTED",
+            "references": [
+              {
+                "evidence_id": "receipt-1",
+                "document_id": "bank-001",
+                "document_version": "v1",
+                "locator": {
+                  "line_start": 1,
+                  "line_end": 1
+                },
+                "start": 0,
+                "end": 23,
+                "quote": "银行回单记载：甲于5月10日向乙支付50万元。",
+                "relation": "SUPPORT",
+                "reason": "原文与主张直接相关。"
+              }
+            ],
+            "missing": [],
+            "reason": "按原文核对。",
+            "assessment_complete": true,
+            "search_status": "NOT_NEEDED"
+          },
+          {
+            "claim_id": "c2",
+            "start": 51,
+            "end": 59,
+            "quote": "合同A货款已付清",
+            "statement": "合同A货款已付清",
+            "verdict": "SUPPORTED",
+            "references": [
+              {
+                "evidence_id": "ledger-new",
+                "document_id": "ledger-001",
+                "document_version": "v1",
+                "locator": {
+                  "page": 1
+                },
+                "start": 0,
+                "end": 11,
+                "quote": "甲与乙的合同A已结清。",
+                "relation": "SUPPORT",
+                "reason": "原文与主张直接相关。"
+              }
+            ],
+            "missing": [],
+            "reason": "按原文核对。",
+            "assessment_complete": true,
+            "search_status": "OK_WITH_NEW"
+          }
+        ],
+        "excluded_spans": [
+          {
+            "start": 15,
+            "end": 51,
+            "quote": "，并引用《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。",
+            "reason": "引证文字"
+          },
+          {
+            "start": 59,
+            "end": 93,
+            "quote": "，并引用（2024）京01民终123号裁判主文：“驳回甲的请求。”。",
+            "reason": "引证文字"
+          }
+        ],
+        "unprocessed_spans": [],
+        "issues": []
+      },
+      "legal_references": {
+        "status": "COMPLETE",
+        "items": [
+          {
+            "citation_id": "legal-1",
+            "kind": "statute",
+            "identity": {
+              "name": "测试条例",
+              "provision": "第十二条"
+            },
+            "anchor": {
+              "start": 19,
+              "end": 50,
+              "quote": "《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”"
+            },
+            "claim_ids": [
+              "c1"
+            ],
+            "link_basis": "SAME_SENTENCE",
+            "status": "SOURCE_LINKED",
+            "verification": {
+              "source_status": "LOCATED",
+              "law_id": "cited-law",
+              "name": "测试条例",
+              "provision": "第十二条",
+              "source": {
+                "authority": "合成来源",
+                "url": "https://example.invalid/source",
+                "version": "sample-old",
+                "provider": "pkulaw",
+                "source_id": "example-statute",
+                "locator": "第十二条第一款",
+                "effective_from": "2010-01-01",
+                "effective_until": "2021-01-01"
+              },
+              "citation": {
+                "status": "VERIFIED_QUOTE",
+                "spans": [
+                  {
+                    "start": 0,
+                    "end": 16,
+                    "quote": "本款适用甲项，但是特定例外除外。",
+                    "unit": "unicode_codepoint"
+                  }
+                ]
+              },
+              "temporal_status": "WITHIN_DOCUMENTED_WINDOW",
+              "providers": [
+                {
+                  "provider": "pkulaw",
+                  "status": "LOCATED"
+                }
+              ]
+            }
+          },
+          {
+            "citation_id": "legal-2",
+            "kind": "case",
+            "identity": {
+              "case_number": "(2024)京01民终123号"
+            },
+            "anchor": {
+              "start": 63,
+              "end": 92,
+              "quote": "（2024）京01民终123号裁判主文：“驳回甲的请求。”"
+            },
+            "claim_ids": [
+              "c2"
+            ],
+            "link_basis": "SAME_SENTENCE",
+            "status": "SOURCE_LINKED",
+            "verification": {
+              "source_type": "EXTERNAL_CASE",
+              "source_status": "LOCATED",
+              "case_number": "(2024)京01民终123号",
+              "providers": [
+                {
+                  "provider": "yuandian",
+                  "status": "LOCATED"
+                }
+              ],
+              "court": "合成法院",
+              "case_status": "fixture",
+              "source": {
+                "authority": "合成详情",
+                "url": "https://example.invalid/case",
+                "version": "v1",
+                "provider": "yuandian",
+                "source_id": "example-case",
+                "locator": "主文第一项"
+              },
+              "part": "disposition",
+              "citation": {
+                "status": "VERIFIED_QUOTE",
+                "spans": [
+                  {
+                    "start": 0,
+                    "end": 7,
+                    "quote": "驳回甲的请求。",
+                    "unit": "unicode_codepoint"
+                  }
+                ]
+              },
+              "comparability": "NOT_ASSESSED"
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    "batch_request": {
+      "schema_version": 2,
+      "track": "litigation",
+      "stage": "first_instance",
+      "snapshot": {
+        "case_id": "synthetic-payment",
+        "snapshot_id": "payment-demo",
+        "document_version": "draft-v1",
+        "parse_version": "parse-v1",
+        "rule_version": "requirements-v1"
+      },
+      "items": [
+        {
+          "fragment_id": "first",
+          "fragment": "甲于5月10日向乙支付50万元《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。",
+          "initial_evidence": [
+            {
+              "evidence_id": "receipt-1"
+            }
+          ]
+        },
+        {
+          "fragment_id": "second",
+          "fragment": "合同A货款已付清《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。",
+          "initial_evidence": []
+        }
+      ]
+    },
+    "batch_response": {
+      "schema_version": 2,
+      "run_id": "example-batch-run",
+      "model_id": "qwen3.8-flash",
+      "procedure": {
+        "track": "litigation",
+        "stage": "first_instance"
+      },
+      "snapshot": {
+        "case_id": "synthetic-payment",
+        "snapshot_id": "payment-demo",
+        "document_version": "draft-v1",
+        "parse_version": "parse-v1",
+        "rule_version": "requirements-v1"
+      },
+      "event_date": null,
+      "summary": {
+        "total": 2,
+        "counts": {
+          "ALL_CHECKED_SUPPORTED": 2
+        }
+      },
+      "items": [
+        {
+          "fragment_id": "first",
+          "run_id": "example-batch-item-1",
+          "conclusion": {
+            "status": "ALL_CHECKED_SUPPORTED",
+            "claim_counts": {
+              "SUPPORTED": 1
+            },
+            "legal_reference_count": 1
+          },
+          "evidence": {
+            "run_status": "COMPLETE",
+            "summary": {
+              "status": "ALL_SUPPORTED",
+              "counts": {
+                "SUPPORTED": 1
+              },
+              "incomplete": 0
+            },
+            "claims": [
+              {
+                "claim_id": "c1",
+                "start": 0,
+                "end": 15,
+                "quote": "甲于5月10日向乙支付50万元",
+                "statement": "甲于5月10日向乙支付50万元",
+                "verdict": "SUPPORTED",
+                "references": [
+                  {
+                    "evidence_id": "receipt-1",
+                    "document_id": "bank-001",
+                    "document_version": "v1",
+                    "locator": {
+                      "line_start": 1,
+                      "line_end": 1
+                    },
+                    "start": 0,
+                    "end": 23,
+                    "quote": "银行回单记载：甲于5月10日向乙支付50万元。",
+                    "relation": "SUPPORT",
+                    "reason": "同一笔付款。"
+                  }
+                ],
+                "missing": [],
+                "reason": "核对合成银行回单。",
+                "assessment_complete": true,
+                "search_status": "NOT_NEEDED"
+              }
+            ],
+            "excluded_spans": [
+              {
+                "start": 15,
+                "end": 47,
+                "quote": "《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。",
+                "reason": "法律引证"
+              }
+            ],
+            "unprocessed_spans": [],
+            "issues": []
+          },
+          "legal_references": {
+            "status": "COMPLETE",
+            "items": [
+              {
+                "citation_id": "legal-1",
+                "kind": "statute",
+                "identity": {
+                  "name": "测试条例",
+                  "provision": "第十二条"
+                },
+                "anchor": {
+                  "start": 15,
+                  "end": 46,
+                  "quote": "《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”"
+                },
+                "status": "SOURCE_LINKED",
+                "verification": {
+                  "source_status": "LOCATED",
+                  "law_id": "cited-law",
+                  "name": "测试条例",
+                  "provision": "第十二条",
+                  "source": {
+                    "authority": "合成来源",
+                    "url": "https://example.invalid/source",
+                    "version": "sample-old",
+                    "provider": "pkulaw",
+                    "source_id": "example-statute",
+                    "locator": "第十二条第一款",
+                    "effective_from": "2010-01-01",
+                    "effective_until": "2021-01-01"
+                  },
+                  "citation": {
+                    "status": "VERIFIED_QUOTE",
+                    "spans": [
+                      {
+                        "start": 0,
+                        "end": 16,
+                        "quote": "本款适用甲项，但是特定例外除外。",
+                        "unit": "unicode_codepoint"
+                      }
+                    ]
+                  },
+                  "temporal_status": "EVENT_DATE_UNKNOWN",
+                  "providers": [
+                    {
+                      "provider": "pkulaw",
+                      "status": "LOCATED"
+                    }
+                  ]
+                },
+                "claim_ids": [
+                  "c1"
+                ],
+                "link_basis": "SAME_SENTENCE"
+              }
+            ],
+            "issues": []
+          }
+        },
+        {
+          "fragment_id": "second",
+          "run_id": "example-batch-item-2",
+          "conclusion": {
+            "status": "ALL_CHECKED_SUPPORTED",
+            "claim_counts": {
+              "SUPPORTED": 1
+            },
+            "legal_reference_count": 1
+          },
+          "evidence": {
+            "run_status": "COMPLETE",
+            "summary": {
+              "status": "ALL_SUPPORTED",
+              "counts": {
+                "SUPPORTED": 1
+              },
+              "incomplete": 0
+            },
+            "claims": [
+              {
+                "claim_id": "c1",
+                "start": 0,
+                "end": 8,
+                "quote": "合同A货款已付清",
+                "statement": "合同A货款已付清",
+                "verdict": "SUPPORTED",
+                "references": [
+                  {
+                    "evidence_id": "ledger-new",
+                    "document_id": "ledger-001",
+                    "document_version": "v1",
+                    "locator": {
+                      "page": 1
+                    },
+                    "start": 0,
+                    "end": 11,
+                    "quote": "甲与乙的合同A已结清。",
+                    "relation": "SUPPORT",
+                    "reason": "同一笔付款。"
+                  }
+                ],
+                "missing": [],
+                "reason": "核对合成银行回单。",
+                "assessment_complete": true,
+                "search_status": "OK_WITH_NEW"
+              }
+            ],
+            "excluded_spans": [
+              {
+                "start": 8,
+                "end": 40,
+                "quote": "《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。",
+                "reason": "法律引证"
+              }
+            ],
+            "unprocessed_spans": [],
+            "issues": []
+          },
+          "legal_references": {
+            "status": "COMPLETE",
+            "items": [
+              {
+                "citation_id": "legal-1",
+                "kind": "statute",
+                "identity": {
+                  "name": "测试条例",
+                  "provision": "第十二条"
+                },
+                "anchor": {
+                  "start": 8,
+                  "end": 39,
+                  "quote": "《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”"
+                },
+                "status": "SOURCE_LINKED",
+                "verification": {
+                  "source_status": "LOCATED",
+                  "law_id": "cited-law",
+                  "name": "测试条例",
+                  "provision": "第十二条",
+                  "source": {
+                    "authority": "合成来源",
+                    "url": "https://example.invalid/source",
+                    "version": "sample-old",
+                    "provider": "pkulaw",
+                    "source_id": "example-statute",
+                    "locator": "第十二条第一款",
+                    "effective_from": "2010-01-01",
+                    "effective_until": "2021-01-01"
+                  },
+                  "citation": {
+                    "status": "VERIFIED_QUOTE",
+                    "spans": [
+                      {
+                        "start": 0,
+                        "end": 16,
+                        "quote": "本款适用甲项，但是特定例外除外。",
+                        "unit": "unicode_codepoint"
+                      }
+                    ]
+                  },
+                  "temporal_status": "EVENT_DATE_UNKNOWN",
+                  "providers": [
+                    {
+                      "provider": "pkulaw",
+                      "status": "LOCATED"
+                    }
+                  ]
+                },
+                "claim_ids": [
+                  "c1"
+                ],
+                "link_basis": "SAME_SENTENCE"
+              }
+            ],
+            "issues": []
+          }
+        }
+      ]
+    }
+  }
+}

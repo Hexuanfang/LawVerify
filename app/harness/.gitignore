@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+/config.toml
+/case.catalog.json
+/.env
+/.work/

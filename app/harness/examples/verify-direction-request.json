@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "track": "litigation",
+  "stage": "first_instance",
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "fragment": "甲于5月10日向乙支付50万元。",
+  "initial_evidence": [
+    {
+      "evidence_id": "receipt-1"
+    }
+  ],
+  "review_check_ids": [
+    "payment"
+  ]
+}

@@ -1,0 +1,97 @@
+<svg class="flow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 776" role="img" aria-labelledby="fact-flow-title fact-flow-desc">
+    <title id="fact-flow-title">事实核验、补检与 Qwen 复判</title>
+    <desc id="fact-flow-desc">先执行独立的模型外发许可。支持合并的模型对带证据的单片段合并拆解与首判，批量也使用合并首判。对不足的主张发起一轮本地补检，版本及来源证明校验后，有新证据才进入复判。</desc>
+    <style>
+svg{font-family:"Segoe UI","Microsoft YaHei","Noto Sans CJK SC","PingFang SC",sans-serif}
+.box-title{text-anchor:middle;font-size:16.2px;font-weight:700}
+.box-detail{text-anchor:middle;font-size:13px;fill:#314b62}
+.edge-label{font-size:12.6px;font-weight:700;fill:#4b6076;paint-order:stroke;stroke:#fbfcfe;stroke-width:4px;stroke-linejoin:round}
+</style>
+    <defs><marker id="fact-flow-arrow" markerWidth="7" markerHeight="7" refX="6.3" refY="3.5" orient="auto">
+    <path d="M0 0 L7 3.5 L0 7 Z" fill="#64788d"/></marker></defs>
+    <rect width="1080" height="776" rx="18" fill="#fbfcfe" />
+    <path d="M724 53 H794" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#fact-flow-arrow)"/>
+    <path d="M540 86 V106 H200 V128" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M540 86 V128" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M705 178 H745" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#fact-flow-arrow)"/>
+    <path d="M200 228 V250 H540 V272" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M540 228 V272" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M895 228 V250 H540" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M365 306 H170 V389" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M540 340 V389" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M540 461 V500" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M715 544 H790" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#fact-flow-arrow)"/>
+    <path d="M365 544 H180 V634" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M540 588 V634" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M715 678 H775" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M917 588 V634" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#fact-flow-arrow)"/>
+    <path d="M170 461 V478 H22 V741 H912 V722" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <path d="M178 722 V741 H912 V722" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#fact-flow-arrow)"/>
+    <g data-node="允许向模型发送核验材料？">
+    <rect x="356" y="20" width="368" height="66" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="48" fill="#694403" class="box-title">允许向模型发送核验材料？</text>
+    <text x="540" y="69" class="box-detail">读取 case.allow_model_transfer</text></g>
+    <g data-node="关闭时事实线未完成">
+    <rect x="794" y="20" width="252" height="66" rx="12" fill="#fbeeed" stroke="#c27b75" stroke-width="1.3"/>
+    <text x="920" y="48" fill="#803b3a" class="box-title">关闭时事实线未完成</text>
+    <text x="920" y="69" class="box-detail">MODEL_TRANSFER_NOT_ALLOWED</text></g>
+    <g data-node="单片段首轮">
+    <rect x="35" y="128" width="330" height="100" rx="12" fill="#eaf2ff" stroke="#6689cb" stroke-width="1.3"/>
+    <text x="200" y="163" fill="#214884" class="box-title">单片段首轮</text>
+    <text x="200" y="184" class="box-detail">Qwen 拆解主张并核对原文锚点</text>
+    <text x="200" y="204" class="box-detail">带首轮证据时可合并拆解和首判</text></g>
+    <g data-node="批量首轮">
+    <rect x="375" y="128" width="330" height="100" rx="12" fill="#eaf2ff" stroke="#6689cb" stroke-width="1.3"/>
+    <text x="540" y="163" fill="#214884" class="box-title">批量首轮</text>
+    <text x="540" y="184" class="box-detail">batch_initial 一次合并拆解与首判</text>
+    <text x="540" y="204" class="box-detail">保留片段、段内主张和证据各自标识</text></g>
+    <g data-node="批内局部补做最多一次">
+    <rect x="745" y="128" width="300" height="100" rx="12" fill="#f3f5f8" stroke="#8c9caf" stroke-width="1.3"/>
+    <text x="895" y="163" fill="#33465a" class="box-title">批内局部补做最多一次</text>
+    <text x="895" y="184" class="box-detail">只处理可修复响应问题的片段</text>
+    <text x="895" y="204" class="box-detail">已确认有反证的片段保留原首判</text></g>
+    <g data-node="主张已充分覆盖且评估完整？">
+    <rect x="365" y="272" width="350" height="68" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="301" fill="#694403" class="box-title">主张已充分覆盖且评估完整？</text>
+    <text x="540" y="322" class="box-detail">模型给出的引文、位置、关系经程序校验</text></g>
+    <g data-node="沿用已有证据关系">
+    <rect x="35" y="389" width="270" height="72" rx="12" fill="#e5f5ef" stroke="#57a390" stroke-width="1.3"/>
+    <text x="170" y="420" fill="#155849" class="box-title">沿用已有证据关系</text>
+    <text x="170" y="441" class="box-detail">这条主张无需补检</text></g>
+    <g data-node="为其余主张做一轮本地补检">
+    <rect x="365" y="389" width="350" height="72" rx="12" fill="#eaf2ff" stroke="#6689cb" stroke-width="1.3"/>
+    <text x="540" y="420" fill="#214884" class="box-title">为其余主张做一轮本地补检</text>
+    <text x="540" y="441" class="box-detail">主张原句及程序检索词 · top_k = 3</text></g>
+    <g data-node="补检失败">
+    <rect x="790" y="500" width="255" height="88" rx="12" fill="#fbeeed" stroke="#c27b75" stroke-width="1.3"/>
+    <text x="917.5" y="529" fill="#803b3a" class="box-title">补检失败</text>
+    <text x="917.5" y="550" class="box-detail">例如缺索引代次、材料旧版本、跨案</text>
+    <text x="917.5" y="570" class="box-detail">保留已有关系，记录失败原因</text></g>
+    <g data-node="版本、来源证明与去重检查">
+    <rect x="365" y="500" width="350" height="88" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="529" fill="#694403" class="box-title">版本、来源证明与去重检查</text>
+    <text x="540" y="550" class="box-detail">案卷 / 快照 / 索引代次及材料身份</text>
+    <text x="540" y="570" class="box-detail">候选须有授权路径、版本、原文和定位</text></g>
+    <g data-node="有效回包但没有新证据">
+    <rect x="35" y="634" width="286" height="88" rx="12" fill="#f3f5f8" stroke="#8c9caf" stroke-width="1.3"/>
+    <text x="178" y="663" fill="#33465a" class="box-title">有效回包但没有新证据</text>
+    <text x="178" y="684" class="box-detail">已评估且仍无依据时可给 NOT_FOUND</text>
+    <text x="178" y="704" class="box-detail">部分支持、反证等已有关系继续保留</text></g>
+    <g data-node="合并旧证据和可信新证据后复判">
+    <rect x="365" y="634" width="350" height="88" rx="12" fill="#eaf2ff" stroke="#6689cb" stroke-width="1.3"/>
+    <text x="540" y="663" fill="#214884" class="box-title">合并旧证据和可信新证据后复判</text>
+    <text x="540" y="684" class="box-detail">可明确区分独立付款时只复判受影响项</text>
+    <text x="540" y="704" class="box-detail">有新增的批内项合并到 batch_reassess</text></g>
+    <g data-node="产出证据分支结果">
+    <rect x="775" y="634" width="270" height="88" rx="12" fill="#e5f5ef" stroke="#57a390" stroke-width="1.3"/>
+    <text x="910" y="663" fill="#155849" class="box-title">产出证据分支结果</text>
+    <text x="910" y="684" class="box-detail">逐主张依据、反证、缺口与定位</text>
+    <text x="910" y="704" class="box-detail">记录未评估范围及失败原因</text></g>
+    <text x="728" y="46" text-anchor="start" class="edge-label">禁止</text>
+    <text x="547" y="102" text-anchor="start" class="edge-label">允许</text>
+    <text x="177" y="325" text-anchor="start" class="edge-label">是</text>
+    <text x="547" y="365" text-anchor="start" class="edge-label">否</text>
+    <text x="726" y="536" text-anchor="start" class="edge-label">失败</text>
+    <text x="189" y="534" text-anchor="start" class="edge-label">合规但无新增</text>
+    <text x="547" y="614" text-anchor="start" class="edge-label">有可信新增</text>
+  </svg>

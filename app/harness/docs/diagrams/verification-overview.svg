@@ -1,0 +1,71 @@
+<svg class="flow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 685" role="img" aria-labelledby="overview-title overview-desc">
+    <title id="overview-title">Harness 从请求到结论的总流程</title>
+    <desc id="overview-desc">上游提交授权片段和首轮证据。FastAPI 鉴权，然后校验程序、快照和证据。符合复算规则的直接计算，普通片段并行处理事实和法源，两线汇合后返回。</desc>
+    <style>
+svg{font-family:"Segoe UI","Microsoft YaHei","Noto Sans CJK SC","PingFang SC",sans-serif}
+.box-title{text-anchor:middle;font-size:16.2px;font-weight:700}
+.box-detail{text-anchor:middle;font-size:13px;fill:#314b62}
+.edge-label{font-size:12.6px;font-weight:700;fill:#4b6076;paint-order:stroke;stroke:#fbfcfe;stroke-width:4px;stroke-linejoin:round}
+</style>
+    <defs><marker id="overview-arrow" markerWidth="7" markerHeight="7" refX="6.3" refY="3.5" orient="auto">
+    <path d="M0 0 L7 3.5 L0 7 Z" fill="#64788d"/></marker></defs>
+    <rect width="1080" height="685" rx="18" fill="#fbfcfe" />
+    <path d="M540 98 V128" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M745 162 H790" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#overview-arrow)"/>
+    <path d="M540 196 V231" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M745 277 H790" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#overview-arrow)"/>
+    <path d="M540 323 V369" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M335 402 H190 V482" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M540 435 V482" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M540 451 H890 V482" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M190 560 V631 H335" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M540 560 V600" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <path d="M890 560 V631 H745" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#overview-arrow)"/>
+    <g data-node="上游或 Swagger 调用 POST /v2/verify">
+    <rect x="335" y="22" width="410" height="76" rx="12" fill="#eef4ff" stroke="#6082c4" stroke-width="1.3"/>
+    <text x="540" y="55" fill="#203f80" class="box-title">上游或 Swagger 调用 POST /v2/verify</text>
+    <text x="540" y="76" class="box-detail">案件轨道、程序阶段、片段与首轮证据</text></g>
+    <g data-node="HTTP 校验与并发限流">
+    <rect x="335" y="128" width="410" height="68" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="157" fill="#694403" class="box-title">HTTP 校验与并发限流</text>
+    <text x="540" y="178" class="box-detail">Bearer、JSON、请求体限制、可用核验名额</text></g>
+    <g data-node="HTTP 拒绝或限流">
+    <rect x="790" y="128" width="260" height="68" rx="12" fill="#fbeeed" stroke="#c27b75" stroke-width="1.3"/>
+    <text x="920" y="157" fill="#803b3a" class="box-title">HTTP 拒绝或限流</text>
+    <text x="920" y="178" class="box-detail">例如 401、400 / 413、503</text></g>
+    <g data-node="统一校验与逐项校验">
+    <rect x="335" y="231" width="410" height="92" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="262" fill="#694403" class="box-title">统一校验与逐项校验</text>
+    <text x="540" y="283" class="box-detail">程序组合、快照版本、案卷证据授权</text>
+    <text x="540" y="303" class="box-detail">片段必须在授权正文中逐字且唯一出现</text></g>
+    <g data-node="输入错误">
+    <rect x="790" y="231" width="260" height="92" rx="12" fill="#fbeeed" stroke="#c27b75" stroke-width="1.3"/>
+    <text x="920" y="262" fill="#803b3a" class="box-title">输入错误</text>
+    <text x="920" y="283" class="box-detail">请求级校验失败返回 HTTP 错误</text>
+    <text x="920" y="303" class="box-detail">批内局部无效项返回 INVALID_INPUT</text></g>
+    <g data-node="是否命中程序复算入口？">
+    <rect x="335" y="369" width="410" height="66" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="397" fill="#694403" class="box-title">是否命中程序复算入口？</text>
+    <text x="540" y="418" class="box-detail">按已授权原文和规则识别期限或利息单行</text></g>
+    <g data-node="程序直接复算">
+    <rect x="35" y="482" width="310" height="78" rx="12" fill="#e5f5ef" stroke="#57a390" stroke-width="1.3"/>
+    <text x="190" y="506" fill="#155849" class="box-title">程序直接复算</text>
+    <text x="190" y="527" class="box-detail">期限或利息，输出日期 / 金额及来源</text>
+    <text x="190" y="547" class="box-detail">必要材料缺失时只给缺口</text></g>
+    <g data-node="事实核验">
+    <rect x="385" y="482" width="310" height="78" rx="12" fill="#eaf2ff" stroke="#6689cb" stroke-width="1.3"/>
+    <text x="540" y="516" fill="#214884" class="box-title">事实核验</text>
+    <text x="540" y="537" class="box-detail">Qwen 首轮 → 按缺口本地补检 → 复判</text></g>
+    <g data-node="法源核验">
+    <rect x="735" y="482" width="310" height="78" rx="12" fill="#f2edfc" stroke="#9478c3" stroke-width="1.3"/>
+    <text x="890" y="506" fill="#4d3880" class="box-title">法源核验</text>
+    <text x="890" y="527" class="box-detail">识别明确法条、案号或指导案例</text>
+    <text x="890" y="547" class="box-detail">按许可与身份选择卷内或 MCP</text></g>
+    <g data-node="生成证据、法条、案例与原文关联">
+    <rect x="335" y="600" width="410" height="62" rx="12" fill="#e5f5ef" stroke="#57a390" stroke-width="1.3"/>
+    <text x="540" y="626" fill="#155849" class="box-title">生成证据、法条、案例与原文关联</text>
+    <text x="540" y="647" class="box-detail">单片段返回结论 · 批量按入参顺序返回逐项结论</text></g>
+    <text x="547" y="349" text-anchor="start" class="edge-label">单片段或 1–4 个 items</text>
+    <text x="198" y="424" text-anchor="start" class="edge-label">命中</text>
+    <text x="635" y="447" text-anchor="start" class="edge-label">普通片段进入并行分支</text>
+  </svg>

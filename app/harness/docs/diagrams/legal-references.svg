@@ -1,0 +1,77 @@
+<svg class="flow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 640" role="img" aria-labelledby="legal-flow-title legal-flow-desc">
+    <title id="legal-flow-title">法条与案例查询、核对及关联</title>
+    <desc id="legal-flow-desc">识别明确法条、案号或指导案例。本案案号使用卷内证据。其余查询受法源许可控制，经元典或北大法宝获得权威材料和版本后核对并定位。</desc>
+    <style>
+svg{font-family:"Segoe UI","Microsoft YaHei","Noto Sans CJK SC","PingFang SC",sans-serif}
+.box-title{text-anchor:middle;font-size:16.2px;font-weight:700}
+.box-detail{text-anchor:middle;font-size:13px;fill:#314b62}
+.edge-label{font-size:12.6px;font-weight:700;fill:#4b6076;paint-order:stroke;stroke:#fbfcfe;stroke-width:4px;stroke-linejoin:round}
+</style>
+    <defs><marker id="legal-flow-arrow" markerWidth="7" markerHeight="7" refX="6.3" refY="3.5" orient="auto">
+    <path d="M0 0 L7 3.5 L0 7 Z" fill="#64788d"/></marker></defs>
+    <rect width="1080" height="640" rx="18" fill="#fbfcfe" />
+    <path d="M745 59 H795" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M540 98 V122 H192 V152" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M540 98 V152" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M698 196 H730" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#legal-flow-arrow)"/>
+    <path d="M540 240 V290" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M540 366 V387 H192 V409" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M540 366 V409" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M698 328 H888 V409" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#legal-flow-arrow)"/>
+    <path d="M192 240 V264 H20 V585 H335" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M192 497 V585 H335" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M540 497 V553" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M888 497 V585 H745" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round"  marker-end="url(#legal-flow-arrow)"/>
+    <path d="M1045 196 H1060 V601 H745" fill="none" stroke="#64788d" stroke-width="1.65" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#legal-flow-arrow)"/>
+    <g data-node="定位片段中的法源引证">
+    <rect x="335" y="20" width="410" height="78" rx="12" fill="#f2edfc" stroke="#9478c3" stroke-width="1.3"/>
+    <text x="540" y="54" fill="#4d3880" class="box-title">定位片段中的法源引证</text>
+    <text x="540" y="75" class="box-detail">法条及条 / 款 / 项、规范案号、指导案例号</text></g>
+    <g data-node="无法源引证">
+    <rect x="795" y="20" width="250" height="78" rx="12" fill="#f3f5f8" stroke="#8c9caf" stroke-width="1.3"/>
+    <text x="920" y="54" fill="#33465a" class="box-title">无法源引证</text>
+    <text x="920" y="75" class="box-detail">返回空的法源结果</text></g>
+    <g data-node="已登记的本案案号">
+    <rect x="35" y="152" width="315" height="88" rx="12" fill="#f2edfc" stroke="#9478c3" stroke-width="1.3"/>
+    <text x="192.5" y="181" fill="#4d3880" class="box-title">已登记的本案案号</text>
+    <text x="192.5" y="202" class="box-detail">查授权卷内裁判文书及定位</text>
+    <text x="192.5" y="222" class="box-detail">材料不足交复核，案号留在本地</text></g>
+    <g data-node="有足够的法源标识与许可？">
+    <rect x="382" y="152" width="316" height="88" rx="12" fill="#fff4de" stroke="#c28a32" stroke-width="1.3"/>
+    <text x="540" y="181" fill="#694403" class="box-title">有足够的法源标识与许可？</text>
+    <text x="540" y="202" class="box-detail">法条 / 指导案例分别授权</text>
+    <text x="540" y="222" class="box-detail">外案案号须精确匹配许可名单</text></g>
+    <g data-node="缺少条号或外发许可">
+    <rect x="730" y="152" width="315" height="88" rx="12" fill="#fbeeed" stroke="#c27b75" stroke-width="1.3"/>
+    <text x="887.5" y="181" fill="#803b3a" class="box-title">缺少条号或外发许可</text>
+    <text x="887.5" y="202" class="box-detail">缺条号提示复核</text>
+    <text x="887.5" y="222" class="box-detail">外发未授权时标记未完成</text></g>
+    <g data-node="调用元典 / 北大法宝 MCP">
+    <rect x="382" y="290" width="316" height="76" rx="12" fill="#f2edfc" stroke="#9478c3" stroke-width="1.3"/>
+    <text x="540" y="313" fill="#4d3880" class="box-title">调用元典 / 北大法宝 MCP</text>
+    <text x="540" y="334" class="box-detail">只传必要标识与适用的查询时点</text>
+    <text x="540" y="354" class="box-detail">法条与案例两路并行，各路按剩余预算取源</text></g>
+    <g data-node="法条核对">
+    <rect x="35" y="409" width="315" height="88" rx="12" fill="#f2edfc" stroke="#9478c3" stroke-width="1.3"/>
+    <text x="192.5" y="438" fill="#4d3880" class="box-title">法条核对</text>
+    <text x="192.5" y="459" class="box-detail">定位条、款、项并校验所引文字</text>
+    <text x="192.5" y="479" class="box-detail">按事件日期匹配版本、生效日及失效边界</text></g>
+    <g data-node="案例核对">
+    <rect x="382" y="409" width="316" height="88" rx="12" fill="#f2edfc" stroke="#9478c3" stroke-width="1.3"/>
+    <text x="540" y="438" fill="#4d3880" class="box-title">案例核对</text>
+    <text x="540" y="459" class="box-detail">精确案号、法院及权威来源</text>
+    <text x="540" y="479" class="box-detail">区分裁判主文、裁判理由和候选案例</text></g>
+    <g data-node="查询受阻">
+    <rect x="730" y="409" width="315" height="88" rx="12" fill="#fbeeed" stroke="#c27b75" stroke-width="1.3"/>
+    <text x="887.5" y="438" fill="#803b3a" class="box-title">查询受阻</text>
+    <text x="887.5" y="459" class="box-detail">超时、无权限、限流或源不可用</text>
+    <text x="887.5" y="479" class="box-detail">记录引证 ID 和原因供重试或复核</text></g>
+    <g data-node="返回每条法源状态、引文与原文关联">
+    <rect x="335" y="553" width="410" height="64" rx="12" fill="#e5f5ef" stroke="#57a390" stroke-width="1.3"/>
+    <text x="540" y="580" fill="#155849" class="box-title">返回每条法源状态、引文与原文关联</text>
+    <text x="540" y="601" class="box-detail">同句关联到主张，其余引证关联到片段</text></g>
+    <text x="202" y="118" text-anchor="start" class="edge-label">卷内路径</text>
+    <text x="547" y="140" text-anchor="start" class="edge-label">其余引用</text>
+    <text x="547" y="268" text-anchor="start" class="edge-label">获准</text>
+    <text x="838" y="321" text-anchor="middle" class="edge-label">工具失败</text>
+  </svg>

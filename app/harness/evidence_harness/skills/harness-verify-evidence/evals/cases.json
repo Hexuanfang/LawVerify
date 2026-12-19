@@ -1,0 +1,14 @@
+{
+  "skill_id": "S1",
+  "assert_actions": [
+    "single",
+    "batch",
+    "reviewed"
+  ],
+  "tests": [
+    "test_multi_round_supplement.MultiRoundSupplementTests.test_s1_02_second_round_paths_overlap_and_third_round_can_find_receipt",
+    "test_verify_direction_facts.FactsTests.test_d02_1_requires_matching_transaction_and_balances_conflicting_records"
+  ],
+  "sample_test": "test_multi_round_supplement.MultiRoundSupplementTests.test_s1_02_second_round_paths_overlap_and_third_round_can_find_receipt",
+  "sample_asset": "assets/request.json"
+}

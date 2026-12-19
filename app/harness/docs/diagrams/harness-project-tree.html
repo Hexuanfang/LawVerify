@@ -1,0 +1,1424 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Harness 项目目录与核验调用树</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: #f9fbfd;
+      --foreground: #182941;
+      --viz-series-1: #0a6478;
+      --viz-series-2: #6f46a0;
+      --font-size-base: 15px;
+      font-family: system-ui, "Microsoft YaHei", sans-serif;
+      background: var(--background);
+      color: var(--foreground);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #17202e;
+        --foreground: #e6edf7;
+        --viz-series-1: #78c7db;
+        --viz-series-2: #d2b7f6;
+      }
+    }
+    body { margin: 0; }
+    main { max-width: 70rem; margin: 0 auto; padding: 1rem clamp(.6rem, 3vw, 1.8rem); }
+    .btn {
+      font: inherit;
+      font-size: .88em;
+      color: inherit;
+      padding: .08rem .35rem;
+      border: 1px solid color-mix(in srgb, var(--foreground) 32%, transparent);
+      border-radius: .28rem;
+      background: transparent;
+      cursor: pointer;
+    }
+    .btn:hover { background: color-mix(in srgb, var(--viz-series-1) 9%, transparent); }
+    .btn[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--viz-series-2) 18%, transparent);
+      border-color: var(--viz-series-2);
+    }
+    @media (pointer: coarse) { .btn { min-height: 44px; min-width: 44px; } }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <main>
+<figure id="harness-directory-map" aria-labelledby="harness-map-title">
+  <figcaption class="map-heading">
+    <code>app/harness/</code>
+    <h2 id="harness-map-title">项目目录与核验调用</h2>
+  </figcaption>
+  <div class="map-layout">
+    <section class="map-files" aria-labelledby="harness-map-files">
+      <h3 id="harness-map-files">项目目录树</h3>
+      <p class="map-key">虚线标出调用文件 · 点选 Skill 高亮目录</p>
+      <div id="harness-map-tree"></div>
+    </section>
+    <section class="map-route" aria-labelledby="harness-map-route">
+      <h3 id="harness-map-route"><code>POST /v2/verify</code></h3>
+      <div class="route-spine">
+        <div class="route-stage">
+          <code>service.py</code>
+          <strong>FastAPI 入口</strong>
+          <div>Bearer 鉴权、请求体校验、并发限流</div>
+        </div>
+        <div class="route-stage">
+          <code>verify_sync()</code>
+          <strong>按请求形态分流 <code>verification/</code></strong>
+          <div class="route-options">
+            <div><span>单片段</span><code>unified.py</code><code>verify_document()</code></div>
+            <div><span>批量 <code>items</code> · ≤4 项</span><code>batch.py</code><code>verify_batch()</code></div>
+          </div>
+        </div>
+        <div class="route-stage">
+          <code>unified.fragment_inputs()</code>
+          <strong>统一准备核验</strong>
+          <div>校验快照与片段，绑定已评审检查项，识别引证与复算指令</div>
+        </div>
+      </div>
+      <div class="route-dispatch">
+        <strong>按触发条件调用</strong>
+        <code>runtime/skill_runtime.py → scripts/actions.py</code>
+      </div>
+      <ul class="route-branches" aria-label="条件分支与对应 Skill">
+        <li data-route="S1">
+          <div class="branch-head"><strong>普通事实与证据</strong><code>unified / batch</code></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S1" aria-pressed="false" aria-label="高亮 S1 事实与证据">S1</button><span>单片段或合并首判，按缺口最多三轮补检</span></div>
+        </li>
+        <li data-route="S3 S4">
+          <div class="branch-head"><strong>确定性复算</strong><code>unified.deterministic_check()</code></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S3" aria-pressed="false" aria-label="高亮 S3 期限复算">S3</button><span>上诉期限</span></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S4" aria-pressed="false" aria-label="高亮 S4 金额复算">S4</button><span>借款本金、利息与买卖货款</span></div>
+        </li>
+        <li data-route="S1 S2 S3 S5 S6 S8">
+          <div class="branch-head"><strong>已评审检查项</strong><code>direction_review.py</code></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S2" aria-pressed="false" aria-label="高亮 S2 程序文书对照">S2</button><span>程序文书对照。适用时由 S2 再调 <button type="button" class="btn btn-sm btn-secondary" data-pick="S3" aria-pressed="false" aria-label="高亮 S3 仲裁期限与异议时点">S3</button> 核对仲裁期间或异议时点</span></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S1" aria-pressed="false" aria-label="高亮 S1 已评审来源核对">S1</button><span>逐来源核对已评审事实</span></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S5" aria-pressed="false" aria-label="高亮 S5 法条适用性核验">S5</button><span>已评审规则适用性</span></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S6" aria-pressed="false" aria-label="高亮 S6 要件涵摄">S6</button><span>按争点核对要件、事实和攻防</span></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S8" aria-pressed="false" aria-label="高亮 S8 争点类案">S8</button><span>在授权范围内检索正反类案，核对可区分点</span></div>
+        </li>
+        <li data-route="S5 S7">
+          <div class="branch-head"><strong>片段明确引证</strong><code>legal/legal_references.py</code></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S5" aria-pressed="false" aria-label="高亮 S5 明确法条引证">S5</button><span>法条原文、版本及效力日期</span></div>
+          <div class="branch-entry"><button type="button" class="btn btn-sm btn-secondary" data-pick="S7" aria-pressed="false" aria-label="高亮 S7 明确案例引证">S7</button><span>明确案例引证与候选识别</span></div>
+          <div class="branch-note">法条与案例独立调度，获准后可与证据核验重叠执行</div>
+        </li>
+      </ul>
+      <div class="route-stage route-final">
+        <code>unified.fragment_result() → service.py</code>
+        <strong>汇总并返回</strong>
+        <div>结论、证据与法源关联 · JSON 或 SSE 终态</div>
+      </div>
+      <div id="harness-map-selection" class="sr-only" aria-live="polite"></div>
+    </section>
+  </div>
+</figure>
+<style>
+  #harness-directory-map {
+    --map-line: color-mix(in srgb, var(--foreground, CanvasText) 27%, transparent);
+    --map-role: color-mix(in srgb, var(--foreground, CanvasText) 85%, var(--background, Canvas));
+    --map-flow: var(--viz-series-1, var(--blue, LinkText));
+    --map-select: var(--viz-series-2, var(--purple, LinkText));
+    margin: 0;
+    padding: .6rem .1rem;
+    color: var(--foreground, CanvasText);
+    font-size: var(--font-size-base, 14px);
+    line-height: 1.45;
+    text-align: left;
+  }
+  #harness-directory-map *, #harness-directory-map *::before, #harness-directory-map *::after { box-sizing: border-box; }
+  #harness-directory-map h2, #harness-directory-map h3, #harness-directory-map ul,
+  #harness-directory-map figure, #harness-directory-map p { margin: 0; }
+  #harness-directory-map h2 { font-size: 1.38em; font-weight: 600; }
+  #harness-directory-map h3 { font-size: 1.04em; font-weight: 600; margin-bottom: .65rem; }
+  #harness-directory-map code {
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    font-size: .91em;
+    overflow-wrap: anywhere;
+  }
+  #harness-directory-map .map-heading { display: grid; gap: .2rem; margin-bottom: .9rem; }
+  #harness-directory-map .map-heading > code { color: var(--map-role); }
+  #harness-directory-map .map-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "files route";
+    gap: 1rem;
+    align-items: start;
+  }
+  #harness-directory-map .map-files { grid-area: files; min-width: 0; }
+  #harness-directory-map .map-route { grid-area: route; min-width: 0; }
+  #harness-directory-map .map-files .map-key { margin: -.2rem 0 .3rem; color: var(--map-role); font-size: .88em; }
+  #harness-directory-map .tree-list { display: grid; gap: .12rem; list-style: none; padding: 0; }
+  #harness-directory-map .tree-list .tree-list { margin-left: .58rem; padding-left: .72rem; border-left: 1px solid var(--map-line); }
+  #harness-directory-map .tree-list li { position: relative; min-width: 0; }
+  #harness-directory-map .tree-list .tree-list > li::before {
+    content: ""; position: absolute; top: .88rem; left: -.72rem; width: .55rem; border-top: 1px solid var(--map-line);
+    pointer-events: none;
+  }
+  #harness-directory-map .tree-label { padding: .24rem .25rem; overflow-wrap: anywhere; }
+  #harness-directory-map .tree-desc { color: var(--map-role); font-size: .88em; margin-left: .45rem; }
+  #harness-directory-map .tree-label code { font-weight: 500; }
+  #harness-directory-map summary.tree-label { cursor: pointer; }
+  #harness-directory-map summary.tree-label::marker { color: var(--map-role); }
+  #harness-directory-map .tree-label[data-selected] {
+    background: color-mix(in srgb, var(--map-select) 13%, transparent);
+    box-shadow: inset 2px 0 var(--map-select);
+  }
+  #harness-directory-map .tree-label[data-node="runtime-entry"] { border-bottom: 1px dashed var(--map-flow); }
+  #harness-directory-map .route-spine { display: grid; gap: .8rem; }
+  #harness-directory-map .route-stage {
+    position: relative;
+    display: grid;
+    gap: .15rem;
+    padding: .55rem .65rem;
+    background: color-mix(in srgb, var(--map-flow) 7%, transparent);
+    border-left: 2px solid var(--map-flow);
+    overflow-wrap: anywhere;
+  }
+  #harness-directory-map .route-stage > code { color: var(--map-role); }
+  #harness-directory-map .route-stage > strong { font-weight: 600; }
+  #harness-directory-map .route-spine > .route-stage + .route-stage::before,
+  #harness-directory-map .route-final::before {
+    content: "↓"; position: absolute; top: -.85rem; left: .5rem; line-height: .85rem; color: var(--map-flow);
+  }
+  #harness-directory-map .route-options {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; margin-top: .2rem;
+  }
+  #harness-directory-map .route-options > div {
+    display: grid; align-content: start; gap: .1rem; min-width: 0; padding: .3rem .4rem;
+    border: 1px solid var(--map-line);
+  }
+  #harness-directory-map .route-options span { font-weight: 500; }
+  #harness-directory-map .route-dispatch { display: grid; gap: .15rem; padding: .6rem 0 .36rem; }
+  #harness-directory-map .route-dispatch > code { color: var(--map-role); }
+  #harness-directory-map .route-branches {
+    display: grid; gap: .55rem; list-style: none; margin-left: .35rem; padding-left: .66rem;
+    border-left: 1px solid var(--map-flow);
+  }
+  #harness-directory-map .route-branches > li {
+    position: relative; padding: .25rem .38rem; min-width: 0; overflow-wrap: anywhere;
+  }
+  #harness-directory-map .route-branches > li::before {
+    content: ""; position: absolute; top: .84rem; left: -.66rem; width: .55rem; border-top: 1px solid var(--map-flow);
+  }
+  #harness-directory-map .route-branches > li[data-selected] {
+    background: color-mix(in srgb, var(--map-select) 9%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--map-select) 57%, transparent);
+  }
+  #harness-directory-map .branch-head { display: grid; gap: .04rem; margin-bottom: .13rem; }
+  #harness-directory-map .branch-head > code, #harness-directory-map .branch-note { color: var(--map-role); }
+  #harness-directory-map .branch-note { font-size: .88em; margin-top: .25rem; }
+  #harness-directory-map .branch-entry {
+    display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: .36rem; margin-top: .18rem;
+  }
+  #harness-directory-map .branch-entry > span { min-width: 0; }
+  #harness-directory-map .route-final { margin-top: .85rem; }
+  @media (max-width: 640px) {
+    #harness-directory-map .map-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "route" "files"; gap: 1.1rem; }
+  }
+  @media (max-width: 370px) {
+    #harness-directory-map .route-options { grid-template-columns: minmax(0, 1fr); }
+    #harness-directory-map .tree-list .tree-list { margin-left: .31rem; padding-left: .54rem; }
+    #harness-directory-map .tree-list .tree-list > li::before { left: -.54rem; width: .42rem; }
+  }
+</style>
+<script type="application/json" id="harness-map-inventory">
+[
+  {
+    "name": "evidence_harness/",
+    "role": "Harness 源码",
+    "children": [
+      {
+        "name": "__main__.py",
+        "role": "serve 和 verify 命令"
+      },
+      {
+        "name": "service.py",
+        "role": "FastAPI 路由、鉴权与分流"
+      },
+      {
+        "name": "verify.py",
+        "role": "Python 核验入口、旧 CLI 与 E01 桥接"
+      },
+      {
+        "name": "verification/",
+        "role": "单片段、批量和跨 Skill 编排",
+        "children": [
+          {
+            "name": "__init__.py",
+            "role": "Python 子包入口"
+          },
+          {
+            "name": "batch.py",
+            "role": "最多 4 项的批量核验与结果顺序"
+          },
+          {
+            "name": "direction_review.py",
+            "role": "已评审检查项、事实和争点联接"
+          },
+          {
+            "name": "procedure_review.py",
+            "role": "程序材料范围、授权及结果组装"
+          },
+          {
+            "name": "review_services.py",
+            "role": "授权案卷、已评审规则和取源上下文"
+          },
+          {
+            "name": "unified.py",
+            "role": "单片段、共享输入准备与结论汇总"
+          },
+          {
+            "name": "verified_facts.py",
+            "role": "从已核证据结果定位结构化事实"
+          }
+        ],
+        "open": true
+      },
+      {
+        "name": "skills/",
+        "role": "独立核验包 · S1–S8",
+        "children": [
+          {
+            "name": "harness-verify-evidence/",
+            "role": "事实判断、补检和复判",
+            "skill": "S1",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "batch_evidence.py",
+                    "role": "合并模型请求、补做及复判"
+                  },
+                  {
+                    "name": "evidence_rules.py",
+                    "role": "付款和结清判断约束"
+                  },
+                  {
+                    "name": "evidence_scope.py",
+                    "role": "交易范围及受新增证据影响的主张"
+                  },
+                  {
+                    "name": "facts.py",
+                    "role": "拆解、首判、选择性复判"
+                  },
+                  {
+                    "name": "material_usage.py",
+                    "role": "内部核验使用的材料覆盖统计"
+                  },
+                  {
+                    "name": "reviewed.py",
+                    "role": "按已评审来源核对事实"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  },
+                  {
+                    "name": "supplement_search.py",
+                    "role": "逐轮补检、查询去重及并发"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-verify-document-consistency/",
+            "role": "一审、二审和仲裁文书对照",
+            "skill": "S2",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "appeal_comparison.py",
+                    "role": "上诉请求与原判判项对照"
+                  },
+                  {
+                    "name": "arbitration_review.py",
+                    "role": "仲裁协议和程序范围核对"
+                  },
+                  {
+                    "name": "first_instance.py",
+                    "role": "起诉、答辩及反诉识别"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-recalculate-deadline/",
+            "role": "上诉、仲裁期限和异议时点",
+            "skill": "S3",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "appeal_deadline.py",
+                    "role": "上诉期限、送达和顺延"
+                  },
+                  {
+                    "name": "arbitration_deadline.py",
+                    "role": "仲裁期间和异议时点"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-recalculate-amount/",
+            "role": "借款与货款复算",
+            "skill": "S4",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "loan_interest.py",
+                    "role": "借款本金、利息与十进制舍入"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  },
+                  {
+                    "name": "sale_balance.py",
+                    "role": "买卖货款余额及流水归属"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-verify-statute-citation/",
+            "role": "法条引证和适用性",
+            "skill": "S5",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "applicability.py",
+                    "role": "事实时点、评审条件与过渡规则"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  },
+                  {
+                    "name": "statute.py",
+                    "role": "法条原文、版本与效力日期"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-review-legal-elements/",
+            "role": "要件涵摄、攻防与请求范围",
+            "skill": "S6",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "dependencies.py",
+                    "role": "依赖、缺前提及循环"
+                  },
+                  {
+                    "name": "direction_reasoning.py",
+                    "role": "要件、事实、证据与涵摄"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-verify-case-citation/",
+            "role": "明确案例引证",
+            "skill": "S7",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "case_citation.py",
+                    "role": "卷内裁判、明确案例引文及候选"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          },
+          {
+            "name": "harness-compare-related-cases/",
+            "role": "争点正反类案与可区分点",
+            "skill": "S8",
+            "children": [
+              {
+                "name": "assets/",
+                "role": "合成请求资源",
+                "children": [
+                  {
+                    "name": "request.json",
+                    "role": "相应流程的示例请求"
+                  }
+                ]
+              },
+              {
+                "name": "evals/",
+                "role": "验收评测",
+                "children": [
+                  {
+                    "name": "cases.json",
+                    "role": "评测场景与期望动作"
+                  }
+                ]
+              },
+              {
+                "name": "references/",
+                "role": "该 Skill 的核验细则",
+                "children": [
+                  {
+                    "name": "verification.md",
+                    "role": "规则依据、输入和核验要点"
+                  }
+                ]
+              },
+              {
+                "name": "scripts/",
+                "role": "执行入口与本 Skill 专属实现",
+                "children": [
+                  {
+                    "name": "actions.py",
+                    "role": "导出白名单动作"
+                  },
+                  {
+                    "name": "comparison.py",
+                    "role": "类案异同和可区分点"
+                  },
+                  {
+                    "name": "direction_cases.py",
+                    "role": "按争点检索有利与不利类案"
+                  },
+                  {
+                    "name": "run.py",
+                    "role": "独立提交请求或执行评测"
+                  }
+                ]
+              },
+              {
+                "name": "SKILL.md",
+                "role": "触发条件、工作流程与边界"
+              }
+            ]
+          }
+        ],
+        "open": true
+      },
+      {
+        "name": "api/",
+        "role": "HTTP 文档和 SSE 事件",
+        "children": [
+          {
+            "name": "__init__.py",
+            "role": "Python 子包入口"
+          },
+          {
+            "name": "progress.py",
+            "role": "进度队列、事件格式及终态"
+          },
+          {
+            "name": "swagger.py",
+            "role": "Swagger UI 与 OpenAPI 注册"
+          },
+          {
+            "name": "swagger_examples.json",
+            "role": "接口请求和响应示例"
+          },
+          {
+            "name": "swagger_page.html",
+            "role": "本地 Swagger 页面"
+          }
+        ]
+      },
+      {
+        "name": "core/",
+        "role": "请求、证据和案卷公共契约",
+        "children": [
+          {
+            "name": "__init__.py",
+            "role": "Python 子包入口"
+          },
+          {
+            "name": "calculation_inputs.py",
+            "role": "金额、日期与证据字段回切"
+          },
+          {
+            "name": "contracts.py",
+            "role": "材料目录、证据、原文范围及错误"
+          },
+          {
+            "name": "review_contracts.py",
+            "role": "快照、来源要求、核验项和期间类型"
+          },
+          {
+            "name": "service_contracts.py",
+            "role": "请求字段、快照、锚点校验"
+          }
+        ]
+      },
+      {
+        "name": "runtime/",
+        "role": "配置、运行预算和 Skill 装载",
+        "children": [
+          {
+            "name": "__init__.py",
+            "role": "Python 子包入口"
+          },
+          {
+            "name": "config.py",
+            "role": "TOML、端点与环境变量配置"
+          },
+          {
+            "name": "model_execution.py",
+            "role": "运行预算、重试、Qwen 单次 ≤30 秒"
+          },
+          {
+            "name": "skill_runner.py",
+            "role": "Skill 单独运行、请求透传和评测"
+          },
+          {
+            "name": "skill_runtime.py",
+            "role": "加载 Skill 元数据并核验 17 个动作"
+          }
+        ]
+      },
+      {
+        "name": "legal/",
+        "role": "法源识别、政策、调度和外发",
+        "children": [
+          {
+            "name": "__init__.py",
+            "role": "Python 子包入口"
+          },
+          {
+            "name": "citation_policy.py",
+            "role": "法源级别、效力、用途及冲突"
+          },
+          {
+            "name": "citations.py",
+            "role": "证据引文定位与共享法源校验"
+          },
+          {
+            "name": "legal_egress.py",
+            "role": "法源外发许可"
+          },
+          {
+            "name": "legal_mcp.py",
+            "role": "元典与北大法宝查询、回退、历史版本"
+          },
+          {
+            "name": "legal_references.py",
+            "role": "引证识别、并行取源调度及关联"
+          }
+        ]
+      },
+      {
+        "name": "adapters/",
+        "role": "模型、检索、MCP 的传输适配",
+        "children": [
+          {
+            "name": "__init__.py",
+            "role": "Python 子包入口"
+          },
+          {
+            "name": "http.py",
+            "role": "JSON HTTP 请求与重定向限制"
+          },
+          {
+            "name": "mcp.py",
+            "role": "MCP 会话及消息传输"
+          },
+          {
+            "name": "qwen.py",
+            "role": "Qwen 请求与结构化响应"
+          },
+          {
+            "name": "retrieval.py",
+            "role": "app/retrieval /search 与版本核验"
+          }
+        ]
+      },
+      {
+        "name": "swagger_assets/",
+        "role": "本地 Swagger UI 资源与许可证",
+        "children": [
+          {
+            "name": "LICENSE",
+            "role": "第三方许可"
+          },
+          {
+            "name": "NOTICE",
+            "role": "第三方声明"
+          },
+          {
+            "name": "favicon-16x16.png",
+            "role": ""
+          },
+          {
+            "name": "init.js",
+            "role": "初始化 Swagger 和 Bearer 调试"
+          },
+          {
+            "name": "swagger-ui-bundle.js",
+            "role": "Swagger UI 发行脚本"
+          },
+          {
+            "name": "swagger-ui-bundle.js.LICENSE.txt",
+            "role": ""
+          },
+          {
+            "name": "swagger-ui.css",
+            "role": "Swagger UI 发行样式"
+          }
+        ]
+      },
+      {
+        "name": "__init__.py",
+        "role": "Python 包入口"
+      }
+    ],
+    "open": true
+  },
+  {
+    "name": "docs/",
+    "role": "规格、流程图与验收记录",
+    "children": [
+      {
+        "name": "diagrams/",
+        "role": "核验、补检、法源及结论流程图",
+        "children": [
+          {
+            "name": "evidence-retrieval.svg",
+            "role": ""
+          },
+          {
+            "name": "harness-project-tree.html",
+            "role": "可展开的项目目录与 Skill 调用路径"
+          },
+          {
+            "name": "legal-references.svg",
+            "role": ""
+          },
+          {
+            "name": "verification-conclusion.svg",
+            "role": ""
+          },
+          {
+            "name": "verification-overview.svg",
+            "role": ""
+          }
+        ]
+      },
+      {
+        "name": "citation-policy-spec.md",
+        "role": "法源效力与援引规则"
+      },
+      {
+        "name": "civil-commercial-v1-plan.md",
+        "role": "实施顺序、金标和专项结果"
+      },
+      {
+        "name": "civil-commercial-v1-spec.md",
+        "role": "8 个 Skill 与民商事程序配置"
+      },
+      {
+        "name": "e01-internal-acceptance.md",
+        "role": "内部来源核验验收"
+      },
+      {
+        "name": "extension-acceptance.md",
+        "role": "扩展核验验收"
+      },
+      {
+        "name": "fastapi-migration.md",
+        "role": "FastAPI 迁移记录"
+      },
+      {
+        "name": "implementation-plan.md",
+        "role": "开发阶段和项目门禁"
+      },
+      {
+        "name": "service-api.md",
+        "role": "/v2/verify 契约与 Swagger 调试"
+      },
+      {
+        "name": "service-review.md",
+        "role": "专项能力与取源参考"
+      },
+      {
+        "name": "swagger-spec.md",
+        "role": "OpenAPI、Swagger 鉴权和资源"
+      },
+      {
+        "name": "technical-spec.md",
+        "role": "基础架构、请求与核验结果"
+      },
+      {
+        "name": "unified-verification-spec.md",
+        "role": "统一核验、目录边界和流程"
+      },
+      {
+        "name": "verification-direction-spec.md",
+        "role": "事实、法条、涵摄及类案流程"
+      },
+      {
+        "name": "verification-expansion-plan.md",
+        "role": "扩展核验排期"
+      },
+      {
+        "name": "verification-expansion-spec.md",
+        "role": "扩展核验约定"
+      }
+    ]
+  },
+  {
+    "name": "examples/",
+    "role": "配置、合成案卷和请求样例",
+    "children": [
+      {
+        "name": "synthetic-e2e/",
+        "role": "含补检证据、索引和快照的合成案卷",
+        "children": [
+          {
+            "name": "materials/",
+            "role": "",
+            "children": [
+              {
+                "name": "supplement-bank.docx",
+                "role": ""
+              }
+            ]
+          },
+          {
+            "name": "case.catalog.json",
+            "role": "当前授权材料目录"
+          },
+          {
+            "name": "case.snapshot.json",
+            "role": ""
+          },
+          {
+            "name": "index-manifest.json",
+            "role": ""
+          },
+          {
+            "name": "request.json",
+            "role": "相应流程的示例请求"
+          },
+          {
+            "name": "review-profile.json",
+            "role": ""
+          }
+        ]
+      },
+      {
+        "name": "case.catalog.example.json",
+        "role": "材料清单样例"
+      },
+      {
+        "name": "case.snapshot.example.json",
+        "role": "授权快照样例"
+      },
+      {
+        "name": "citation-policy-profile.example.json",
+        "role": ""
+      },
+      {
+        "name": "civil-v1-gold.json",
+        "role": "民商事核验金标"
+      },
+      {
+        "name": "civil-v1-stage3-gold.json",
+        "role": "一审及合同类核验金标"
+      },
+      {
+        "name": "payment.json",
+        "role": ""
+      },
+      {
+        "name": "review-profile.example.json",
+        "role": "已评审规则配置样例"
+      },
+      {
+        "name": "verify-batch.json",
+        "role": "批量请求样例"
+      },
+      {
+        "name": "verify-direction-profile.example.json",
+        "role": ""
+      },
+      {
+        "name": "verify-direction-request.json",
+        "role": ""
+      },
+      {
+        "name": "verify-document.json",
+        "role": "单片段请求样例"
+      },
+      {
+        "name": "verify-service.json",
+        "role": ""
+      }
+    ]
+  },
+  {
+    "name": "tests/",
+    "role": "本地回归、权限、端到端和 Skill 评测",
+    "children": [
+      {
+        "name": "test_appeal_deadline.py",
+        "role": ""
+      },
+      {
+        "name": "test_batch.py",
+        "role": "批量首判、重试及调用预算"
+      },
+      {
+        "name": "test_boundary_rules.py",
+        "role": "版本、快照和外发权限"
+      },
+      {
+        "name": "test_citation_policy.py",
+        "role": ""
+      },
+      {
+        "name": "test_civil_v1_appeal.py",
+        "role": ""
+      },
+      {
+        "name": "test_civil_v1_arbitration.py",
+        "role": ""
+      },
+      {
+        "name": "test_civil_v1_contracts.py",
+        "role": ""
+      },
+      {
+        "name": "test_civil_v1_first_instance.py",
+        "role": ""
+      },
+      {
+        "name": "test_e02_material_usage.py",
+        "role": ""
+      },
+      {
+        "name": "test_e04_statutes.py",
+        "role": ""
+      },
+      {
+        "name": "test_e05_case_citation.py",
+        "role": ""
+      },
+      {
+        "name": "test_e06_reasoning.py",
+        "role": ""
+      },
+      {
+        "name": "test_e07_applicability.py",
+        "role": ""
+      },
+      {
+        "name": "test_e08_comparison.py",
+        "role": ""
+      },
+      {
+        "name": "test_harness.py",
+        "role": ""
+      },
+      {
+        "name": "test_harness_skills.py",
+        "role": "8 个 Skill 的加载、独立验收和端到端"
+      },
+      {
+        "name": "test_legal_mcp.py",
+        "role": "法条历史版本、案例和回退"
+      },
+      {
+        "name": "test_loan_interest.py",
+        "role": ""
+      },
+      {
+        "name": "test_multi_round_supplement.py",
+        "role": "三轮补检和并行召回"
+      },
+      {
+        "name": "test_progress_stream.py",
+        "role": "SSE 进度与普通 JSON 对照"
+      },
+      {
+        "name": "test_reassessment_scope.py",
+        "role": "局部复判与关系保留"
+      },
+      {
+        "name": "test_refinement.py",
+        "role": ""
+      },
+      {
+        "name": "test_reviewed.py",
+        "role": ""
+      },
+      {
+        "name": "test_service.py",
+        "role": "HTTP 路由、CLI、Swagger、鉴权与限流"
+      },
+      {
+        "name": "test_unified.py",
+        "role": "单次请求组合模型、检索及 MCP"
+      },
+      {
+        "name": "test_verify_direction_applicability.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_case_comparison.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_case_search.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_citations.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_context.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_facts.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_integration.py",
+        "role": ""
+      },
+      {
+        "name": "test_verify_direction_reasoning.py",
+        "role": ""
+      }
+    ]
+  },
+  {
+    "name": "README.md",
+    "role": "启动说明、项目目录和文档入口"
+  },
+  {
+    "name": "config.toml",
+    "role": "当前运行配置，凭据经环境变量注入"
+  },
+  {
+    "name": "config.example.toml",
+    "role": "配置模板"
+  },
+  {
+    "name": ".venv/",
+    "role": "本地 Python 环境，按目录展示"
+  },
+  {
+    "name": ".work/",
+    "role": "本地验收及工作备份，按目录展示"
+  },
+  {
+    "name": ".gitignore",
+    "role": "版本控制排除规则"
+  },
+  {
+    "name": "case.catalog.json",
+    "role": "当前授权材料目录"
+  },
+  {
+    "name": "requirements-service.in",
+    "role": "HTTP 服务直接依赖"
+  },
+  {
+    "name": "requirements-service.txt",
+    "role": "锁定依赖"
+  }
+]
+</script>
+<script>
+(() => {
+  const host = document.getElementById("harness-directory-map");
+  const root = document.getElementById("harness-map-tree");
+  const status = document.getElementById("harness-map-selection");
+  const inventory = JSON.parse(document.getElementById("harness-map-inventory").textContent);
+  const skillLabels = new Map();
+  const routeFiles = new Set(["service.py", "unified.py", "batch.py", "direction_review.py", "legal_references.py", "skill_runtime.py"]);
+  const buttons = [...host.querySelectorAll("[data-pick]")];
+  const branches = [...host.querySelectorAll("[data-route]")];
+
+  function makeList(entries) {
+    const list = document.createElement("ul");
+    list.className = "tree-list";
+    for (const entry of entries) {
+      const item = document.createElement("li");
+      const label = document.createElement(entry.children ? "summary" : "div");
+      label.className = "tree-label";
+      if (routeFiles.has(entry.name)) label.dataset.node = "runtime-entry";
+      const name = document.createElement("code");
+      name.textContent = entry.skill ? entry.skill + " " + entry.name : entry.name;
+      label.append(name);
+      if (entry.role) {
+        const role = document.createElement("span");
+        role.className = "tree-desc";
+        role.textContent = entry.role;
+        label.append(role);
+      }
+      if (entry.children) {
+        const folder = document.createElement("details");
+        folder.open = Boolean(entry.open);
+        folder.append(label, makeList(entry.children));
+        item.append(folder);
+      } else {
+        item.append(label);
+      }
+      if (entry.skill) skillLabels.set(entry.skill, label);
+      list.append(item);
+    }
+    return list;
+  }
+
+  root.append(makeList(inventory));
+  let active = null;
+  function select(skill) {
+    active = active === skill ? null : skill;
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.pick === active));
+    for (const branch of branches) branch.toggleAttribute("data-selected", branch.dataset.route.split(" ").includes(active));
+    for (const [key, label] of skillLabels) label.toggleAttribute("data-selected", active === key);
+    if (active) {
+      const label = skillLabels.get(active);
+      for (let parent = label.parentElement.parentElement; parent && parent !== root; parent = parent.parentElement) {
+        if (parent.tagName === "DETAILS") parent.open = true;
+      }
+      status.textContent = "已高亮 " + label.textContent;
+    } else {
+      status.textContent = "已清除高亮";
+    }
+  }
+
+  for (const button of buttons) button.addEventListener("click", () => select(button.dataset.pick));
+})();
+</script>
+
+  </main>
+</body>
+</html>

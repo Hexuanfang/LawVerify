@@ -1,0 +1,43 @@
+[model]
+# 正式入口从 LAWVERIFY_CLOUD_URL 和登录令牌取网关，以下地址和密钥字段供隔离测试兼容。
+base_url = ""
+name = "qwen3.8-flash"
+api_key_env = "DASHSCOPE_API_KEY"
+timeout_seconds = 30
+
+[retrieval]
+# 使用 app/retrieval 启动仅含当前案卷的检索服务。
+url = "http://127.0.0.1:8765/search"
+api_key_env = "LOCAL_SEARCH_TOKEN"
+timeout_seconds = 5
+
+[case]
+catalog = "case.catalog.json"
+# 在确认本案材料外发权限后开启。
+allow_model_transfer = false
+
+[run]
+timeout_seconds = 90
+
+[service]
+# HTTP 只监听本机回环；所有核验请求都需要独立服务令牌。
+port = 8766
+api_key_env = "HARNESS_SERVICE_TOKEN"
+snapshot = "examples/case.snapshot.example.json"
+max_concurrent_requests = 4
+# review_profile = "review-profile.json"
+# 已评审检查项示例见 examples/verify-direction-profile.example.json，需与授权快照匹配。
+# 本地检索回包需要提供与此值及当前案卷快照一致的 scope。
+# index_generation = "case-index-generation-1"
+
+[legal_mcp]
+# 元典和北大法宝使用独立凭据。默认先元典，缺全文或查询失败时尝试另一家。
+primary = "yuandian"
+timeout_seconds = 18
+yuandian_key_env = "YUANDIAN_MCP_TOKEN"
+pkulaw_key_env = "PKULAW_MCP_TOKEN"
+# 可选：元典同时支持统一 /mcp 入口。
+# yuandian_law_url = "https://open.chineselaw.com/mcp"
+# yuandian_case_url = "https://open.chineselaw.com/mcp"
+# pkulaw_law_url = "https://apim-gateway.pkulaw.com/mcp-law-search-service"
+# pkulaw_case_url = "https://apim-gateway.pkulaw.com/mcp-case-search-service"

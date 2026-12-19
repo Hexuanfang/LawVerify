@@ -1,0 +1,50 @@
+{
+  "direction_review": {
+    "approved": true,
+    "snapshot": {
+      "case_id": "synthetic-payment",
+      "snapshot_id": "payment-demo",
+      "document_version": "draft-v1",
+      "parse_version": "parse-v1",
+      "rule_version": "requirements-v1"
+    },
+    "issues": {
+      "payment-issue": {
+        "title": "付款事实",
+        "fact_ids": [
+          "amount"
+        ]
+      }
+    },
+    "checks": {
+      "payment": {
+        "issue_id": "payment-issue",
+        "statement": "甲于5月10日向乙支付50万元。",
+        "anchors": [
+          {
+            "start": 0,
+            "end": 16,
+            "quote": "甲于5月10日向乙支付50万元。"
+          }
+        ],
+        "requirements": [
+          {
+            "requirement_id": "receipt",
+            "purpose": "核对实际付款",
+            "kinds": [
+              "银行回单"
+            ],
+            "subject": "甲"
+          }
+        ]
+      }
+    }
+  },
+  "facts": {
+    "amount": {
+      "value": "50万元",
+      "check_id": "payment",
+      "anchor_quote": "甲于5月10日向乙支付50万元。"
+    }
+  }
+}

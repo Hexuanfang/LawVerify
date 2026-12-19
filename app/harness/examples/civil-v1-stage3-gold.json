@@ -1,0 +1,20 @@
+{
+  "first_instance": {
+    "FI-01": {
+      "complaint": "原告合成甲请求判令合成乙支付设备货款。",
+      "defense": "被告合成乙请求驳回原告的设备货款请求。",
+      "claim_type": "COMPLAINT",
+      "defense_type": "DEFENSE"
+    },
+    "FI-02": {
+      "defense": "被告合成乙请求抵销设备货款。",
+      "counterclaim": "被告合成乙另请求判令原告合成甲支付仓储费。",
+      "reported": "被告合成乙转述原告请求判令被告支付仓储费。",
+      "expected": ["DEFENSE", "COUNTERCLAIM", "ROLE_ACTION_UNCONFIRMED"]
+    }
+  },
+  "contracts": {
+    "sale": {"contract": "设备合同-A", "buyer": "合成乙", "currency": "CNY", "due_amount": "100000.00", "allocated": "15000.00", "balance": "85000.00"},
+    "loan": {"contract": "借款合同-A", "borrower": "合成甲", "currency": "CNY", "principal": "10000.00", "repayment": "2000.00", "balance": "8000.00"}
+  }
+}

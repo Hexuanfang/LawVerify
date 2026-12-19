@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "checks": [
+    {
+      "check_id": "payment",
+      "statement": "甲于5月10日向乙支付50万元",
+      "anchors": [{"start": 0, "end": 15, "quote": "甲于5月10日向乙支付50万元"}],
+      "requirements": [
+        {"requirement_id": "receipt", "purpose": "核对付款人、收款人、日期和金额", "kinds": ["银行回单"], "subject": "甲"}
+      ]
+    },
+    {
+      "check_id": "settlement",
+      "statement": "合同A货款已付清",
+      "anchors": [{"start": 16, "end": 24, "quote": "合同A货款已付清"}],
+      "requirements": [
+        {"requirement_id": "ledger", "purpose": "核对合同A的结清或全部入账记录", "kinds": ["合同对账单"], "subject": "甲", "matter": "合同A"}
+      ]
+    }
+  ],
+  "initial_evidence_ids": ["receipt-1"]
+}

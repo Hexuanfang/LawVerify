@@ -1,0 +1,12 @@
+{
+  "case_id": "synthetic-live-e2e",
+  "snapshot_id": "synthetic-draft-2",
+  "documents": [
+    {
+      "document_id": "synthetic-bank-supplement",
+      "document_version": "v2",
+      "path": "supplement-bank.docx",
+      "sha256": "16b68ceaa9de4bc3b5fffe893557ea78ffd10a2db891e80195177509d9e82853"
+    }
+  ]
+}

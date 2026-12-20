@@ -67,10 +67,7 @@ ditto app/parsing/docling-cpu/docling "$engine/docling"
 cp app/parsing/docling-cpu/LICENSE app/parsing/docling-cpu/SHA256SUMS "$engine/"
 mv "$runtime" "$engine/runtime"
 mv "$harness" "$bundle/harness/runtime"
-archive="$work/models.tar"
-curl --fail --location --retry 18 --retry-all-errors --retry-delay 20     --connect-timeout 20 --max-time 2400     'https://lawverify.zhijing.fun/assets/mac-build-0.4.0-bf99946/models.tar' -o "$archive"
-echo "28182ff6ea619e31adec5453aa7a760176f84ef3031cec00e8df7a983d753191  $archive" | shasum -a 256 -c -
-tar -xf "$archive" -C "$bundle"
+ditto "$work/model-assets" "$bundle"
 grep -E '  models/' app/parsing/docling-cpu/SHA256SUMS > "$verification/docling-model-sha256.txt"
 (cd "$engine" && shasum -a 256 -c "$verification/docling-model-sha256.txt")
 (cd "$bundle/retrieval/models" && tr '\\' '/' < SHA256.txt | tr -d '\r' | shasum -a 256 -c -)

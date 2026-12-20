@@ -10,7 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  prepare-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/desktop/fetch-macos-models.py .work/app/model-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-model-assets-0.4.0
+          path: .work/app/model-assets/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
   package:
+    needs: prepare-models
     name: macOS ${{ matrix.arch }}
     timeout-minutes: 90
     strategy:
@@ -46,6 +62,10 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
         working-directory: app/src-tauri
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-model-assets-0.4.0
+          path: .work/app/macos-release/model-assets
       - name: Assemble and verify DMG
         shell: bash
         run: bash scripts/desktop/package-macos.sh ${{ matrix.arch }}

@@ -1,9 +1,12 @@
 import ipaddress
 import json
 import os
+import socket
+import ssl
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from .files import RequestError, encode
 
@@ -11,6 +14,19 @@ from .files import RequestError, encode
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def account_opener(origin):
+    # macOS 随包 Python 的 OpenSSL 根证书文件可能与系统钥匙串不同。
+    if (sys.platform == "darwin" and origin.startswith("https://")
+            and not any(key in os.environ for key in ("SSL_CERT_FILE", "SSL_CERT_DIR"))):
+        try:
+            from truststore import SSLContext
+        except ImportError:
+            pass  # 兼容未安装随包依赖的外置开发解释器。
+        else:
+            return build_opener(NoRedirect(), HTTPSHandler(context=SSLContext(ssl.PROTOCOL_TLS_CLIENT)))
+    return build_opener(NoRedirect())
 
 
 def server_origin(address, *, localhost=False):
@@ -55,14 +71,25 @@ def run_account(stream):
     request = Request(f"{origin}/api/account/{action}", body, headers, method="GET" if action == "profile" else "POST")
     try:
         try:
-            response = build_opener(NoRedirect()).open(request, timeout=12)
+            response = account_opener(origin).open(request, timeout=12)
         except HTTPError as error:
             response = error
         with response:
             raw = response.read(262145)
             status = response.code
-    except (URLError, OSError, ValueError):
-        raise RequestError("暂时无法连接平台账号服务，请稍后重试。") from None
+    except (URLError, OSError, ValueError) as error:
+        cause = error.reason if isinstance(error, URLError) else error
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            message = "平台账号服务证书校验失败，请检查本机日期和证书信任配置。"
+        elif isinstance(cause, ssl.SSLError):
+            message = "平台账号服务安全连接失败，请检查本机网络和代理设置。"
+        elif isinstance(cause, socket.gaierror):
+            message = "平台账号服务域名解析失败，请检查本机网络和 DNS 设置。"
+        elif isinstance(cause, TimeoutError):
+            message = "平台账号服务连接超时，请检查网络后重试。"
+        else:
+            message = "暂时无法连接平台账号服务，请稍后重试。"
+        raise RequestError(message) from None
     try:
         if len(raw) > 262144:
             raise ValueError

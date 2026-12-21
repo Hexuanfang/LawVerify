@@ -1,13 +1,13 @@
-name: Verify Mac arm64 TLS handshake compatibility
+name: Verify Intel Mac relocated CA and TLS handshake compatibility
 on:
   push:
-    branches: [codex/mac-0.4.0-arm64-handshake-fix]
+    branches: [codex/mac-0.4.0-x64-ca-handshake-fix]
 permissions:
   contents: read
   actions: read
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: LawVerify-Mac-0.4.0-arm64
+          name: LawVerify-Mac-0.4.0-x64
           path: .work/app/mac-account-fix/original
           run-id: 50572522912
           github-token: ${{ github.token }}
@@ -23,9 +23,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
+          unset SSL_CERT_FILE SSL_CERT_DIR
           work="$GITHUB_WORKSPACE/.work/app/mac-account-fix"
-          original="$work/original/LawVerify-Mac-0.4.0-arm64-unsigned.dmg"
+          original="$work/original/LawVerify-Mac-0.4.0-x64-unsigned.dmg"
           mount="$work/mount"
           image="$work/image"
           installed="$work/Installed Applications/LawVerify.app"
@@ -35,7 +36,7 @@ jobs:
           exec > >(tee "$verification/package.log") 2>&1
           trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
           (cd "$(dirname "$original")" && shasum -a 256 -c "$(basename "$original").sha256")
-          test "$(shasum -a 256 "$original" | awk '{print $1}')" = db2531f7271ee035c49a6b2b8c4093c48caf0e764c20eeafbc0db4cb08cc1e76
+          test "$(shasum -a 256 "$original" | awk '{print $1}')" = 9c0ebd2325cb6f5dd48d32b14c0aeabc83783737d656c29f79cc0a62146d8899
           hdiutil verify "$original"
           hdiutil attach "$original" -readonly -nobrowse -mountpoint "$mount"
           ditto "$mount/LawVerify.app" "$image/LawVerify.app"
@@ -43,28 +44,34 @@ jobs:
           app="$image/LawVerify.app"
           bundle="$app/Contents/Resources/local-evidence-cpu"
           python="$bundle/parsing/docling-cpu/runtime/bin/python3"
-          test "$(lipo -archs "$app/Contents/MacOS/lawverify-desktop")" = arm64
+          test "$(lipo -archs "$app/Contents/MacOS/lawverify-desktop")" = x86_64
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.4.0
           codesign --verify --deep --strict "$app"
+          "$python" -I -B -c 'import json,ssl,sys; paths=ssl.get_default_verify_paths(); stats=ssl.create_default_context().cert_store_stats(); print(json.dumps({"prefix":sys.prefix,"paths":paths._asdict(),"stats":stats})); assert paths.cafile is None and paths.capath is None and stats["x509_ca"] == 0' | tee "$verification/baseline-ca.json"
           "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --baseline | tee "$verification/baseline.json"
+          "$python" -I -B -c "import os,sys,unittest; sys.path.insert(0,os.path.abspath('app')); unittest.main(module=None,argv=['unittest','-v','desktop_backend.tests.test_platform_tls'])"
           test -f "$bundle/desktop_backend/account.pyc"
           test ! -e "$bundle/desktop_backend/account.py"
+          test ! -e "$bundle/desktop_backend/platform_tls.pyc"
           before="$(shasum -a 256 "$bundle/desktop_backend/account.pyc" | awk '{print $1}')"
           "$python" -I -B - "$bundle" <<'PY'
           import sys, runpy
           from pathlib import Path
           stage_file = runpy.run_path("scripts/desktop/compile-python-release.py")["stage_file"]
-          stage_file(Path("app"), Path(sys.argv[1]), Path("desktop_backend/account.py"))
+          for name in ("account", "__main__", "platform_tls"):
+              stage_file(Path("app"), Path(sys.argv[1]), Path("desktop_backend") / (name + ".py"))
           PY
           after="$(shasum -a 256 "$bundle/desktop_backend/account.pyc" | awk '{print $1}')"
           test "$before" != "$after"
           test ! -e "$bundle/desktop_backend/account.py"
+          test ! -e "$bundle/desktop_backend/platform_tls.py"
+          test -f "$bundle/desktop_backend/platform_tls.pyc"
           printf 'Original account.pyc: %s\nPatched account.pyc: %s\n' "$before" "$after" > "$verification/account-bytecode-sha256.txt"
           "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --deep --strict "$app"
           ln -s /Applications "$image/Applications"
-          name=LawVerify-Mac-0.4.0-arm64-handshake-fix-unsigned.dmg
+          name=LawVerify-Mac-0.4.0-x64-ca-handshake-fix-unsigned.dmg
           dmg="$out/$name"
           hdiutil create -fs HFS+ -volname LawVerify -srcfolder "$image" -format UDZO -imagekey zlib-level=6 "$dmg"
           hdiutil verify "$dmg"
@@ -72,25 +79,50 @@ jobs:
           ditto "$mount/LawVerify.app" "$installed"
           hdiutil detach "$mount"
           codesign --verify --deep --strict "$installed"
-          test "$(lipo -archs "$installed/Contents/MacOS/lawverify-desktop")" = arm64
+          test "$(lipo -archs "$installed/Contents/MacOS/lawverify-desktop")" = x86_64
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist")" = 0.4.0
           bundle="$installed/Contents/Resources/local-evidence-cpu"
           python="$bundle/parsing/docling-cpu/runtime/bin/python3"
           "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof | tee "$verification/patched.json"
-          "$python" -I -B - "$bundle" <<'PY'
-          import json, subprocess, sys
+          "$python" -I -B - "$bundle" <<'PY' | tee "$verification/patched-ca.json"
+          import json, os, ssl, subprocess, sys
           from pathlib import Path
           bundle = Path(sys.argv[1])
+          sys.path.insert(0, str(bundle))
+          from desktop_backend.platform_tls import configure_bundled_ca
+          assert "SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ
+          configure_bundled_ca()
+          selected = Path(os.environ["SSL_CERT_FILE"])
+          assert selected == Path(sys.prefix) / "ssl/cacert.pem" and selected.is_file()
+          stats = ssl.create_default_context().cert_store_stats()
+          assert stats["x509_ca"] > 0
+          print(json.dumps({"selected_ca": str(selected), "stats": stats}), flush=True)
+          harness = bundle / "harness/runtime/bin/python3"
+          probe = '''import urllib.request, urllib.error
+          try:
+              urllib.request.urlopen("https://lawverify.zhijing.fun/api/account/profile",timeout=12)
+          except urllib.error.HTTPError as error:
+              assert error.code == 401
+              print("PASS Harness process inherited valid CA file")
+          else:
+              raise AssertionError("Expected unauthorized profile response")
+          '''
+          subprocess.run([str(harness), "-I", "-B", "-c", probe], check=True, timeout=30)
+          os.environ.pop("SSL_CERT_FILE")
           command = [sys.executable, "-I", "-B", "-X", "utf8", "-u", "-c",
-                     "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('desktop_backend', run_name='__main__')",
-                     "account"]
+                     "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('desktop_backend', run_name='__main__')"]
           for request, status in (({"action": "profile"}, 401), ({"action": "login", "body": {}}, 400)):
-              result = subprocess.run(command, cwd=bundle, input=json.dumps(request), text=True,
+              result = subprocess.run(command + ["account"], cwd=bundle, input=json.dumps(request), text=True,
                                       capture_output=True, check=True, timeout=30)
               assert json.loads(result.stdout)["status"] == status, result
           print("PASS packaged desktop account IPC", flush=True)
+          release = subprocess.run(command + ["check-release", "darwin", "x64"], cwd=bundle,
+                                   text=True, capture_output=True, check=True, timeout=45)
+          value = json.loads(release.stdout)
+          assert value is None or isinstance(value, str), value
+          print("PASS packaged cloud version query", flush=True)
           PY
-          LAWVERIFY_DESKTOP_GATEWAY=1 LOCAL_EVIDENCE_OCR_CACHE_DIR="$verification/ocr-cache" "$python" -I -B scripts/desktop/smoke-macos-release.py "$installed" arm64 "$verification"
+          LAWVERIFY_DESKTOP_GATEWAY=1 LOCAL_EVIDENCE_OCR_CACHE_DIR="$verification/ocr-cache" "$python" -I -B scripts/desktop/smoke-macos-release.py "$installed" x86_64 "$verification"
           (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
           {
             echo '### Original installed 0.4.0'
@@ -102,7 +134,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: LawVerify-Mac-0.4.0-arm64-handshake-fix
+          name: LawVerify-Mac-0.4.0-x64-ca-handshake-fix
           path: .work/app/mac-account-fix/out/*
           compression-level: 0
           retention-days: 14
@@ -110,7 +142,42 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-account-handshake-fix-verification-arm64
+          name: macos-account-ca-handshake-fix-verification-x64
           path: .work/app/mac-account-fix/verification/
           retention-days: 14
           if-no-files-found: ignore
+  arm64-regression:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.12.0'
+          enable-cache: false
+      - name: Verify existing ARM system CA and account requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          unset SSL_CERT_FILE SSL_CERT_DIR
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/arm-python-home"
+          uv python install 3.13.14 --no-bin
+          python="$(uv python find --managed-python 3.13.14)"
+          "$python" -I -B -c "import os,sys,unittest; sys.path.insert(0,os.path.abspath('app')); unittest.main(module=None,argv=['unittest','-v','desktop_backend.tests.test_platform_tls'])"
+          "$python" -I -B - <<'PY'
+          import io, os, ssl, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('app').resolve()))
+          from desktop_backend.platform_tls import configure_bundled_ca
+          from desktop_backend.account import run_account
+          paths = ssl.get_default_verify_paths()
+          assert paths.cafile or paths.capath
+          configure_bundled_ca()
+          assert 'SSL_CERT_FILE' not in os.environ and 'SSL_CERT_DIR' not in os.environ
+          assert run_account(io.BytesIO(b'{"action":"profile"}'))['status'] == 401
+          assert run_account(io.BytesIO(b'{"action":"login","body":{}}'))['status'] == 400
+          print('PASS ARM runtime retained its existing valid CA store and account transport')
+          PY

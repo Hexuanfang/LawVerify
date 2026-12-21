@@ -1,13 +1,13 @@
 """Verify HTTPS account transport with the Python interpreter from a macOS app bundle."""
 
 import argparse
-import io
 import json
 import os
 import platform
 import select
 import socket
 import ssl
+import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,7 +34,7 @@ def handshake_limited_proxy():
     records = []
     errors = []
     with socket.create_server(("127.0.0.1", 0)) as listener:
-        listener.settimeout(5)
+        listener.settimeout(20)
 
         def serve():
             try:
@@ -43,6 +43,7 @@ def handshake_limited_proxy():
                         downstream, _ = listener.accept()
                     except TimeoutError:
                         return
+                    listener.settimeout(5)
                     with downstream:
                         downstream.settimeout(12)
                         with downstream.makefile("rb") as headers:
@@ -92,16 +93,21 @@ def main():
     assert sys.platform == "darwin"
     assert Path(sys.prefix).resolve() == (bundle / "parsing/docling-cpu/runtime").resolve()
     sys.path.insert(0, str(bundle))
-    from desktop_backend.account import run_account
     from desktop_backend.files import RequestError
 
     os.environ.pop("LAWVERIFY_ACCOUNT_URL", None)
 
     actions = (("profile", b'{"action":"profile"}', 401, "UNAUTHORIZED"),
                ("login", b'{"action":"login","body":{}}', 400, "VALIDATION_ERROR"))
+    command = [sys.executable, "-I", "-B", "-X", "utf8", "-u", "-c",
+               "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('desktop_backend', run_name='__main__')",
+               "account"]
 
     def probe(payload, status, code):
-        reply = run_account(io.BytesIO(payload))
+        completed = subprocess.run(command, cwd=bundle, input=payload, capture_output=True, timeout=45)
+        if completed.returncode:
+            raise RequestError(completed.stderr.decode("utf-8", errors="replace").strip())
+        reply = json.loads(completed.stdout)
         assert (reply["status"], reply["envelope"]["error"]["code"]) == (status, code)
         return status
 

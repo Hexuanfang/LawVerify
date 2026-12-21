@@ -4,7 +4,7 @@ import re
 from .evidence_rules import (
     ACTUAL_REFUND_ASSERTION, ACTUAL_REFUND_RECEIPT, HISTORICAL_REFUND_REFUSAL,
     ATTRIBUTED, BEFORE_NONPAYMENT, BEFORE_SETTLEMENT, PARTIAL_REFUND,
-    REFUND_BENEFICIARY, REFUND_PARTY, date_keys, quantity_keys, source_words,
+    REFUND_BENEFICIARY, REFUND_PARTY, FIRST_INSTALLMENT, NEGATED_REFUND_ORDER, date_keys, quantity_keys, source_words,
 )
 from .support_relations import AWARD_RESULT, SETTLEMENT_FORMATION, award_result_present
 
@@ -36,6 +36,14 @@ def candidate_semantic_hints(statement, anchors):
                       and not ATTRIBUTED.search(anchor["quote"])]
         if candidates:
             hints["refund_identity_context_candidates"] = candidates
+    if payer and date_keys(statement) and re.search(FIRST_INSTALLMENT + r"退款", statement):
+        obligation = re.compile(rf"{re.escape(payer[0])}[^。；]{{0,25}}(?:退还|返还|退付)")
+        candidates = [span_id for span_id, anchor in anchors.items()
+                      if obligation.search(anchor["quote"]) and re.search(r"判决|判令|裁决|协议|约定", anchor["quote"])
+                      and not (ATTRIBUTED.search(anchor["quote"]) or REQUEST_CONTEXT.search(anchor["quote"])
+                               or NEGATED_REFUND_ORDER.search(anchor["quote"]))]
+        if candidates:
+            hints["first_refund_obligation_candidates"] = candidates
     if BEFORE_SETTLEMENT.search(statement) and BEFORE_NONPAYMENT.search(statement) and not BEFORE_CONTINUOUS.search(statement):
         nonpayment = [span_id for span_id, anchor in anchors.items() if BEFORE_NONPAYMENT.search(anchor["quote"])]
         settlement = [span_id for span_id, anchor in anchors.items() if SETTLEMENT_FORMATION.search(anchor["quote"])]

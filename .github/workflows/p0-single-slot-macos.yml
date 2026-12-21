@@ -3,7 +3,7 @@ name: P0 single-slot macOS acceptance
 on:
   push:
     branches:
-      - codex/p0-single-slot-macos-20261222
+      - codex/p0-next-stage-macos-20261222
   workflow_dispatch:
 
 permissions:
@@ -36,4 +36,6 @@ jobs:
           python -c "import platform,sys; expected={'arm64':'arm64','x64':'x86_64'}['${{ matrix.arch }}']; print(platform.platform(),platform.machine(),sys.version); assert platform.machine()==expected"
           python -c "import hashlib,json,pathlib; root=pathlib.Path('.'); files=json.loads(pathlib.Path('source-sha256.json').read_text()); assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==v for p,v in files.items()); print('candidate verified',len(files))"
       - name: Verify single-slot semantics, local HTTP gateway and network recovery
-        run: python -S -X utf8 -B -m unittest discover -s tests -p 'test_single_slot*.py' -v
+        run: |
+          python -S -X utf8 -B -m unittest discover -s tests -p 'test_single_slot*.py' -v
+          python -S -X utf8 -B -m unittest discover -s tests -p 'test_temporal_relations.py' -v

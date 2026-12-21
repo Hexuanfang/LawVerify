@@ -4,7 +4,7 @@
   "evidence_harness/adapters/__init__.py": "a5f4df0695e74e3685e2b3b9b10cbcdd77d9d77c3c9ba9bd96b9c077493a0bfb",
   "evidence_harness/adapters/http.py": "9c5635b9927a8a29f076b78912fb2dbffd67d062a43fc195c22e2c6f1f319738",
   "evidence_harness/adapters/mcp.py": "4d502a84603d30912cfda1a51f0f87604cd9da38e5dae4da37f3e657d1d6ec3d",
-  "evidence_harness/adapters/qwen.py": "57b9d10141de56a8dbb06d8eab870f74fa39c554471a08dc59f658bdd6a8981a",
+  "evidence_harness/adapters/qwen.py": "fd2146fd2037faf12f57a0782884e8212ce0b9d1f8986d30578a00d5a3218656",
   "evidence_harness/adapters/retrieval.py": "7c38b57f47eda191007728e5e3fca5f377ae40c1434d86c5f7267cdb2b686d6e",
   "evidence_harness/api/__init__.py": "60b4849fd30a9fed3503de9ed2630afa91d32d9d2d0985ee489b1e34fd39107e",
   "evidence_harness/api/progress.py": "5204159ef271e8fe931c53c6532b25b356740002daf9bcce7040adccda5fb9cc",
@@ -85,13 +85,13 @@
   "evidence_harness/skills/harness-verify-evidence/references/verification.md": "88318e5d0d5b42d34916457d5782d3ccd8a0d5ffb3dcbb30507dabebb3a05c9d",
   "evidence_harness/skills/harness-verify-evidence/scripts/actions.py": "b0bf28069143c8c6295c4e9e67b2f638fd879e66823020647e20ada2746dfe71",
   "evidence_harness/skills/harness-verify-evidence/scripts/batch_evidence.py": "cffd55b79cc14830b2cf70e27d5b1a7bda358a29b2bfa02b2639d3ec768b8084",
-  "evidence_harness/skills/harness-verify-evidence/scripts/evidence_rules.py": "959f895b600e17b4ef0dd77151385605d2747c71858b26a3670c3646e1cccf61",
+  "evidence_harness/skills/harness-verify-evidence/scripts/evidence_rules.py": "487c3a583bdb1d5c983e3f22e54c228efc6e1a22da1f977f7158017884df64ba",
   "evidence_harness/skills/harness-verify-evidence/scripts/evidence_scope.py": "69e3d9b1b81499b0d3fa49167554104b2626f0c60862cd6efbdc78c6724e85f9",
   "evidence_harness/skills/harness-verify-evidence/scripts/facts.py": "968fadf392c9b89ef68f61d73625d5915ed19e6cdddae9a465e2c188146d7a33",
   "evidence_harness/skills/harness-verify-evidence/scripts/material_usage.py": "a16483199f771266cde63c41ad60cc1522272aac6652b4bd8ada0546db63c15c",
   "evidence_harness/skills/harness-verify-evidence/scripts/reviewed.py": "752a631c4f3cfc5c41ce3ea5af57224f458e2eee3f097138a7ea52fc48bf1cd0",
   "evidence_harness/skills/harness-verify-evidence/scripts/run.py": "515efad81050ced1ae686958a8173aaaa095628f022ea0c96be2512a82f94c3e",
-  "evidence_harness/skills/harness-verify-evidence/scripts/single_slot_relations.py": "c2fe3b7d8c12a33ca7394085e02f02fd018cd012460bc5988927d60079e6ad0f",
+  "evidence_harness/skills/harness-verify-evidence/scripts/single_slot_relations.py": "2e083accbd4b4a68eae739f892de8e1e839e094b3c5588f419e1470bbca82479",
   "evidence_harness/skills/harness-verify-evidence/scripts/supplement_search.py": "0a3c1d0da7900b1a8ec6a4f7fc6e062f690f20beef0fac5a17faeb804e3305b4",
   "evidence_harness/skills/harness-verify-evidence/scripts/support_relations.py": "13612af9005d02d3b0f918576ac61d041cf0ced972443f3ba8a2db54a648326c",
   "evidence_harness/skills/harness-verify-evidence/SKILL.md": "5ef105e06ef50039d5c01cb920eace05a697e55e0383908af8c078297d7d0608",
@@ -118,5 +118,6 @@
   "evidence_harness/verify.py": "489dd9d214246f17d147e509700bf3d7e9e984200e9c3c943d778ed534bcb40a",
   "tests/test_single_slot_network.py": "6447fa5983794699088a3b900bf41ab3662a9a3618c05e5c2ae9eadc5a4e772a",
   "tests/test_single_slot_reassessment.py": "52a9efd983574c0c58a43f7a5c3b7a5d7ccba29ef5219cc310cc021109b8b0b8",
-  "tests/test_single_slot_relations.py": "82d4e82fa630a8e96f569321b8c2d73e40eeb6d5adbf7348f40f761495f845a6"
+  "tests/test_single_slot_relations.py": "82d4e82fa630a8e96f569321b8c2d73e40eeb6d5adbf7348f40f761495f845a6",
+  "tests/test_temporal_relations.py": "26462451ebbc8d3e86c3128fa53131b0331b428ace168489145fdd3b4eb75f86"
 }

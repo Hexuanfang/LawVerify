@@ -252,6 +252,41 @@ def complete_named_refund_liability(statement, quote):
     return (coverage is None or coverage[0] == coverage[1]) and set(REFUND_LIABILITY_SCOPE.findall(statement)) <= set(REFUND_LIABILITY_SCOPE.findall(quote))
 
 
+def supported_event_at_month_precision(statement, ref, evidence):
+    """同一事实只有年月原文时保留部分支持，具体日仍是待核项。"""
+    parts = {re.sub(r"\s+", "", compact_numbers(part)).rstrip("。") for part in statement.splitlines() if part.strip()}
+    if len(parts) != 1:
+        return False
+    target = parts.pop()
+    dates = list(DATE.finditer(target))
+    if len(dates) != 1:
+        return False
+    date = dates[0]
+    year, month, day, separated = date.groups()
+    if not year or not day or separated or not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
+        return False
+    if not re.search(r"入职|就职|离职|签署|签订|订立|交付|收货|支付|付款|到账|开工|完工|成立|解除", target):
+        return False
+    # 仅移除具体日，保留主体、事项、年月和其他全部限定，不能借相邻事件的日期补齐。
+    coarse = target[:date.start()] + f"{year}年{month}月" + target[date.end():]
+    item = evidence.get(ref["evidence_id"])
+    quote = ref["quote"]
+    if not item or item.text[ref["start"]:ref["end"]] != quote:
+        return False
+    sentence = containing_sentence(item.text, ref["start"], ref["end"])
+    actual = re.sub(r"\s+", "", compact_numbers(quote))
+    if date_keys(actual) != [(int(year), int(month), None)]:
+        return False
+    if not re.match(re.escape(coarse) + r"(?:[，,。；;！？!?]|$)", actual):
+        return False
+    # 截取的引文可能省略句首的诉请、转述或句尾的否定，按同一原文句核实。
+    if (not re.sub(r"\s+", "", compact_numbers(sentence)).startswith(coarse)
+            or ATTRIBUTED.search(sentence) or OBLIGATION.search(sentence)
+            or re.search(r"主张|辩称|诉请|请求|假设|假定|如果|计划|拟|尚待|并未|实际上未|没有|但|然而|不实|否认", sentence)):
+        return False
+    return not support_conflict(target, sentence)
+
+
 def supported_event_without_quantity(statement, quote):
     """定量限定缺失时，只承认有共同主体线索的已发生事件。"""
     if NEGATED_PARTIAL_EVENT.search(statement) or NEGATED_PARTIAL_EVENT.search(quote):
@@ -643,6 +678,11 @@ def check_cited_support(claim, references, coverage, missing, reason, evidence=N
         keep = [ref for ref in support if (coverage == "PARTIAL" or
                 coverage == "FULL" and not date_keys(ref["quote"]) and not quantity_keys(ref["quote"]))
                 and supported_event_without_quantity(claim["statement"], ref["quote"])]
+        if coverage in {"FULL", "PARTIAL"}:
+            coarse_dates = [ref for ref in support if supported_event_at_month_precision(statement, ref, source_map)]
+            if coarse_dates:
+                keep.extend(coarse_dates)
+                missing = ["同一事实已有年月记载，仍需核对具体日期的原始记录。", *missing]
         if coverage == "PARTIAL":
             receipts, missing_payment_binding, references = first_refund_receipts(
                 claim["statement"], references, {item.evidence_id:item for item in (evidence or {}).values()})

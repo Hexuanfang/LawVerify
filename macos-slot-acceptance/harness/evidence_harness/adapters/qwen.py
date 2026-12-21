@@ -199,6 +199,12 @@ class Qwen:
         single_reassess = stage == "single_reassess"
         if single_reassess:
             schema, task = batch_schema(data["items"], initial=False), SINGLE_REASSESS_TASK
+            if any(claim.get("semantic_hints", {}).get("first_refund_obligation_candidates")
+                   for item in data["items"] for claim in item["claims"]):
+                task += ("\n首笔退款：first_refund_obligation_candidates 是待核付款主体、收款主体及退款义务原文。"
+                         "若到账记录未直接写明付款方或退款事项，须另选记载同一义务及相同收款方的候选为 CONTEXT，"
+                         "再选择明确首笔实际到账的跨度为 SUPPORT。单有返还义务或孤立到账不能证明实际退款；"
+                         "日期不明时保留 PARTIAL 并明确缺项。")
             # 单槽候选复用现有严格回包契约，保持正式多槽提示不受影响。
             stage = "batch_reassess"
         elif stage in BATCH_TASKS:

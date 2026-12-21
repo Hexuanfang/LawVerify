@@ -1,0 +1,78 @@
+name: Diagnose macOS account TLS
+on:
+  push:
+    branches: [codex/mac-account-probe-20261221]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.12.0'
+          enable-cache: false
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        if: matrix.arch == 'x64'
+        with:
+          micromamba-version: '2.3.3-0'
+          generate-run-shell: false
+          init-shell: none
+      - name: Compare the packaged Python TLS implementations
+        shell: bash
+        run: |
+          set -euo pipefail
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/python-home"
+          runtime="$RUNNER_TEMP/Installed Applications/runtime"
+          mkdir -p "$(dirname "$runtime")"
+          if [[ "${{ matrix.arch }}" == arm64 ]]; then
+            uv python install 3.13.14 --no-bin
+            managed="$(uv python find --managed-python 3.13.14)"
+            ditto "$(dirname "$(dirname "$managed")")" "$runtime"
+          else
+            micromamba create --yes --prefix "$runtime" --channel conda-forge --strict-channel-priority 'python=3.13.18' pip
+          fi
+          python="$runtime/bin/python3"
+          uv --no-cache pip install --break-system-packages --python "$python" --no-deps 'certifi==2026.11.20' 'truststore==0.10.5'
+          "$python" -I -B - <<'PY'
+          import json, platform, ssl, sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+          import certifi, truststore
+          print(platform.platform(), platform.machine(), sys.version, ssl.OPENSSL_VERSION, flush=True)
+          print(ssl.get_default_verify_paths(), ssl.create_default_context().cert_store_stats(), flush=True)
+          def check(label, context):
+              expected = [("profile", None, 401), ("login", b"{}", 400)]
+              result = True
+              for action, body, status in expected:
+                  request = Request("https://lawverify.zhijing.fun/api/account/" + action, body,
+                                    {"Content-Type": "application/json"} if body else {})
+                  try:
+                      with urlopen(request, context=context, timeout=15) as response:
+                          print(label, action, response.status, flush=True)
+                          result = False
+                  except HTTPError as error:
+                      with error:
+                          envelope = json.loads(error.read(262144))
+                      print(label, action, error.code, envelope.get("error", {}).get("code"), flush=True)
+                      result = result and error.code == status and envelope.get("success") is False
+                  except (URLError, OSError) as error:
+                      print(label, action, type(error).__name__, str(error), flush=True)
+                      result = False
+              return result
+          default = check("default", ssl.create_default_context())
+          native = check("native", truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+          bundled = check("bundled", ssl.create_default_context(cafile=certifi.where()))
+          no_roots = check("empty-roots", ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+          print("default", default, "native", native, "bundled", bundled, "empty-roots", no_roots, flush=True)
+          assert native and bundled and not no_roots
+          PY

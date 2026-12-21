@@ -1,7 +1,7 @@
-name: Verify and repair Mac arm64 account transport
+name: Verify Mac arm64 TLS handshake compatibility
 on:
   push:
-    branches: [codex/mac-0.4.0-arm64-login-fix]
+    branches: [codex/mac-0.4.0-arm64-handshake-fix]
 permissions:
   contents: read
   actions: read
@@ -60,11 +60,11 @@ jobs:
           test "$before" != "$after"
           test ! -e "$bundle/desktop_backend/account.py"
           printf 'Original account.pyc: %s\nPatched account.pyc: %s\n' "$before" "$after" > "$verification/account-bytecode-sha256.txt"
-          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle"
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --deep --strict "$app"
           ln -s /Applications "$image/Applications"
-          name=LawVerify-Mac-0.4.0-arm64-login-tls-fix-unsigned.dmg
+          name=LawVerify-Mac-0.4.0-arm64-handshake-fix-unsigned.dmg
           dmg="$out/$name"
           hdiutil create -fs HFS+ -volname LawVerify -srcfolder "$image" -format UDZO -imagekey zlib-level=6 "$dmg"
           hdiutil verify "$dmg"
@@ -76,7 +76,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist")" = 0.4.0
           bundle="$installed/Contents/Resources/local-evidence-cpu"
           python="$bundle/parsing/docling-cpu/runtime/bin/python3"
-          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" | tee "$verification/patched.json"
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof | tee "$verification/patched.json"
           "$python" -I -B - "$bundle" <<'PY'
           import json, subprocess, sys
           from pathlib import Path
@@ -102,7 +102,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: LawVerify-Mac-0.4.0-arm64-login-tls-fix
+          name: LawVerify-Mac-0.4.0-arm64-handshake-fix
           path: .work/app/mac-account-fix/out/*
           compression-level: 0
           retention-days: 14
@@ -110,7 +110,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-account-fix-verification-arm64
+          name: macos-account-handshake-fix-verification-arm64
           path: .work/app/mac-account-fix/verification/
           retention-days: 14
           if-no-files-found: ignore

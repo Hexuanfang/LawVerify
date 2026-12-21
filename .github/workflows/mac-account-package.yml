@@ -1,0 +1,116 @@
+name: Verify and repair Mac arm64 account transport
+on:
+  push:
+    branches: [codex/mac-0.4.0-arm64-login-fix]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: LawVerify-Mac-0.4.0-arm64
+          path: .work/app/mac-account-fix/original
+          run-id: 50572522912
+          github-token: ${{ github.token }}
+      - name: Reproduce the original error and verify the patched DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          work="$GITHUB_WORKSPACE/.work/app/mac-account-fix"
+          original="$work/original/LawVerify-Mac-0.4.0-arm64-unsigned.dmg"
+          mount="$work/mount"
+          image="$work/image"
+          installed="$work/Installed Applications/LawVerify.app"
+          verification="$work/verification"
+          out="$work/out"
+          mkdir -p "$mount" "$image" "$(dirname "$installed")" "$verification" "$out"
+          exec > >(tee "$verification/package.log") 2>&1
+          trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
+          (cd "$(dirname "$original")" && shasum -a 256 -c "$(basename "$original").sha256")
+          test "$(shasum -a 256 "$original" | awk '{print $1}')" = db2531f7271ee035c49a6b2b8c4093c48caf0e764c20eeafbc0db4cb08cc1e76
+          hdiutil verify "$original"
+          hdiutil attach "$original" -readonly -nobrowse -mountpoint "$mount"
+          ditto "$mount/LawVerify.app" "$image/LawVerify.app"
+          hdiutil detach "$mount"
+          app="$image/LawVerify.app"
+          bundle="$app/Contents/Resources/local-evidence-cpu"
+          python="$bundle/parsing/docling-cpu/runtime/bin/python3"
+          test "$(lipo -archs "$app/Contents/MacOS/lawverify-desktop")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.4.0
+          codesign --verify --deep --strict "$app"
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --baseline | tee "$verification/baseline.json"
+          test -f "$bundle/desktop_backend/account.pyc"
+          test ! -e "$bundle/desktop_backend/account.py"
+          before="$(shasum -a 256 "$bundle/desktop_backend/account.pyc" | awk '{print $1}')"
+          "$python" -I -B - "$bundle" <<'PY'
+          import sys, runpy
+          from pathlib import Path
+          stage_file = runpy.run_path("scripts/desktop/compile-python-release.py")["stage_file"]
+          stage_file(Path("app"), Path(sys.argv[1]), Path("desktop_backend/account.py"))
+          PY
+          after="$(shasum -a 256 "$bundle/desktop_backend/account.pyc" | awk '{print $1}')"
+          test "$before" != "$after"
+          test ! -e "$bundle/desktop_backend/account.py"
+          printf 'Original account.pyc: %s\nPatched account.pyc: %s\n' "$before" "$after" > "$verification/account-bytecode-sha256.txt"
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle"
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --deep --strict "$app"
+          ln -s /Applications "$image/Applications"
+          name=LawVerify-Mac-0.4.0-arm64-login-tls-fix-unsigned.dmg
+          dmg="$out/$name"
+          hdiutil create -fs HFS+ -volname LawVerify -srcfolder "$image" -format UDZO -imagekey zlib-level=6 "$dmg"
+          hdiutil verify "$dmg"
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          ditto "$mount/LawVerify.app" "$installed"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$installed"
+          test "$(lipo -archs "$installed/Contents/MacOS/lawverify-desktop")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist")" = 0.4.0
+          bundle="$installed/Contents/Resources/local-evidence-cpu"
+          python="$bundle/parsing/docling-cpu/runtime/bin/python3"
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" | tee "$verification/patched.json"
+          "$python" -I -B - "$bundle" <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          bundle = Path(sys.argv[1])
+          command = [sys.executable, "-I", "-B", "-X", "utf8", "-u", "-c",
+                     "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('desktop_backend', run_name='__main__')",
+                     "account"]
+          for request, status in (({"action": "profile"}, 401), ({"action": "login", "body": {}}, 400)):
+              result = subprocess.run(command, cwd=bundle, input=json.dumps(request), text=True,
+                                      capture_output=True, check=True, timeout=30)
+              assert json.loads(result.stdout)["status"] == status, result
+          print("PASS packaged desktop account IPC", flush=True)
+          PY
+          LAWVERIFY_DESKTOP_GATEWAY=1 LOCAL_EVIDENCE_OCR_CACHE_DIR="$verification/ocr-cache" "$python" -I -B scripts/desktop/smoke-macos-release.py "$installed" arm64 "$verification"
+          (cd "$out" && shasum -a 256 "$name" > "$name.sha256")
+          {
+            echo '### Original installed 0.4.0'
+            cat "$verification/baseline.json"
+            echo '### Patched installed 0.4.0'
+            cat "$verification/patched.json"
+            echo '### Artifact SHA-256'
+            cat "$out/$name.sha256"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LawVerify-Mac-0.4.0-arm64-login-tls-fix
+          path: .work/app/mac-account-fix/out/*
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-account-fix-verification-arm64
+          path: .work/app/mac-account-fix/verification/
+          retention-days: 14
+          if-no-files-found: ignore

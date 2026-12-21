@@ -29,6 +29,7 @@ jobs:
           mount="$work/mount"
           app="$work/Installed Applications/LawVerify.app"
           mkdir -p "$mount" "$(dirname "$app")"
+          exec > >(tee "$work/verification.log") 2>&1
           trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
           test "$(shasum -a 256 "$original" | awk '{print $1}')" = 9c0ebd2325cb6f5dd48d32b14c0aeabc83783737d656c29f79cc0a62146d8899
           hdiutil verify "$original"
@@ -39,17 +40,32 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/lawverify-desktop")" = x86_64
           bundle="$app/Contents/Resources/local-evidence-cpu"
           python="$bundle/parsing/docling-cpu/runtime/bin/python3"
+          "$python" -I -B -c 'import ssl,certifi,sys; from pathlib import Path; print(sys.version,ssl.OPENSSL_VERSION); print(ssl.get_default_verify_paths(), ssl.create_default_context().cert_store_stats()); print("certifi",certifi.where(),Path(certifi.where()).is_file())'
+          set +e
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --baseline | tee "$work/baseline.json"
+          baseline_status=${PIPESTATUS[0]}
+          echo "Original account test exit status: $baseline_status"
+          set -e
           "$python" -I -B - "$bundle" <<'PY'
           import sys, runpy
           from pathlib import Path
           stage_file = runpy.run_path("scripts/desktop/compile-python-release.py")["stage_file"]
           stage_file(Path("app"), Path(sys.argv[1]), Path("desktop_backend/account.py"))
           PY
+          set +e
           "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof | tee "$work/account.json"
-          cat "$work/account.json" >> "$GITHUB_STEP_SUMMARY"
+          candidate_status=${PIPESTATUS[0]}
+          echo "Patched account test exit status: $candidate_status"
+          if [[ "$candidate_status" != 0 ]]; then
+            SSL_CERT_FILE="$("$python" -I -B -c 'import certifi; print(certifi.where())')" "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof | tee "$work/explicit-ca.json"
+          fi
+          exit "$candidate_status"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: macos-intel-handshake-account-evidence
-          path: .work/app/mac-account-intel/account.json
+          path: |
+            .work/app/mac-account-intel/*.json
+            .work/app/mac-account-intel/verification.log
           if-no-files-found: error
           retention-days: 14

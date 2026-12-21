@@ -711,12 +711,51 @@ def check_cited_support(claim, references, coverage, missing, reason, evidence=N
     return references, coverage, list(dict.fromkeys([gap, *missing]))[:20], gap
 
 
+def explicit_completed_payment(statement, ref, source):
+    """同名主体、同类协议及明确款项的完整实际履行，可直接反驳完成后仍未付款的主张。"""
+    parts = {part.strip().rstrip("。") for part in statement.splitlines() if part.strip()}
+    if len(parts) != 1 or source is None:
+        return False
+    target = parts.pop()
+    payer = re.match(REFUND_PARTY, target)
+    agreement = re.search(r"(?:执行和解|诉前调解|调解|和解)协议", target)
+    objects = set(PAYMENT_PRINCIPAL.findall(target)) | set(PAYMENT_ANCILLARY.findall(target))
+    if not payer or not agreement or len(objects) != 1:
+        return False
+    party = re.escape(payer[0])
+    agreement_type = re.escape(agreement[0])
+    payment = rf"(?:案涉|拖欠|所欠|应付)?{re.escape(objects.pop())}"
+    # 只修正这一完整否定命题，显式协议编号、额外时间、其他款项等限定仍须另行核对。
+    expected = rf"{party}(?:在|于)?{agreement_type}(?:已(?:经)?|全部)?履行完毕(?:之)?后(?:仍|尚)?(?:未|没有)(?:实际)?(?:支付|付款|给付|清偿|偿还){payment}"
+    if not re.fullmatch(expected, target):
+        return False
+    quote = ref["quote"]
+    if not 0 <= ref["start"] < ref["end"] <= len(source.text) or source.text[ref["start"]:ref["end"]] != quote:
+        return False
+    sentence = containing_sentence(source.text, ref["start"], ref["end"])
+    # 裸露的同文片段也可能省略了请求或转述前缀，必须核对完整的实际原文句。
+    compact = quote.strip().rstrip("。；！？!?")
+    if (sentence.strip() != compact or ATTRIBUTED.search(sentence) or COMPLETION_OTHER.search(sentence)
+            or re.search(r"请求|诉请|主张|辩称|声称|计划|承诺|另一|其他|假设|如果", sentence)):
+        return False
+    duty = payment + r"(?:的)?(?:付款|支付|给付|偿还)义务"
+    actual = r"(?:已(?:经)?(?:实际)?|实际)?"
+    full = r"(?:全部|全额|完全|悉数)"
+    according = rf"(?:按|按照|依照|依据|根据){agreement_type}(?:约定的?|项下的?)?"
+    result = rf"(?:{full})?(?:付清|结清|清偿完毕|支付完毕)(?:{full})?{payment}"
+    direct = rf"{party}{actual}(?:{according}{actual}{result}|{according}{full}{duty}{actual}(?:{full})?履行完毕|"
+    direct += rf"{according}{actual}(?:{full})?履行完毕{full}{duty}|(?:{full})?履行完毕{agreement_type}(?:项下的?|约定的?){full}{duty})"
+    return bool(re.fullmatch(direct, compact))
+
+
 def completed_settlement_reference(statement, ref, evidence):
     """已实际履行的引文须在同一可定位原文中对应具体付款义务。"""
     payer = re.match(REFUND_PARTY, statement)
     quote = ref["quote"]
     if not payer or ATTRIBUTED.search(quote):
         return None
+    if explicit_completed_payment(statement, ref, evidence.get(ref["evidence_id"])):
+        return ref
     if (payer[0] in quote and re.search(r"(?:调解|和解)协议", quote)
             and SETTLEMENT_PAYMENT.search(quote) and not (COMPLETION_OTHER.search(quote) or re.search(r"约定|承诺", quote))):
         return ref

@@ -5,6 +5,7 @@ from .evidence_rules import (
     ACTUAL_REFUND_ASSERTION, ACTUAL_REFUND_RECEIPT, HISTORICAL_REFUND_REFUSAL,
     ATTRIBUTED, BEFORE_NONPAYMENT, BEFORE_SETTLEMENT, PARTIAL_REFUND,
     REFUND_BENEFICIARY, REFUND_PARTY, FIRST_INSTALLMENT, NEGATED_REFUND_ORDER, date_keys, quantity_keys, source_words,
+    explicit_completed_payment,
 )
 from .support_relations import AWARD_RESULT, SETTLEMENT_FORMATION, award_result_present
 
@@ -139,10 +140,14 @@ def contradictory_payment_support(statement, references):
             and len(object_words & source_words(ref["quote"])) >= min(2, len(object_words))}
 
 
-def check_single_slot_relations(statement, references):
+def check_single_slot_relations(statement, references, by_alias=None):
     contradictory = contradictory_payment_support(statement, references)
     checked = []
     for index, ref in enumerate(references):
+        if (by_alias and ref["relation"] != "OPPOSE"
+                and explicit_completed_payment(statement, ref, by_alias.get(ref["evidence_id"]))):
+            checked.append({**ref, "relation": "OPPOSE", "reason": "该原文明确记载同一付款义务已全部实际履行。"})
+            continue
         gap = refund_context(statement, ref["quote"]) if ref["relation"] == "OPPOSE" else None
         if index in contradictory:
             gap = "同一付款的明确总笔数与主张相反，该引文不能作为支持。"

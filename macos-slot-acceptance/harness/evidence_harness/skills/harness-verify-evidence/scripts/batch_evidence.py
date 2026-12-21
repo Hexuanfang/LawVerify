@@ -98,13 +98,21 @@ class BatchItem:
                     require(get_text(ref["relation"], code, 16) in {"SUPPORT", "OPPOSE", "CONTEXT"}, code)
                     get_text(ref["reason"], code)
                 claim = single_claims[row["claim_id"]]
-                references = check_single_slot_relations(claim["statement"], references)
-                # 在可能补全明确裁判结果前，先验证被替换的模型字段，原校验随后照常执行。
+                checked = check_single_slot_relations(claim["statement"], references, by_alias)
+                added_opposition = any(before["relation"] != "OPPOSE" and after["relation"] == "OPPOSE"
+                                       for before, after in zip(references, checked, strict=True))
+                references = checked
+                # 在可能更正实际证明关系前，先验证被替换的模型字段，原校验随后照常执行。
                 row_code = "INVALID_ASSESSMENT"
                 require(get_text(row.get("coverage"), row_code, 16) in {"FULL", "PARTIAL", "NONE", "UNCERTAIN"}, row_code)
                 get_text(row.get("reason"), row_code)
                 for missing in get_array(row.get("missing"), row_code, 20):
                     get_text(missing, row_code, 500)
+                if added_opposition:
+                    reason = "实际引文明示同一付款义务已全部实际履行，与所核未付款主张相反。"
+                    row = {**row, "reason": reason}
+                    if not any(ref["relation"] == "SUPPORT" for ref in references):
+                        row = {**row, "coverage": "NONE", "missing": []}
                 completed = exact_disposition_assessment(claim, row, references, by_alias)
                 if completed is not None:
                     return completed

@@ -61,6 +61,15 @@ npm --prefix app/law-view run build
 
 macOS 的证据检索解释器从 `LOCAL_EVIDENCE_RETRIEVAL_PYTHON` 读取，需在目标架构配置兼容的 Docling 与检索原生依赖。Harness 使用本项目 `harness/.venv/bin/python` 或 `LAWVERIFY_EVIDENCE_HARNESS_PYTHON`。按两种架构验证原生构建、Python 进程及桥接后方可验收。
 
+Intel 随包 Conda Python 迁移到安装目录后，OpenSSL 默认 CA 路径可能仍指向构建机。桌面后端启动时在默认 CA 路径不可用且未指定 `SSL_CERT_FILE` 或 `SSL_CERT_DIR` 的情况下，读取当前运行时内的 `ssl/cacert.pem`。Mac 账号连接在 TLS 握手提前中断时尝试一次 X25519 兼容握手，仍执行证书与主机名校验。
+
+两种架构的 DMG 均须从实际安装目录运行账号联网验收。以下命令从仓库根目录执行，使用安装包自身的 Python，验证无凭据资料请求返回 HTTP 401、空登录请求返回 HTTP 400。对 0.4.0 的 OpenSSL 握手兼容修复可追加 `--simulate-handshake-eof`，核对握手中断后的回退行为。
+
+```sh
+bundle='/Applications/LawVerify.app/Contents/Resources/local-evidence-cpu'
+"$bundle/parsing/docling-cpu/runtime/bin/python3" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle"
+```
+
 ## 验收
 
 ```sh

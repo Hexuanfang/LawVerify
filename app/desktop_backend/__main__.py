@@ -10,6 +10,7 @@ from .account import run_account
 from .files import MAX_MESSAGE, RequestError, directory, encode
 from .legal import Legal
 from .materials import MaterialParser, process_material
+from .platform_tls import configure_bundled_ca
 from .release import latest_release_version
 from .review import Reviews
 from .workspace import Workspace
@@ -89,6 +90,7 @@ def serve(staging, *, root=None):
 
 
 def main():
+    configure_bundled_ca()
     os.environ["LAWVERIFY_DESKTOP_GATEWAY"] = "1"
     parser = argparse.ArgumentParser(description="LawVerify Python 桌面服务")
     commands = parser.add_subparsers(dest="mode", required=True)

@@ -26,7 +26,7 @@ class PythonReleaseTests(unittest.TestCase):
             self.assertTrue(source_files)
             self.assertTrue(all(path.is_relative_to(VENDOR) for path in source_files))
             self.assertFalse(list(target.rglob("__pycache__")))
-            for relative in ("desktop_backend/__main__.pyc", "document_review/desktop.pyc",
+            for relative in ("desktop_backend/__main__.pyc", "desktop_backend/platform_tls.pyc", "document_review/desktop.pyc",
                              "document_review/_search_worker.pyc", "retrieval/run.pyc",
                              "retrieval/doclingrag/__init__.pyc", "parsing/parse.pyc",
                              "parsing/adapter/cache.pyc", "harness/evidence_harness/__init__.pyc",
@@ -38,6 +38,7 @@ class PythonReleaseTests(unittest.TestCase):
             subprocess.run([sys.executable, "-I", "-B", "-c",
                             "import importlib.util, sys; sys.path.insert(0, sys.argv[1]); "
                             "assert importlib.util.find_spec('desktop_backend.__main__').origin.endswith('.pyc'); "
+                            "from desktop_backend.platform_tls import configure_bundled_ca; assert callable(configure_bundled_ca); "
                             "assert importlib.util.find_spec('document_review.desktop').origin.endswith('.pyc')",
                             str(target)], check=True)
 

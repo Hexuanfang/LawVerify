@@ -1,0 +1,39 @@
+name: P0 single-slot macOS acceptance
+
+on:
+  push:
+    branches:
+      - codex/p0-single-slot-macos-20261222
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Single-slot ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: macos-slot-acceptance/harness
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify architecture and pinned candidate package
+        run: |
+          python -c "import platform,sys; expected={'arm64':'arm64','x64':'x86_64'}['${{ matrix.arch }}']; print(platform.platform(),platform.machine(),sys.version); assert platform.machine()==expected"
+          python -c "import hashlib,json,pathlib; root=pathlib.Path('.'); files=json.loads(pathlib.Path('source-sha256.json').read_text()); assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==v for p,v in files.items()); print('candidate verified',len(files))"
+      - name: Verify single-slot semantics, local HTTP gateway and network recovery
+        run: python -S -X utf8 -B -m unittest discover -s tests -p 'test_single_slot*.py' -v

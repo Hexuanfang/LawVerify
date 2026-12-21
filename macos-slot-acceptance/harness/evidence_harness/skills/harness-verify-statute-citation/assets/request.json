@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "track": "litigation",
+  "stage": "first_instance",
+  "items": [
+    {
+      "fragment_id": "i1",
+      "fragment": "事实时点：2021-01-01",
+      "review_check_ids": [
+        "check-1"
+      ],
+      "initial_evidence": [
+        {
+          "evidence_id": "e1"
+        }
+      ]
+    }
+  ],
+  "event_date": "1995-01-01"
+}

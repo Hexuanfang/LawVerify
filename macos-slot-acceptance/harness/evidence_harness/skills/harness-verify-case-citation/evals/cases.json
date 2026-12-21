@@ -1,0 +1,15 @@
+{
+  "skill_id": "S7",
+  "assert_actions": [
+    "citation",
+    "candidates"
+  ],
+  "tests": [
+    "test_unified.UnifiedTests.test_combines_model_supplement_and_linked_legal_sources_over_http",
+    "test_unified.UnifiedTests.test_deduplicates_lookups_and_keeps_public_candidates_distinct",
+    "test_boundary_rules.BoundaryTests.test_br02_known_local_case_takes_priority_even_if_public_lookup_is_permitted",
+    "test_boundary_rules.BoundaryTests.test_br03_confirmed_opposition_and_mcp_timeout_are_both_visible"
+  ],
+  "sample_test": "test_unified.UnifiedTests.test_combines_model_supplement_and_linked_legal_sources_over_http",
+  "sample_asset": "assets/request.json"
+}

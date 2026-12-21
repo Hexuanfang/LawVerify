@@ -1,0 +1,55 @@
+name: Verify Intel Mac account handshake compatibility
+on:
+  push:
+    branches: [codex/mac-account-handshake-intel-20261221]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: LawVerify-Mac-0.4.0-x64
+          path: .work/app/mac-account-intel/original
+          run-id: 50572522912
+          github-token: ${{ github.token }}
+      - name: Verify patched account bytecode with original Intel runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          work="$GITHUB_WORKSPACE/.work/app/mac-account-intel"
+          original="$work/original/LawVerify-Mac-0.4.0-x64-unsigned.dmg"
+          mount="$work/mount"
+          app="$work/Installed Applications/LawVerify.app"
+          mkdir -p "$mount" "$(dirname "$app")"
+          trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
+          test "$(shasum -a 256 "$original" | awk '{print $1}')" = 9c0ebd2325cb6f5dd48d32b14c0aeabc83783737d656c29f79cc0a62146d8899
+          hdiutil verify "$original"
+          hdiutil attach "$original" -readonly -nobrowse -mountpoint "$mount"
+          ditto "$mount/LawVerify.app" "$app"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/lawverify-desktop")" = x86_64
+          bundle="$app/Contents/Resources/local-evidence-cpu"
+          python="$bundle/parsing/docling-cpu/runtime/bin/python3"
+          "$python" -I -B - "$bundle" <<'PY'
+          import sys, runpy
+          from pathlib import Path
+          stage_file = runpy.run_path("scripts/desktop/compile-python-release.py")["stage_file"]
+          stage_file(Path("app"), Path(sys.argv[1]), Path("desktop_backend/account.py"))
+          PY
+          "$python" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof | tee "$work/account.json"
+          cat "$work/account.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-intel-handshake-account-evidence
+          path: .work/app/mac-account-intel/account.json
+          if-no-files-found: error
+          retention-days: 14

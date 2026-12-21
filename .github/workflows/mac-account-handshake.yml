@@ -1,0 +1,91 @@
+name: Diagnose macOS arm64 TLS handshake EOF
+on:
+  push:
+    branches: [codex/mac-account-handshake-20261221]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.12.0'
+          enable-cache: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache: false
+      - name: Compare the bundled OpenSSL, Go and macOS curl
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          work="$RUNNER_TEMP/account-handshake"
+          mkdir -p "$work"
+          export UV_PYTHON_INSTALL_DIR="$work/python-home"
+          uv python install 3.13.14 --no-bin
+          python="$(uv python find --managed-python 3.13.14)"
+          "$python" -I -B scripts/desktop/probe-macos-handshake.py | tee "$work/python.json"
+          /usr/bin/curl --version | tee "$work/curl.txt"
+          /usr/bin/curl -sS -o /dev/null -w 'system curl HTTP %{http_code}\n' --max-time 12 https://lawverify.zhijing.fun/api/account/profile | tee -a "$work/curl.txt"
+          cat > "$work/probe.go" <<'GO'
+          package main
+          import ("crypto/tls"; "encoding/binary"; "fmt"; "io"; "net"; "net/http"; "time")
+          func main() {
+              listener, err := net.Listen("tcp", "127.0.0.1:0")
+              if err != nil { panic(err) }
+              defer listener.Close()
+              done := make(chan int)
+              go func() {
+                  conn, err := listener.Accept(); if err != nil { panic(err) }
+                  defer conn.Close()
+                  header := make([]byte, 5)
+                  if _, err := io.ReadFull(conn, header); err != nil { panic(err) }
+                  length := int(binary.BigEndian.Uint16(header[3:]))
+                  if _, err := io.ReadFull(conn, make([]byte, length)); err != nil { panic(err) }
+                  done <- length + 5
+              }()
+              raw, err := net.Dial("tcp", listener.Addr().String()); if err != nil { panic(err) }
+              conn := tls.Client(raw, &tls.Config{ServerName:"lawverify.zhijing.fun", NextProtos:[]string{"h2", "http/1.1"}})
+              go conn.Handshake()
+              fmt.Println("Go ClientHello bytes:", <-done)
+              conn.Close()
+              client := http.Client{Timeout:12*time.Second}
+              response, err := client.Get("https://lawverify.zhijing.fun/api/account/profile")
+              if err != nil { panic(err) }; defer response.Body.Close()
+              fmt.Println("Go HTTP:", response.StatusCode)
+          }
+          GO
+          go run "$work/probe.go" | tee "$work/go.txt"
+          "$python" -I -B - "$work/python.json" <<'PY'
+          import json,sys
+          from pathlib import Path
+          data=json.loads(Path(sys.argv[1]).read_text())
+          assert data["contexts"]["default"]["http"] == 401
+          assert data["contexts"]["X25519"]["http"] == 401
+          assert "UNEXPECTED_EOF_WHILE_READING" in data["length_sensitive_relay"]["default"]["result"]
+          assert "401 Unauthorized" in data["length_sensitive_relay"]["X25519"]["result"]
+          PY
+          {
+            echo '```json'
+            cat "$work/python.json"
+            echo '```'
+            echo '```'
+            cat "$work/curl.txt" "$work/go.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp "$work/python.json" "$work/curl.txt" "$work/go.txt" "$GITHUB_WORKSPACE/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-handshake-eof-evidence
+          path: |
+            python.json
+            curl.txt
+            go.txt
+          if-no-files-found: error
+          retention-days: 14

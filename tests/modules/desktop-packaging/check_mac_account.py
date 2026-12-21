@@ -5,17 +5,88 @@ import io
 import json
 import os
 import platform
+import select
+import socket
 import ssl
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
-from urllib.request import HTTPSHandler
+
+
+HOST = "lawverify.zhijing.fun"
+
+
+def read_exact(connection, size):
+    data = bytearray()
+    while len(data) < size:
+        part = connection.recv(size - len(data))
+        if not part:
+            raise EOFError("Incomplete TLS record")
+        data.extend(part)
+    return bytes(data)
+
+
+@contextmanager
+def handshake_limited_proxy():
+    """Simulate an HTTP CONNECT relay which closes TLS records larger than 1460 bytes."""
+    records = []
+    errors = []
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+
+        def serve():
+            try:
+                for _ in range(2):
+                    try:
+                        downstream, _ = listener.accept()
+                    except TimeoutError:
+                        return
+                    with downstream:
+                        downstream.settimeout(12)
+                        with downstream.makefile("rb") as headers:
+                            assert headers.readline().startswith(f"CONNECT {HOST}:443 ".encode())
+                            while line := headers.readline():
+                                if line in (b"\r\n", b"\n"):
+                                    break
+                        downstream.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                        header = read_exact(downstream, 5)
+                        record = header + read_exact(downstream, int.from_bytes(header[3:5], "big"))
+                        records.append(len(record))
+                        if len(record) > 1460:
+                            continue
+                        with socket.create_connection((HOST, 443), timeout=12) as upstream:
+                            upstream.sendall(record)
+                            peers = {upstream: downstream, downstream: upstream}
+                            while True:
+                                readable, _, _ = select.select(list(peers), [], [], 12)
+                                if not readable:
+                                    return
+                                for source in readable:
+                                    data = source.recv(65536)
+                                    if not data:
+                                        return
+                                    peers[source].sendall(data)
+            except (AssertionError, OSError, EOFError) as error:
+                errors.append(str(error))
+
+        thread = Thread(target=serve, daemon=True)
+        thread.start()
+        port = listener.getsockname()[1]
+        environment = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        environment["https_proxy"] = f"http://127.0.0.1:{port}"
+        with patch.dict(os.environ, environment, clear=True):
+            yield records
+        thread.join(timeout=10)
+        assert not thread.is_alive() and not errors, errors
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="LawVerify.app/Contents/Resources/local-evidence-cpu")
-    parser.add_argument("--baseline", action="store_true", help="Test the original 0.4.0 account behavior")
+    parser.add_argument("--baseline", action="store_true", help="Verify the original handshake EOF on 0.4.0")
+    parser.add_argument("--simulate-handshake-eof", action="store_true", help="Exercise a length-sensitive TLS relay")
     args = parser.parse_args()
     bundle = args.bundle.resolve(strict=True)
     assert sys.platform == "darwin"
@@ -24,46 +95,41 @@ def main():
     from desktop_backend.account import run_account
     from desktop_backend.files import RequestError
 
-    origin = "https://lawverify.zhijing.fun"
-    os.environ["LAWVERIFY_ACCOUNT_URL"] = origin
-    for variable in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
-        os.environ.pop(variable, None)
+    os.environ.pop("LAWVERIFY_ACCOUNT_URL", None)
 
-    def probe():
-        profile = run_account(io.BytesIO(b'{"action":"profile"}'))
-        login = run_account(io.BytesIO(b'{"action":"login","body":{}}'))
-        assert (profile["status"], profile["envelope"]["error"]["code"]) == (401, "UNAUTHORIZED")
-        assert (login["status"], login["envelope"]["error"]["code"]) == (400, "VALIDATION_ERROR")
-        return {"profile": 401, "login": 400}
+    actions = (("profile", b'{"action":"profile"}', 401, "UNAUTHORIZED"),
+               ("login", b'{"action":"login","body":{}}', 400, "VALIDATION_ERROR"))
+
+    def probe(payload, status, code):
+        reply = run_account(io.BytesIO(payload))
+        assert (reply["status"], reply["envelope"]["error"]["code"]) == (status, code)
+        return status
 
     result = {"architecture": platform.machine(), "python": sys.version.split()[0], "openssl": ssl.OPENSSL_VERSION}
-    if args.baseline:
-        try:
-            result["normal"] = probe()
-        except RequestError as error:
-            result["normal"] = str(error)
-    else:
-        import truststore
-        from desktop_backend.account import account_opener
+    try:
+        result["normal"] = {action: probe(payload, status, code) for action, payload, status, code in actions}
+    except RequestError as error:
+        if not args.baseline:
+            raise
+        result["normal"] = str(error)
 
-        handler = next(h for h in account_opener(origin).handlers if isinstance(h, HTTPSHandler))
-        assert isinstance(handler._context, truststore.SSLContext)
-        assert handler._context.verify_mode == ssl.CERT_REQUIRED and handler._context.check_hostname
-        result["normal"] = probe()
-
-    # 模拟默认 OpenSSL 信任库不可用，TLS 仍要求证书校验。
-    with patch.object(ssl, "_create_default_https_context", return_value=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)):
-        if args.baseline:
-            try:
-                probe()
-            except RequestError as error:
-                assert "暂时无法连接平台账号服务" in str(error)
-                result["empty_default_trust"] = str(error)
-            else:
-                raise AssertionError("Original TLS transport accepted a request with no trust roots")
-        else:
-            result["empty_default_trust"] = probe()
-
+    if args.baseline or args.simulate_handshake_eof:
+        result["length_sensitive_relay"] = {}
+        for action, payload, status, code in actions:
+            with handshake_limited_proxy() as records:
+                if args.baseline:
+                    try:
+                        probe(payload, status, code)
+                    except RequestError as error:
+                        assert "暂时无法连接平台账号服务" in str(error)
+                        outcome = str(error)
+                    else:
+                        raise AssertionError("Original account transport did not reproduce the handshake error")
+                    assert len(records) == 1 and records[0] > 1460, records
+                else:
+                    outcome = probe(payload, status, code)
+                    assert len(records) == 2 and records[0] > 1460 >= records[1], records
+            result["length_sensitive_relay"][action] = {"record_bytes": records, "result": outcome}
     print(json.dumps(result, ensure_ascii=False), flush=True)
 
 

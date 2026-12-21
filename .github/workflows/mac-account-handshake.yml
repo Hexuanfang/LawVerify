@@ -71,15 +71,21 @@ jobs:
           assert "UNEXPECTED_EOF_WHILE_READING" in data["length_sensitive_relay"]["default"]["result"]
           assert "401 Unauthorized" in data["length_sensitive_relay"]["X25519"]["result"]
           PY
+          bundle="$work/Installed Applications/local-evidence-cpu"
+          runtime="$bundle/parsing/docling-cpu/runtime"
+          mkdir -p "$(dirname "$runtime")"
+          ditto "$(dirname "$(dirname "$python")")" "$runtime"
+          ditto app/desktop_backend "$bundle/desktop_backend"
+          "$runtime/bin/python3" -I -B tests/modules/desktop-packaging/check_mac_account.py "$bundle" --simulate-handshake-eof | tee "$work/account.json"
           {
             echo '```json'
             cat "$work/python.json"
             echo '```'
             echo '```'
-            cat "$work/curl.txt" "$work/go.txt"
+            cat "$work/curl.txt" "$work/go.txt" "$work/account.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          cp "$work/python.json" "$work/curl.txt" "$work/go.txt" "$GITHUB_WORKSPACE/"
+          cp "$work/python.json" "$work/curl.txt" "$work/go.txt" "$work/account.json" "$GITHUB_WORKSPACE/"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64-handshake-eof-evidence
@@ -87,5 +93,6 @@ jobs:
             python.json
             curl.txt
             go.txt
+            account.json
           if-no-files-found: error
           retention-days: 14

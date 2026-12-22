@@ -1,17 +1,36 @@
-name: Verify Mac desktop
+name: Package Mac desktop 0.4.1
 
 on:
   push:
     branches:
-      - 'build/mac-desktop-*'
+      - 'codex/release-0.4.1-macos'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  prepare-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/desktop/fetch-macos-models.py .work/app/model-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-model-assets-0.4.1
+          path: .work/app/model-assets/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  package:
+    needs: prepare-models
     name: macOS ${{ matrix.arch }}
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.work/app/macos-release/cargo-target
     strategy:
       fail-fast: false
       matrix:
@@ -28,12 +47,45 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.12.0'
+          enable-cache: false
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        if: matrix.arch == 'x64'
+        with:
+          micromamba-version: '2.3.3-0'
+          generate-run-shell: false
+          init-shell: none
       - run: npm ci
+        working-directory: app/law-view
+      - run: npm test
         working-directory: app/law-view
       - run: npm run build
         working-directory: app/law-view
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
         working-directory: app/src-tauri
-      - run: cargo +stable build --release --locked --features tauri/custom-protocol
-        working-directory: app/src-tauri
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-model-assets-0.4.1
+          path: .work/app/macos-release/model-assets
+      - name: Assemble and verify DMG
+        shell: bash
+        run: bash scripts/desktop/package-macos.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
+          path: |
+            .work/app/macos-release/out/*.dmg
+            .work/app/macos-release/out/*.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-verification-${{ matrix.arch }}
+          path: .work/app/macos-release/verification/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -115,6 +115,94 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(row["snapshot"]["snapshot_id"], f"app-{self.revision}")
         self.assertEqual(self.commands, ["index", "associate"])
 
+    def test_abnormal_association_automatically_restarts_with_same_checkpoint(self):
+        from desktop_backend.runtime import AssociationInterrupted
+
+        attempts = []
+
+        def interrupt_once(python, cwd, module, command, folder, *args, **kwargs):
+            if command == "associate":
+                attempts.append((folder, preparation.read_json(folder / "rerank-cache.json")["path"]))
+                if len(attempts) == 1:
+                    raise AssociationInterrupted("退出码 1")
+            return self.process(python, cwd, module, command, folder, *args, **kwargs)
+
+        with patch("desktop_backend.preparation.python_module", side_effect=interrupt_once):
+            result = self.reviews.prepare(self.request(), self.job())
+        self.assertTrue(result["ready"])
+        self.assertEqual(self.commands, ["index", "associate"])
+        self.assertEqual(len(attempts), 2)
+        self.assertNotEqual(attempts[0][0], attempts[1][0])
+        self.assertEqual(attempts[0][1], attempts[1][1])
+
+    def test_abnormal_association_has_bounded_automatic_retries(self):
+        from desktop_backend.runtime import AssociationInterrupted
+
+        attempts = []
+
+        def interrupt(python, cwd, module, command, folder, *args, **kwargs):
+            if command == "associate":
+                attempts.append(command)
+                raise AssociationInterrupted("退出码 1")
+            return self.process(python, cwd, module, command, folder, *args, **kwargs)
+
+        with patch("desktop_backend.preparation.python_module", side_effect=interrupt):
+            with self.assertRaisesRegex(RequestError, "自动恢复.*2"):
+                self.reviews.prepare(self.request(), self.job())
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(self.commands, ["index"])
+        self.assertFalse(preparation.status(self.workspace, self.request(), Event())["ready"])
+
+    def test_cancelled_association_is_not_restarted(self):
+        from desktop_backend.runtime import AssociationInterrupted
+
+        job = self.job()
+        attempts = []
+
+        def interrupt_and_cancel(python, cwd, module, command, folder, *args, **kwargs):
+            if command == "associate":
+                attempts.append(command)
+                job["cancelled"].set()
+                raise AssociationInterrupted("退出码 1")
+            return self.process(python, cwd, module, command, folder, *args, **kwargs)
+
+        with patch("desktop_backend.preparation.python_module", side_effect=interrupt_and_cancel):
+            with self.assertRaisesRegex(RequestError, "已取消"):
+                self.reviews.prepare(self.request(), job)
+        self.assertEqual(attempts, ["associate"])
+
+    def test_known_association_error_is_not_restarted(self):
+        attempts = []
+
+        def reject(python, cwd, module, command, folder, *args, **kwargs):
+            if command == "associate":
+                attempts.append(command)
+                raise RequestError("明确业务错误")
+            return self.process(python, cwd, module, command, folder, *args, **kwargs)
+
+        with patch("desktop_backend.preparation.python_module", side_effect=reject):
+            with self.assertRaisesRegex(RequestError, "明确业务错误"):
+                self.reviews.prepare(self.request(), self.job())
+        self.assertEqual(attempts, ["associate"])
+
+    def test_changed_revision_is_not_restarted_after_abnormal_exit(self):
+        from desktop_backend.runtime import AssociationInterrupted
+
+        attempts = []
+
+        def interrupt_with_new_revision(python, cwd, module, command, folder, *args, **kwargs):
+            if command == "associate":
+                attempts.append(command)
+                self.snapshot["name"] = "changed during preparation"
+                self.revision = self.save(self.revision)
+                raise AssociationInterrupted("退出码 1")
+            return self.process(python, cwd, module, command, folder, *args, **kwargs)
+
+        with patch("desktop_backend.preparation.python_module", side_effect=interrupt_with_new_revision):
+            with self.assertRaisesRegex(RequestError, "案卷已更新"):
+                self.reviews.prepare(self.request(), self.job())
+        self.assertEqual(attempts, ["associate"])
+
     def test_settings_and_claim_approval_pending_block_restore(self):
         self.reviews.prepare(self.request(), self.job())
         with TemporaryDirectory(dir=self.workspace.staging) as temp:

@@ -8,6 +8,8 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+from desktop_backend.gateway import GatewayHTTPError
+
 from .association import associate, authority_snapshot, build, get_json, json_bytes, put_json, source_catalog
 from .docx import read_document
 from .paragraph_marker import QwenParagraphMarker
@@ -27,14 +29,14 @@ class LocalParagraphMarker:
 
 def build_empty(work, manifest, corpus):
     from retrieval.doclingrag.index import STRUCTURED_INDEX_VERSION, initialize
-    from retrieval.doclingrag.neural import MODEL_DIR, Encoder, add_vectors
+    from retrieval.doclingrag.neural import Encoder, add_vectors, model_directory
     from retrieval.doclingrag.provenance import index_scope, store_provenance
 
     work.mkdir()
     with closing(sqlite3.connect(work / "index.sqlite")) as db, db:
         db.row_factory = sqlite3.Row
         initialize(db, version=STRUCTURED_INDEX_VERSION)
-        add_vectors(db, Encoder(MODEL_DIR / "e5", threads=PREPARATION_MODEL_THREADS))
+        add_vectors(db, Encoder(model_directory() / "e5", threads=PREPARATION_MODEL_THREADS))
         store_provenance(db, {key: manifest[key] for key in ("case_id", "snapshot_id")}, {})
         put_json(work / "build.json", {"files": 0, "fragments": 0, "scope": index_scope(db), "corpus": str(corpus)})
 
@@ -46,7 +48,7 @@ def report_phase(progress):
     return report
 
 
-def prepare_index(directory, progress=None):
+def prepare_index(directory, progress=None, *, visual_cloud=True):
     manifest = directory / "manifest.json"
     corpus = directory / "materials"
     work = directory / "review"
@@ -55,10 +57,12 @@ def prepare_index(directory, progress=None):
     if data["documents"]:
         reused = directory / "reused-sources.json"
         excluded = directory / "excluded-pages.json"
+        supplements = directory / "visual-supplements.json"
         build(corpus, manifest, work, 4, projected_sources=projected_sources(directory),
               reused_sources=get_json(reused) if reused.is_file() else None,
               excluded_pages=get_json(excluded) if excluded.is_file() else None,
-              progress=report if progress is not None else None, model_threads=PREPARATION_MODEL_THREADS)
+              progress=report if progress is not None else None, model_threads=PREPARATION_MODEL_THREADS,
+              visual_cloud=visual_cloud, visual_supplements=get_json(supplements) if supplements.is_file() else None)
     else:
         report("index_vectors")
         build_empty(work, data, corpus)
@@ -130,12 +134,21 @@ def prepare_document(directory, stage, policy, progress=None):
     previous_association = get_json(previous) if previous.is_file() else None
     previous_d5 = directory / "reusable-decomposition.json"
     previous_reviewed = get_json(previous_d5) if previous_d5.is_file() else None
-    associate(work, directory / "document.docx", marker, procedure, approved=approved,
+    rerank_cache = None
+    rerank_cache_path = directory / "rerank-cache.json"
+    if rerank_cache_path.is_file():
+        from .rerank_cache import RerankBatchCache
+
+        try:
+            rerank_cache = RerankBatchCache(get_json(rerank_cache_path)["path"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    associate(work, directory / "document.docx", marker, procedure, approved=approved, top_k=None,
               event_date=event_date(upstream) if upstream else None,
               model_threads=PREPARATION_MODEL_THREADS,
               progress=report if progress is not None else None, upstream=upstream, procedure_sources=procedure_sources,
               previous_association=previous_association, decomposition_context=decomposition_context,
-              previous_reviewed=previous_reviewed)
+              previous_reviewed=previous_reviewed, rerank_cache=rerank_cache)
     associated = work / "associated"
     candidates = associated / "upstream-candidates.json"
     if upstream is not None and candidates.is_file():
@@ -163,8 +176,8 @@ def prepare_document(directory, stage, policy, progress=None):
         (directory / "review-profile.json").write_bytes(json_bytes(profile))
 
 
-def prepare(directory, stage, policy, progress=None):
-    prepare_index(directory, progress)
+def prepare(directory, stage, policy, progress=None, *, visual_cloud=True):
+    prepare_index(directory, progress, visual_cloud=visual_cloud)
     prepare_document(directory, stage, policy, progress)
 
 
@@ -235,6 +248,7 @@ def main():
     parser.add_argument("--config", type=Path)
     parser.add_argument("--sha256")
     parser.add_argument("--supplement", action="store_true")
+    parser.add_argument("--allow-visual-ocr", action="store_true")
     parser.add_argument("--progress", action="store_true")
     parser.add_argument("--progress-file", type=Path)
     parser.add_argument("--force-full", action="store_true")
@@ -247,18 +261,18 @@ def main():
 
             if args.progress_file is not None:
                 with args.progress_file.open("ab", buffering=0) as stream:
-                    result = parse_material(args.directory, args.sha256, supplement=args.supplement,
+                    result = parse_material(args.directory, args.sha256, supplement=args.supplement, cloud=args.allow_visual_ocr,
                                             progress=lambda done, total, phase: stream.write(
                                                 (json.dumps([done, total, phase], separators=(",", ":")) + "\n").encode("utf-8")))
             else:
-                result = parse_material(args.directory, args.sha256, supplement=args.supplement)
+                result = parse_material(args.directory, args.sha256, supplement=args.supplement, cloud=args.allow_visual_ocr)
             sys.stdout.buffer.write(json_bytes(result))
         elif args.command in ("prepare", "index", "associate"):
             if args.command != "index" and args.stage is None:
                 parser.error("prepare/associate requires --stage")
-            action = (lambda progress: prepare_index(args.directory, progress)) if args.command == "index" else (
-                lambda progress: (prepare if args.command == "prepare" else prepare_document)(
-                    args.directory, args.stage, args.config, progress))
+            action = (lambda progress: prepare_index(args.directory, progress, visual_cloud=args.allow_visual_ocr)) if args.command == "index" else (
+                lambda progress: prepare(args.directory, args.stage, args.config, progress, visual_cloud=args.allow_visual_ocr)
+                if args.command == "prepare" else prepare_document(args.directory, args.stage, args.config, progress))
             if args.progress:
                 with (args.directory / "progress.jsonl").open("ab", buffering=0) as stream:
                     action(lambda event: stream.write(
@@ -277,6 +291,8 @@ def main():
                                 legal_source_cache=args.legal_source_cache,
                                 legacy_legal_source_cache=args.legacy_legal_source_cache)
             sys.stdout.buffer.write(json_bytes(result))
+    except GatewayHTTPError as error:
+        parser.exit(2, f"{error}\n{error.record()}\n")
     except (KeyError, ImportError, OSError, TypeError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f"桌面核验失败（{type(error).__name__}）。\n")
     return 0

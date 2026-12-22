@@ -93,7 +93,7 @@ def validate_draft_binding(plan, draft):
         raise ValueError("D7 独立主张草案与当前放行映射不符。")
 
 
-def merge_claim_evidence(plan, blocks, catalog, initial, index, scope, documents, authority, own_cases):
+def merge_claim_evidence(plan, blocks, catalog, initial, index, scope, documents, authority, own_cases, *, ordinary_base_limit=None):
     association = plan.get("association")
     if not association:
         return initial
@@ -137,15 +137,26 @@ def merge_claim_evidence(plan, blocks, catalog, initial, index, scope, documents
         keep(eid)
     for eid in procedural:
         keep(eid)
-    for block in blocks:
-        old = block["initial_evidence_ids"]
-        ids = list(dict.fromkeys([*by_fragment.get(block["id"], []), *old]))
-        selected = []
+    allocations = []
+    def select(ids, selected):
         for eid in ids:
             if len(selected) == MAX_INITIAL:
                 break
-            if eid in raw and ordinary_allowed(raw[eid], banned, excluded_pages) and keep(eid):
+            if eid not in selected and eid in raw and ordinary_allowed(raw[eid], banned, excluded_pages) and keep(eid):
                 selected.append(eid)
+
+    for block in blocks:
+        old = block["initial_evidence_ids"]
+        claim_ids = by_fragment.get(block["id"], [])
+        ids = list(dict.fromkeys([*claim_ids, *old]))
+        selected = []
+        base_ids = ids if ordinary_base_limit is None else list(dict.fromkeys([*claim_ids, *old[:ordinary_base_limit]]))
+        select(base_ids, selected)
+        allocations.append((block, ids, selected))
+    for block, ids, selected in allocations:
+        # 在 D6 必要来源和所有原段基础预算之后，再使用剩余目录容量。
+        if ordinary_base_limit is not None:
+            select(ids, selected)
         block["initial_evidence_ids"] = selected
         block["initial_evidence_omitted"] = len(set(ids) - set(selected))
         old_citations = block["citations"]["evidence"]

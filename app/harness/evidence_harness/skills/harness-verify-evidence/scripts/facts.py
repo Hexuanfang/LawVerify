@@ -19,6 +19,27 @@ V2_SEARCH_QUERY_LIMIT = 512
 SECTION_PREFIX = re.compile(r"\s*(?:[（(][一二三四五六七八九十百0-9]+[）)]|[一二三四五六七八九十百0-9]+[、.．])\s*")
 DISCOURSE_CUES = {"答辩人认为", "原告认为", "被告认为", "申请人认为", "被申请人认为", "需要特别强调的是"}
 FACT_GAP = re.compile(r"(?:实际|持仓|买入|卖出|交易|签订|约定|亏损|盈亏|盈利分配|付款|转账|交付|收到|承担|提供资金)")
+QUOTE_OMISSION = re.compile(r"\.{3,}|…+")
+
+
+def recover_original_reference(text, quote):
+    """仅恢复同一原文句内两端均唯一的截短引证，返回包含中间事实的完整原文。"""
+    parts = QUOTE_OMISSION.split(quote)
+    if len(parts) != 2:
+        return None
+    left, right = (part.strip() for part in parts)
+    if len(left) < 8 or len(right) < 8:
+        return None
+    start, right_start = text.find(left), text.find(right)
+    if (start < 0 or right_start < 0 or text.find(left, start+1) >= 0
+            or text.find(right, right_start+1) >= 0):
+        return None
+    middle = text[start + len(left):right_start]
+    end = right_start + len(right)
+    if (right_start < start + len(left) or not middle or end-start > 320
+            or re.search(r"[。！？；!?;\r\n]", middle)):
+        return None
+    return {"start":start,"end":end,"quote":text[start:end]}
 
 
 def locate(text, item, code):
@@ -30,6 +51,10 @@ def locate(text, item, code):
         if start >= 0:
             require(text.find(quote, start + 1) == -1, code)
             return {"start": start, "end": start + len(quote), "quote": quote}
+        if code == "INVALID_EVIDENCE_REFERENCE" and QUOTE_OMISSION.search(quote):
+            recovered = recover_original_reference(text, quote)
+            require(recovered is not None, code)
+            return recovered
         # 模型偶尔合并了 OCR 空格或换行；仅在去除空白后唯一匹配时恢复原文。
         positions = [index for index, char in enumerate(text) if not char.isspace()]
         compact = "".join(text[index] for index in positions)
@@ -155,8 +180,10 @@ def read_assessment(item, by_id, prior, *, claim=None):
     missing = [get_text(value, code, 500) for value in get_array(item.get("missing"), code, 20)]
     reason = get_text(item.get("reason"), code)
     if claim is not None:
-        references, coverage, missing, reason = check_cited_support(claim, references, coverage, missing, reason)
-        references, coverage, missing, reason = check_cited_opposition(claim, references, coverage, missing, reason)
+        # 批量回包使用临时别名；已回切引证和原文护栏统一使用材料的真实证据 ID。
+        evidence = {source.evidence_id: source for source in by_id.values()}
+        references, coverage, missing, reason = check_cited_support(claim, references, coverage, missing, reason, evidence)
+        references, coverage, missing, reason = check_cited_opposition(claim, references, coverage, missing, reason, evidence)
     support = any(ref["relation"] == "SUPPORT" for ref in references)
     oppose = any(ref["relation"] == "OPPOSE" for ref in references)
     if coverage in {"FULL", "PARTIAL"} and not support:
@@ -300,6 +327,13 @@ class _Run(RunContext):
 
     def assess(self, evidence, stage, *, claims=None, scopes=None):
         claims = self.claims if claims is None else claims
+        if scopes is None:
+            from .batch_evidence import single_reassessment
+
+            evidence = list(evidence)
+            result = single_reassessment(self, evidence, stage, claims)
+            if result is not None:
+                return result
         by_id = {item.evidence_id: item for item in evidence}
         payload = {
             "claims": [{key: claim[key] for key in ("claim_id", "quote", "statement")} for claim in claims],

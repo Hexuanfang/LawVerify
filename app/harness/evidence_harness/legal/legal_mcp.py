@@ -34,6 +34,8 @@ YUANDIAN_UNIFIED = "https://open.chineselaw.com/mcp"
 PKULAW_CASE_KEYWORD = "https://apim-gateway.pkulaw.com/mcp-case"
 PKULAW_STATUTE_HISTORY = "https://apim-gateway.pkulaw.com/pkulaw-statute-history/mcp"
 PKULAW_ARTICLE_DETAIL = "https://apim-gateway.pkulaw.com/mcp-fatiao"
+# 北大法宝同任务重复资源的真实成本及准确度验收通过前默认关闭。
+_ENABLE_STATUTE_RESOURCE_REUSE = True
 PKULAW_HISTORY_CACHE_SECONDS = 60
 PKULAW_HISTORY_CACHE_CAPACITY = 64
 SEMANTIC_CASE_PROVIDER_MAX_SECONDS = 18
@@ -300,6 +302,21 @@ def _pkulaw_history_window(chain, article, entry, previous):
     return start, end, not (start and (end or current))
 
 
+def _pkulaw_exact_history_article(row, target, family, provision, article_number):
+    citation = row.get("citation")
+    if (_get(row, "gid") != target["source_id"] or not _law_title_matches(_get(row, "law_title"), family)
+            or _pkulaw_article(_get(row, "article_number", "article_label")) != article_number
+            or not isinstance(citation, dict) or not _law_title_matches(_get(citation, "law_title"), family)):
+        return None
+    cited_number = _get(citation, "article_number", "article_label")
+    supplied_date = _get(row, "implement_date")
+    if ((cited_number and _pkulaw_article(cited_number) != article_number)
+            or (supplied_date and _date(supplied_date) != target["effective_from"])):
+        return None
+    original = _law_record(row, row, "pkulaw", target["source_id"], provision)
+    return {**original, **target} if original else None
+
+
 def _pkulaw_history_records(conn, name, provision, article_number, version, event, ordinary, get_exact_article):
     family = LAW_REVISION_SUFFIX.sub("", _title(name))
 
@@ -394,19 +411,9 @@ def _pkulaw_history_records(conn, name, provision, article_number, version, even
     if len(selected) != 1:
         return result
     target = selected[0]
-    row = get_exact_article()
-    citation = row.get("citation")
-    if (_get(row, "gid") != target["source_id"] or not _law_title_matches(_get(row, "law_title"), family)
-            or _pkulaw_article(_get(row, "article_number", "article_label")) != article_number
-            or not isinstance(citation, dict) or not _law_title_matches(_get(citation, "law_title"), family)):
-        return result
-    cited_number = _get(citation, "article_number", "article_label")
-    supplied_date = _get(row, "implement_date")
-    if ((cited_number and _pkulaw_article(cited_number) != article_number)
-            or (supplied_date and _date(supplied_date) != target["effective_from"])):
-        return result
-    original = _law_record(row, row, "pkulaw", target["source_id"], provision)
-    return [{**original, **target}] if original else result
+    row = get_exact_article(target)
+    original = _pkulaw_exact_history_article(row, target, family, provision, article_number)
+    return [original] if original else result
 
 
 def _yuandian_historical_window(conn, row, record):
@@ -956,7 +963,22 @@ class LegalMCP:
         def read_records(provider, conn):
             refetch_by_id = False
             if provider == "pkulaw":
-                response = conn.tool("search_law_articles", {"query_text": f"《{name}》{query_provision}", "size": 3})
+                arguments = {"query_text": f"《{name}》{query_provision}", "size": 3}
+                def verified_search(body):
+                    try:
+                        rows = _search_rows(body, "pkulaw", "law")
+                        exact = [row for row in rows[:12] if _law_title_matches(_get(row, "law_title"), name)
+                                 and same_provision_address(_get(row, "article_number", "article_label", "number"), query_provision)]
+                        ids = {_get(row, "gid") for row in exact}
+                        return (bool(exact) and "" not in ids and len(ids) == len(exact)
+                                and all(_law_record(row, row, "pkulaw", _get(row, "gid"), query_provision) is not None
+                                        for row in exact))
+                    except (HarnessError, TypeError, ValueError, KeyError, RecursionError):
+                        return False
+                if _ENABLE_STATUTE_RESOURCE_REUSE:
+                    response = conn.shared_tool("search_law_articles", arguments, verified_search)
+                else:
+                    response = conn.tool("search_law_articles", arguments)
             else:
                 args = {"regulation_name": name, "article_number": query_provision}
                 if event:
@@ -1043,9 +1065,18 @@ class LegalMCP:
                     if cached is not None:
                         return "LOCATED", [cached]
 
-                def get_exact_article():
+                def get_exact_article(target):
                     with connect(PKULAW_ARTICLE_DETAIL) as detail:
-                        return detail.tool("get_law_article", {"law_title": name, "article_number": article_number})
+                        arguments = {"law_title": name, "article_number": article_number}
+                        if not _ENABLE_STATUTE_RESOURCE_REUSE:
+                            return detail.tool("get_law_article", arguments)
+                        family = LAW_REVISION_SUFFIX.sub("", _title(name))
+                        def verified_detail(row):
+                            try:
+                                return _pkulaw_exact_history_article(row, target, family, query_provision, article_number) is not None
+                            except (HarnessError, TypeError, ValueError, KeyError, RecursionError):
+                                return False
+                        return detail.shared_tool("get_law_article", arguments, verified_detail)
 
                 try:
                     with connect(PKULAW_STATUTE_HISTORY) as conn:

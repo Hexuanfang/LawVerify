@@ -1,4 +1,4 @@
-"""常驻解析子进程，复用 Docling 模型并保留任务级进度与原件校验。"""
+"""常驻解析子进程，复用原生格式解析器与 GLM-OCR 缓存。"""
 
 import json
 import sys
@@ -29,7 +29,7 @@ def main():
                 if not STAGED.fullmatch(name) or not is_digest(digest):
                     raise ValueError("invalid material")
                 path = staging / name
-                result = parse_material(path, digest, supplement=request.get("supplement", False),
+                result = parse_material(path, digest, supplement=request.get("supplement", False), cloud=request.get("cloud") is True,
                                         progress=lambda done, total, phase: write({"progress": [done, total, phase]}))
                 write({"result": result})
             except (OSError, ValueError, TypeError, KeyError, ImportError, RuntimeError):

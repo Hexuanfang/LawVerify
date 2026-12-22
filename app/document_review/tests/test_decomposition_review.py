@@ -72,6 +72,150 @@ class D5ReviewTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.count = 0
 
+    def test_work_remuneration_delivery_subcontract_and_controller_facts(self):
+        rows = [
+            ("王某按月领取报酬和值班补助", "AFFIRM"),
+            ("王某于2021年2月从甲公司离职", "AFFIRM"),
+            ("王某于2020年3月领取工资3000元", "AFFIRM"),
+            ("甲建筑公司将项目再次分包给10家公司施工", "AFFIRM"),
+            ("张某直接向甲公司供货", "AFFIRM"),
+            ("张某为甲公司和乙公司的实际控制人", "AFFIRM"),
+            ("甲公司与王某于2020年5月1日已经完成交房手续", "AFFIRM"),
+            ("王某向甲公司支付房款共计2193799元", "AFFIRM"),
+            ("王某通过银行转账向甲公司支付房款共计2193799元", "AFFIRM"),
+            ("王某未领取工资", "NEGATE"),
+            ("甲公司尚未完成交房手续", "NEGATE"),
+            ("甲公司未向乙公司供货", "NEGATE"),
+        ]
+        specs=[(quote,"E-FACT",polarity,"ASSERTED",FACT_SOURCES) for quote,polarity in rows]
+        marker=FixedReview(specs)
+        structure=self.structure("事实与理由",*(quote+"。" for quote,_ in rows),online=True)
+        plan=review_decomposition(structure,extract_decomposition(structure,marker),marker)
+        self.assertEqual({(r["statement"],r["polarity"]) for r in plan["checks"] if r["state"]=="VERIFIED"},set(rows))
+        self.assertEqual(len([r for r in plan["checks"] if r["state"]=="VERIFIED"]),len(rows))
+
+    def test_employment_historical_advice_payroll_and_service_events(self):
+        rows = [
+            ("王某与甲劳动公司订立劳动合同", "AFFIRM"),
+            ("甲劳动公司未依法缴纳王某社会保险费", "NEGATE"),
+            ("某区法院向甲劳动公司发送司法建议", "AFFIRM"),
+            ("甲劳动公司存在严重欠薪问题涉及30余名工人", "AFFIRM"),
+            ("30余名工人工资已经全部发放完毕", "AFFIRM"),
+            ("乙健身公司于2025年6月停止提供服务", "AFFIRM"),
+            ("王某在乙健身公司消费38次", "AFFIRM"),
+            ("乙健身公司未停止提供服务", "NEGATE"),
+        ]
+        specs=[(q,"E-FACT",polarity,"ASSERTED",FACT_SOURCES) for q,polarity in rows]
+        marker=FixedReview(specs,first=[(q,k,"NEGATE" if "于2025年6月停止提供服务" in q else p,m,s) for q,k,p,m,s in specs])
+        structure=self.structure("事实与理由",*(q+"。" for q,_ in rows),online=True)
+        plan=review_decomposition(structure,extract_decomposition(structure,marker),marker)
+        self.assertEqual({(row["statement"],row["polarity"]) for row in plan["checks"] if row["state"]=="VERIFIED"},set(rows))
+
+    def test_employment_termination_paid_work_and_supply_completion(self):
+        rows = [
+            ("甲店于2025年8月单方终止用工关系", "AFFIRM"),
+            ("王某从事甲店安排的有报酬的劳动", "AFFIRM"),
+            ("甲材料公司向乙工程公司完成全部供货", "AFFIRM"),
+            ("甲店未终止用工关系", "NEGATE"),
+            ("王某未从事甲店安排的有报酬的劳动", "NEGATE"),
+            ("甲材料公司尚未完成全部供货", "NEGATE"),
+        ]
+        specs = [(quote,"E-FACT",polarity,"ASSERTED",FACT_SOURCES) for quote,polarity in rows]
+        marker = FixedReview(specs)
+        structure = self.structure("事实与理由", *(quote+"。" for quote,_ in rows), online=True)
+        plan = review_decomposition(structure,extract_decomposition(structure,marker),marker)
+        self.assertEqual({(row["statement"],row["polarity"]) for row in plan["checks"] if row["state"]=="VERIFIED"},set(rows))
+
+    def test_dated_court_report_production_fact_and_procedure_dependency(self):
+        production = "甲设备公司未能生产出合格产品"
+        judgment = "某区法院于2025年5月作出终审判决解除设备买卖合同"
+        procedure = "乙机械公司已经申请强制执行"
+        specs = [(production, "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES),
+                 (judgment, "E-FACT", "AFFIRM", "REPORTED", FACT_SOURCES, {"speaker": "法院"}),
+                 (procedure, "E-PROC", "AFFIRM", "ASSERTED", CROSS_SOURCES)]
+
+        class RelatedReview(FixedReview):
+            @staticmethod
+            def response(batch, specifications):
+                result = FixedReview.response(batch, specifications)
+                source = next((row for row in result["checks"] if row["anchors"][0]["quote"] == procedure), None)
+                target = next((row for row in result["checks"] if row["anchors"][0]["quote"] == judgment), None)
+                if source and target:
+                    source["relation_hints"] = [{"type": "DEPENDS_ON", "target": target["anchors"][0]}]
+                return result
+
+        structure = self.structure("事实与理由", production + "。", judgment + "。", procedure + "。", online=True)
+        marker = RelatedReview(specs)
+        plan = review_decomposition(structure, extract_decomposition(structure, marker), marker)
+        released = {row["statement"]:row for row in plan["checks"] if row["state"] == "VERIFIED"}
+        self.assertEqual(set(released), {production, judgment, procedure})
+        self.assertEqual(released[judgment]["speaker"], "法院")
+        self.assertEqual(released[procedure]["element_type"], "E-PROC")
+        self.assertTrue(any(row["source_kind"] == "PROCEDURE_SOURCE" and row["check_id"] == released[procedure]["check_id"]
+                            for row in plan["source_requirements"]))
+        self.assertTrue(any(row["relation_type"] == "DEPENDS_ON" and row["source_check_id"] == released[procedure]["check_id"]
+                            and row["target_check_id"] == released[judgment]["check_id"] for row in plan["relations"]))
+
+    def test_request_for_future_dated_ruling_is_not_reported_judgment(self):
+        quote = "请求法院于2025年5月判令甲公司支付款项"
+        structure = self.structure("诉讼请求", quote + "。", online=True)
+        marker = FixedReview([(quote, "E-CLAIM", "AFFIRM", "REQUEST", CLAIM_SOURCES)])
+        plan = review_decomposition(structure, extract_decomposition(structure, marker), marker)
+        self.assertFalse(any(row["element_type"] == "E-FACT" and row["speaker_basis"] == "REPORTED"
+                             for row in plan["checks"] if row["state"] == "VERIFIED"))
+
+    def test_independent_fact_events_and_unpaid_recorded_balance(self):
+        facts = [
+            ("甲医院采购药品价值18万元", "AFFIRM"),
+            ("甲医院尚欠8万元货款未付清", "NEGATE"),
+            ("甲公司向乙公司转让债权", "AFFIRM"),
+            ("双方已办理股权质押登记手续", "AFFIRM"),
+            ("甲公司在签订和解协议前未按合同履行付款义务", "NEGATE"),
+        ]
+        structure = self.structure("事实与理由",
+                                   "，".join(quote for quote, _ in facts[:2]) + "。",
+                                   "，".join(quote for quote, _ in facts[2:4]) + "。",
+                                   facts[4][0] + "。", online=True)
+        marker = FixedReview([(quote, "E-FACT", polarity, "ASSERTED", FACT_SOURCES)
+                              for quote, polarity in facts])
+        plan = review_decomposition(structure, extract_decomposition(structure, marker), marker)
+        released = {(row["statement"], row["polarity"]) for row in plan["checks"] if row["state"] == "VERIFIED"}
+        self.assertEqual(released, set(facts))
+
+    def test_agreement_time_lead_is_required_for_payment_fact(self):
+        text = "签订和解协议后，甲公司仍未履行付款义务"
+        structure = self.structure("事实与理由", text + "。", online=True)
+        complete = [(text, "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES)]
+        marker = FixedReview(complete)
+        plan = review_decomposition(structure, extract_decomposition(structure, marker), marker)
+        self.assertEqual([row["statement"] for row in plan["checks"] if row["state"] == "VERIFIED"], [text])
+        incomplete = FixedReview([("甲公司仍未履行付款义务", "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES)])
+        plan = review_decomposition(structure, extract_decomposition(structure, incomplete), incomplete)
+        self.assertFalse(plan["review"]["released_check_ids"])
+
+    def test_reported_court_full_name_and_role_share_same_anchored_speaker(self):
+        text = "某市海事法院裁定冻结甲公司300万元存款"
+        structure = self.structure("事实与理由", text + "。", online=True)
+        first = [(text, "E-FACT", "AFFIRM", "REPORTED", FACT_SOURCES, {"speaker": "某市海事法院"})]
+        second = [(text, "E-FACT", "AFFIRM", "REPORTED", FACT_SOURCES, {"speaker": "法院"})]
+        marker = FixedReview(second, first=first)
+        plan = review_decomposition(structure, extract_decomposition(structure, marker), marker)
+        self.assertEqual([row["speaker"] for row in plan["checks"] if row["state"] == "VERIFIED"], ["法院"])
+
+    def test_actual_cessation_polarity_does_not_invert_negated_cessation(self):
+        text = "张某于5月1日停止营业"
+        structure = self.structure("事实与理由", text + "。", online=True)
+        first = [(text, "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES)]
+        second = [(text, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]
+        marker = FixedReview(second, first=first)
+        plan = review_decomposition(structure, extract_decomposition(structure, marker), marker)
+        self.assertEqual([row["polarity"] for row in plan["checks"] if row["state"] == "VERIFIED"], ["AFFIRM"])
+        negative = "张某未停止营业"
+        structure = self.structure("事实与理由", negative + "。", online=True)
+        wrong = FixedReview([(negative, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)])
+        plan = review_decomposition(structure, extract_decomposition(structure, wrong), wrong)
+        self.assertFalse(plan["review"]["released_check_ids"])
+
     def test_review_reuse_rebinds_approval_but_rejects_changed_dependencies(self):
         quote = "甲于5月1日实际交付100元"
         structure = self.structure("事实与理由", quote + "。", online=True)
@@ -255,6 +399,43 @@ class D5ReviewTests(unittest.TestCase):
                 self.assertTrue(plan["review"]["unresolved_ranges"])
                 self.integrity(plan)
 
+    def test_independent_atoms_with_distinct_actions_and_explicit_negation_are_released(self):
+        clauses = ("工程原合同价500万元", "增项30万元", "合计530万元", "已经支付400万元")
+        text = "，".join(clauses) + "。"
+        specs = [(s, "E-CALC" if i == 2 else "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)
+                 for i, s in enumerate(clauses)]
+        specs.extend([("申请人没有确认免责条款", "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES),
+                      ("保险人没有明确说明", "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES)])
+        structure = self.structure("事实与理由", text, "申请人没有确认免责条款，保险人没有明确说明。", online=True)
+        plan = self.reviewed(structure, FixedReview(specs))
+        self.assertEqual({r["statement"] for r in plan["checks"] if r["state"] == "VERIFIED"}, {s[0] for s in specs})
+        self.integrity(plan)
+
+    def test_reported_award_is_not_a_request_and_mixed_polarity_is_not_released_whole(self):
+        quote = "仲裁庭最终判令返还3000元维修费用"
+        structure = self.structure("事实与理由", quote + "。", online=True)
+        marker = FixedReview([(quote, "E-FACT", "AFFIRM", "REPORTED", FACT_SOURCES, {"speaker": "仲裁庭"})])
+        plan = self.reviewed(structure, marker)
+        released = [r for r in plan["checks"] if r["state"] == "VERIFIED"]
+        self.assertEqual([(r["statement"], r["speaker"], r["modality"]) for r in released], [(quote, "仲裁庭", "REPORTED")])
+        text = "车辆甲驾驶人承担全部责任，车辆乙驾驶人无责"
+        model = FixedReview([(text, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)])
+        plan = self.reviewed(self.structure("事实与理由", text + "。", online=True), model)
+        self.assertFalse(plan["review"]["released_check_ids"])
+
+    def test_relative_date_keeps_verified_preceding_fact_as_context(self):
+        first = "学员于2024年4月1日实际缴费"
+        second = "于当日开课"
+        structure = self.structure("事实与理由", first + "并" + second + "。", online=True)
+        plan = self.reviewed(structure, FixedReview([(first, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES),
+                                                   (second, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]))
+        released = {r["check_id"]: r for r in plan["checks"] if r["state"] == "VERIFIED"}
+        self.assertEqual(len(released), 2)
+        following = next(r for r in released.values() if r["statement"] == second)
+        from document_review.decomposition_queries import related_context
+        context = related_context(plan, following, released)
+        self.assertEqual([(kind, row["statement"]) for kind, row in context], [("CLAIM_CONTEXT", first)])
+
     def test_fully_verified_document_is_possible_with_original_and_independent_checks(self):
         specifications = [("请求判令乙支付100元", "E-CLAIM", "AFFIRM", "REQUEST", CLAIM_SOURCES),
                           ("甲于5月1日实际交付100元", "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]
@@ -263,6 +444,107 @@ class D5ReviewTests(unittest.TestCase):
         plan = self.reviewed(structure, FixedReview(specifications))
         self.assertEqual(plan["review"]["state"], "VERIFIED", (plan["review"]["unresolved_ranges"], plan["coverage"]["field_review_pending"]))
         self.assertEqual(len(plan["review"]["released_check_ids"]), len(plan["checks"]))
+        self.integrity(plan)
+
+    def test_contract_terms_dates_and_derived_payment_totals_release_independently(self):
+        rows = [
+            ("甲乙于2024年1月5日签订设备采购合同", "E-FACT", "AFFIRM"),
+            ("该合同附件载明的设备包括两台机床", "E-FACT", "AFFIRM"),
+            ("设备总价款为20万元", "E-FACT", "AFFIRM"),
+            ("2024年2月1日，申请人向被申请人发出催款函，要求支付价款20万元", "E-FACT", "AFFIRM"),
+            ("甲于2024年3月1日至2024年5月1日期间，按月支付利息300元", "E-FACT", "AFFIRM"),
+            ("合计支付利息900元", "E-CALC", "AFFIRM"),
+            ("自2024年6月1日起，甲停止向乙支付利息", "E-FACT", "NEGATE"),
+            ("亦没有清偿借款本金", "E-FACT", "NEGATE"),
+        ]
+        text = "，".join(r[0] for r in rows[:3]) + "。" + rows[3][0] + "。" + "，".join(r[0] for r in rows[4:6]) + "。" + "，".join(r[0] for r in rows[6:]) + "。"
+        structure = self.structure("事实与理由", text, online=True)
+        class MarkerWithCalculationHint(FixedReview):
+            @staticmethod
+            def response(batch, specifications):
+                result = FixedReview.response(batch, specifications)
+                for item in result["checks"]:
+                    if item["element_type"] == "E-CALC":
+                        item["relation_hints"] = [{"type": "CALC_INPUT", "target": {"id": item["anchors"][0]["id"], "quote": rows[4][0]}}]
+                return result
+        marker = MarkerWithCalculationHint([(quote, kind, polarity, "ASSERTED", FACT_SOURCES) for quote, kind, polarity in rows])
+        plan = self.reviewed(structure, marker)
+        released = {(row["statement"], row["element_type"], row["polarity"]) for row in plan["checks"] if row["state"] == "VERIFIED"}
+        self.assertEqual(released, set(rows))
+        checks = {row["statement"]: row["check_id"] for row in plan["checks"]}
+        directions = {(row["source_check_id"], row["target_check_id"]) for row in plan["relations"] if row["relation_type"] == "CALC_INPUT"}
+        self.assertIn((checks[rows[4][0]], checks[rows[5][0]]), directions)
+        self.assertNotIn((checks[rows[5][0]], checks[rows[4][0]]), directions)
+        self.assertNotIn((checks[rows[6][0]], checks[rows[5][0]]), directions)
+        self.integrity(plan)
+
+    def test_concrete_negative_state_and_positive_counterpart_release(self):
+        rows = [
+            ("王某及其家人在本市没有其他住宅", "NEGATE"),
+            ("甲公司拥有两套房屋", "AFFIRM"),
+            ("双方没有承包地", "NEGATE"),
+            ("甲公司未开设店铺", "NEGATE"),
+            ("甲公司未提供实际操作培训", "NEGATE"),
+            ("双方未生育子女", "NEGATE"),
+        ]
+        structure = self.structure("事实与理由", *(quote + "。" for quote, _ in rows), online=True)
+        marker = FixedReview([(quote, "E-FACT", polarity, "ASSERTED", FACT_SOURCES) for quote, polarity in rows])
+        plan = self.reviewed(structure, marker)
+        self.assertEqual({(row["statement"], row["polarity"]) for row in plan["checks"] if row["state"] == "VERIFIED"}, set(rows))
+        self.integrity(plan)
+
+    def test_local_repair_receives_only_original_boundary_hints_for_overmerged_inventory_and_price(self):
+        inventory = "合同附件载明服务器2台、交换机3台"
+        total = "设备总价款为20万元"
+        merged = inventory + "，" + total
+        separate = [(quote, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES) for quote in (inventory, total)]
+        wide = [(merged, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]
+
+        class BoundaryMarker(FixedReview):
+            def __init__(self, accepts_hints):
+                super().__init__(wide)
+                self.accepts_hints = accepts_hints
+                self.issues = []
+
+            def repair_claims(self, batch, issues):
+                self.issues.append(deepcopy(issues))
+                available = {item["id"]: item["text"] for item in batch}
+                for issue in issues:
+                    for group in issue.get("boundary_groups", []):
+                        self.assert_scoped(group, available[issue["input_id"]])
+                correct = any([inventory, total] in issue.get("boundary_groups", []) for issue in issues)
+                return self.response(batch, separate if self.accepts_hints and correct else wide)
+
+            @staticmethod
+            def assert_scoped(group, text):
+                assert all(text.count(quote) == 1 for quote in group)
+
+        for accepts_hints in (True, False):
+            with self.subTest(accepts_hints=accepts_hints):
+                structure = self.structure("事实与理由", merged + "。", online=True)
+                marker = BoundaryMarker(accepts_hints)
+                plan = self.reviewed(structure, marker)
+                released = {row["statement"] for row in plan["checks"] if row["state"] == "VERIFIED"}
+                self.assertEqual(released, {inventory, total} if accepts_hints else set())
+                self.assertTrue(marker.issues)
+                self.assertTrue(any([inventory, total] in issue.get("boundary_groups", []) for issue in marker.issues[0]))
+                self.assertLessEqual(len(marker.issues), 2)
+                self.assertTrue(all("boundary_groups" not in item for phase, batch in marker.events for item in batch))
+                self.integrity(plan)
+
+    def test_sentence_initial_contrast_connector_preserves_one_fact_and_its_dependent_claim(self):
+        full = "但自2024年6月1日起，乙停止向甲支付利息"
+        short = full[1:]
+        dependent = "亦没有清偿借款本金"
+        specs = [(full, "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES),
+                 (dependent, "E-FACT", "NEGATE", "ASSERTED", FACT_SOURCES)]
+        shorter = [(short, *specs[0][1:]), specs[1]]
+        structure = self.structure("事实与理由", "甲于2024年5月1日完成交付。" + full + "，" + dependent + "。", online=True)
+        plan = self.reviewed(structure, FixedReview(shorter, first=shorter, repair=specs))
+        released = [row for row in plan["checks"] if row["state"] == "VERIFIED"]
+        self.assertEqual({row["statement"] for row in released}, {full, dependent})
+        self.assertFalse(any(row["statement"] == short for row in plan["checks"]))
+        self.assertTrue(all(row["polarity"] == "NEGATE" for row in released))
         self.integrity(plan)
 
     def test_partial_failed_batch_keeps_independent_results(self):

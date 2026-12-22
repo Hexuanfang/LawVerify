@@ -1,11 +1,12 @@
 """D3/D5 独立批次的有界调度与通过校验的本机续跑检查点。"""
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import errno
 import json
 from pathlib import Path
+from threading import BrokenBarrierError
 from time import monotonic, sleep
 
 from desktop_backend.files import MAX_MESSAGE, directory, encode, publish, read_file
@@ -15,6 +16,8 @@ from desktop_backend.workspace import exclusive_lock
 TRANSIENT_FAILURES = {"MODEL_TIMEOUT", "MODEL_CONNECTION_ERROR", "MODEL_HTTP_ERROR", "MODEL_CIRCUIT_OPEN"}
 UNRESOLVED_FAILURES = TRANSIENT_FAILURES | {"MODEL_RESPONSE_LIMIT", "MODEL_OUTPUT_TRUNCATED", "MODEL_RESPONSE_UNAVAILABLE_OR_INVALID", "MODEL_REVIEW_UNAVAILABLE"}
 CACHE_VERSION = 1
+# P1 冷启动性能及准确度门禁完成前，专项测试显式开启候选调度。
+_ENABLE_BATCH_LOOKAHEAD = False
 
 
 class BatchDeferred(ValueError):
@@ -172,21 +175,46 @@ def execute_batches(inputs, execute, marker, *, progress=None, stage=None):
             completed += 1
         if progress is not None:
             progress(stage, completed, total)
-    with ThreadPoolExecutor(max_workers=width) as pool:
-        for start in range(0, total, width):
-            wave = batches[start:start + width]
-            allow_provider = not circuit_open
-            futures = {pool.submit(execute, batch, allow_provider): index for index, batch in enumerate(wave)}
-            ordered = {}
-            for future in as_completed(futures):
+    with ExitStack() as stack:
+        pool = getattr(marker, "_claim_batch_executor", None)
+        if pool is None:
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=width))
+        cancelled = getattr(marker, "_claim_batch_cancelled", None)
+        start_barrier = getattr(marker, "_claim_batch_start_barrier", None)
+        def run(batch, allow_provider):
+            return execute(batch, allow_provider and (cancelled is None or not cancelled.is_set()))
+        active, finished = {}, {}
+        submitted = start = 0
+        while start < total:
+            end = min(start + width, total)
+            if all(index in finished for index in range(start, end)):
+                for index in range(start, end):
+                    result = finished.pop(index)
+                    if not result[2].get("reused_unresolved"):
+                        failures = failures + 1 if result[2].get("reason") in TRANSIENT_FAILURES else 0
+                    results.append(result)
+                if guarded and failures >= 2:
+                    circuit_open = True
+                start = end
+                continue
+            # 原组内有已完成的非传输失败结果时，整组至多留下一个连续失败。
+            # 空闲槽只提前派发下一组首批，仍按原顺序消费结果及决定熔断。
+            safe = _ENABLE_BATCH_LOOKAHEAD and (not guarded or any(not finished[index][2].get("reused_unresolved")
+                and finished[index][2].get("reason") not in TRANSIENT_FAILURES
+                for index in range(start, end) if index in finished))
+            limit = min(end + 1, total) if width == 2 and not circuit_open and safe else end
+            while submitted < limit and len(active) < width:
+                active[pool.submit(run, batches[submitted], not circuit_open)] = submitted
+                submitted += 1
+                if submitted == 1 and start_barrier is not None and stage in {"decomposition_extract", "decomposition_review"}:
+                    # 两轮各提交首批后继续派发；另一轮构建输入较慢时，已提交请求仍可执行。
+                    try:
+                        start_barrier.wait(timeout=.25)
+                    except BrokenBarrierError:
+                        pass
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in done:
                 result = future.result()
-                ordered[futures[future]] = result
+                finished[active.pop(future)] = result
                 report(result)
-            for index in range(len(wave)):
-                result = ordered[index]
-                if not result[2].get("reused_unresolved"):
-                    failures = failures + 1 if result[2].get("reason") in TRANSIENT_FAILURES else 0
-                results.append(result)
-            if guarded and failures >= 2:
-                circuit_open = True
     return results

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 from document_review.association import snapshot_identity
-from document_review.claim_edits import apply_edit, apply_ledger, claim_closure, plan_binding
+from document_review.claim_edits import apply_edit, apply_ledger, claim_closure, original_only_ids, plan_binding
 from document_review.claim_handoff import claim_binding, claim_metadata
 from document_review.decomposition_normalization import anchor_key
 from document_review.decomposition import build_decomposition, fingerprint
@@ -15,7 +15,7 @@ from document_review.decomposition_review import review_decomposition
 from document_review.incremental import restrict_claim_reuse
 from document_review.docx import read_document
 from document_review.upstream import check_candidates
-from desktop_backend.claim_operations import page, preview, selection_scope
+from desktop_backend.claim_operations import edit, edit_selection_scope, page, pending_edit_review, preview, selection_scope, pending_supplements, supplement_selection_scope
 from desktop_backend.files import RequestError
 from test_screening import docx, paragraph
 
@@ -37,6 +37,35 @@ class ClaimEditTests(unittest.TestCase):
         return {"revision": 1, "claimEdit": {"planBinding": plan_binding(self.plan), "action": action, "reviewer": "测试律师",
                 "reason": "固定验收理由", "targets": [{"checkId": row["check_id"], "binding": claim_binding(self.plan, row)} for row in targets],
                 "outputs": list(outputs)}}
+
+    def test_supplement_scope_requires_current_material_and_confirmation(self):
+        plan = deepcopy(self.plan)
+        doc = {'id': 'draft'}
+        selected = self.fact['check_id']
+        plan['dispatch_mapping'] = [{'check_id': row['check_id'], 'fragment_id': 'one' if row['check_id'] == selected else 'two'} for row in plan['checks']]
+        task = {'id': 'task', 'documentId': 'draft', 'affectedDocuments': ['draft'], 'anchors': self.fact['anchors'], 'attachments': ['m'], 'checked': {}}
+        snapshot = {'materials': [{'id': 'm', 'file': {'hash': 'a' * 64}, 'status': 'ready', 'parseRevision': 1, 'regions': [{'text': '收款凭证'}]}], 'supplementTasks': [task]}
+        receipt = {'historyRunId': 'prior', 'scope': {'index_generation': 'old'}, 'document': {'sha256': plan['input_identity']['document_version']}}
+        manifest = {'documents': [{'document_id': 'm'}]}
+        tasks = pending_supplements(snapshot, doc, receipt)
+        self.assertEqual(tasks, [task])
+        scope = supplement_selection_scope(plan, doc, receipt, snapshot, tasks, ['task'], ['one', 'two'], manifest)
+        self.assertTrue(scope['full_scope_required'])
+        self.assertEqual(scope['required_fragment_ids'], ['one', 'two'])
+        self.assertEqual(scope['supplement_task_ids'], ['task'])
+        with self.assertRaises(RequestError):
+            supplement_selection_scope(plan, doc, receipt, snapshot, tasks, [], ['one', 'two'], manifest)
+        with self.assertRaises(RequestError):
+            supplement_selection_scope(plan, doc, receipt, snapshot, tasks, ['task'], ['one', 'two'], {'documents': []})
+        task['checked']['draft'] = {'binding': scope['supplement_bindings']['task']}
+        self.assertEqual(pending_supplements(snapshot, doc, receipt), [])
+        snapshot['materials'][0]['parseRevision'] = 2
+        self.assertEqual(pending_supplements(snapshot, doc, receipt), [task])
+        snapshot['materials'][0]['status'] = 'error'
+        self.assertTrue(supplement_selection_scope(plan, doc, receipt, snapshot, [task], ['task'], ['one', 'two'], manifest)['full_scope_required'])
+        snapshot['materials'][0]['regions'] = []
+        with self.assertRaises(RequestError):
+            supplement_selection_scope(plan, doc, receipt, snapshot, [task], ['task'], ['one', 'two'], manifest)
 
     def test_merge_and_split_recompute_graph_without_automatic_release(self):
         operation, details = preview(self.plan, self.request("MERGE", self.requests))
@@ -161,6 +190,101 @@ class ClaimEditTests(unittest.TestCase):
         self.assertTrue(restrict_claim_reuse(dependencies, reused, receipt, selection))
         self.assertEqual(receipt["claimSelection"]["expanded_fragment_ids"], ["three"])
         self.assertFalse(restrict_claim_reuse(dependencies, reused, receipt, selection | {"allow_expansion":True}))
+
+    def test_remove_restore_keeps_original_independent_review_and_sources(self):
+        original = deepcopy(self.plan)
+        selected = self.requests[0]
+        operation, details = preview(self.plan, self.request("REMOVE", [selected]))
+        operation["affectedCheckIds"] = details["affectedCheckIds"]
+        ledger = {"schemaVersion":1,"revision":1,"operations":[operation]}
+        ledger["digest"] = fingerprint(ledger)
+        removed = apply_ledger(deepcopy(original), ledger)
+        cid = selected["check_id"]
+        self.assertEqual(original_only_ids(removed), {cid})
+        self.assertEqual(removed["source_requirements"], original["source_requirements"])
+        self.assertEqual(removed["coverage"], original["coverage"])
+        self.assertEqual(removed["review"]["released_check_ids"], original["review"]["released_check_ids"])
+        updated = next(row for row in removed["checks"] if row["check_id"] == cid)
+        self.assertNotEqual(claim_binding(removed, updated), claim_binding(original, selected))
+        self.plan = removed
+        with self.assertRaises(RequestError):
+            preview(removed, self.request("REMOVE", [updated]))
+        with self.assertRaises(RequestError):
+            preview(removed, self.request("ATTRIBUTION", [updated], [{"speaker":"被告"}]))
+        restore, details = preview(removed, self.request("RESTORE", [updated]))
+        restore["affectedCheckIds"] = details["affectedCheckIds"]
+        ledger = {"schemaVersion":1,"revision":2,"operations":[operation,restore]}
+        ledger["digest"] = fingerprint(ledger)
+        restored = apply_ledger(deepcopy(original), ledger)
+        self.assertFalse(original_only_ids(restored))
+        self.assertEqual(restored["source_requirements"], original["source_requirements"])
+        self.assertEqual(restored["manual_edits"]["pending_edit_ids"], [])
+
+    def test_edit_scope_includes_original_fragment_and_requires_full_scope_on_stale_inputs(self):
+        plan = deepcopy(self.plan)
+        selected = self.requests[0]
+        anchor = selected["anchors"][0]
+        plan["association"] = {"fragments":[{"fragment_id":"one","block_id":anchor["block_id"],"start":anchor["start"],"end":anchor["end"]}]}
+        plan["dispatch_mapping"] = [{"check_id":selected["check_id"],"fragment_id":"one"}]
+        identity = plan["input_identity"]
+        operation = {"editId":"edit","documentVersion":identity["document_version"],"indexGeneration":identity["index_generation"],
+                     "affectedCheckIds":[selected["check_id"]],"parentAnchors":[{"anchors":[anchor]}]}
+        ledger = {"schemaVersion":1,"revision":1,"operations":[operation]}
+        ledger["digest"] = fingerprint(ledger)
+        document = {"claimEdits":ledger,"phase":"awaiting"}
+        receipt = {"document":{"sha256":identity["document_version"]},"scope":{"index_generation":identity["index_generation"]}}
+        self.assertTrue(pending_edit_review(document,receipt))
+        selected_scope = edit_selection_scope(plan, document, receipt, 1, ["one","two"])
+        self.assertEqual(selected_scope["required_fragment_ids"], ["one"])
+        self.assertIn(selected["check_id"], selected_scope["affected_check_ids"])
+        self.assertFalse(selected_scope["allow_expansion"])
+        with self.assertRaises(RequestError):
+            edit_selection_scope(plan,document,receipt,2,["one","two"])
+        stale = {**receipt,"scope":{"index_generation":"changed"}}
+        self.assertEqual(edit_selection_scope(plan,document,stale,1,["one","two"])["required_fragment_ids"],["one","two"])
+
+    def test_modify_necessary_source_retains_real_anchor_and_release(self):
+        target = self.requests[0]
+        self.plan["dispatch_mapping"] = [{"check_id":target["check_id"],"fragment_id":"one","primary_anchor_refs":target["anchors"]}]
+        anchors = [{key:anchor[key] for key in ("start","end","quote")} for anchor in target["anchors"]]
+        choice = {"approved":True,"issue":"核对货款","kinds":["合同"],"anchors":anchors,"claimBinding":claim_binding(self.plan,target)}
+        operation, details = preview(self.plan,self.request("CONFIGURE",[target],[{"choice":choice}]))
+        self.assertEqual(details["outputs"][0]["state"],"VERIFIED")
+        rebuilt,_ = apply_edit(self.plan,operation)
+        self.assertEqual(rebuilt["source_requirements"],self.plan["source_requirements"])
+        self.assertNotEqual(details["outputs"][0]["binding"],choice["claimBinding"])
+        bad = choice | {"claimBinding":"wrong"}
+        with self.assertRaises(RequestError):
+            preview(self.plan,self.request("CONFIGURE",[target],[{"choice":bad}]))
+
+    def test_edit_commit_persists_pending_approval_and_immutable_title_only(self):
+        workspace = MagicMock()
+        current = {"revision":1,"snapshot":{"documents":[{"id":"draft","phase":"complete","items":[],"reviewContext":{"confirmed":True,"claimConfirmationPending":False}}]}}
+        workspace.latest.side_effect = lambda *_: current
+        def save(case_id, revision, snapshot, prior, **flags):
+            current.update(revision=revision+1,snapshot=snapshot)
+        workspace.save.side_effect = save
+        req = self.request("RENAME",[self.requests[0]],[{"title":"支付货款"}]) | {"caseId":"case","review":{"documentId":"draft"},"op":"previewClaimEdit"}
+        with patch("desktop_backend.claim_operations.current_plan", return_value=(self.plan,None)), patch("desktop_backend.claim_operations.preparation.check_current"):
+            result = edit(workspace,req)
+            workspace.save.assert_not_called()
+            self.assertTrue(result["displayOnly"])
+            edit(workspace,req | {"op":"commitClaimEdit","claimEdit":req["claimEdit"] | {"previewDigest":result["previewDigest"]}})
+            document = current["snapshot"]["documents"][0]
+            self.assertNotIn("claimEdits",document)
+            self.assertEqual(document["phase"],"complete")
+            self.assertFalse(document["reviewContext"]["claimConfirmationPending"])
+            req = self.request("REMOVE",[self.requests[0]]) | {"caseId":"case","review":{"documentId":"draft"},"op":"previewClaimEdit","revision":2}
+            req["claimEdit"]["approveOutputs"] = True
+            result = edit(workspace,req)
+            submitted = req | {"op":"commitClaimEdit","claimEdit":req["claimEdit"] | {"previewDigest":result["previewDigest"]}}
+            edit(workspace,submitted)
+            document = current["snapshot"]["documents"][0]
+            self.assertTrue(document["reviewContext"]["claimConfirmationPending"])
+            self.assertEqual(document["claimEdits"]["revision"],1)
+            self.assertEqual(document["phase"],"awaiting")
+            self.assertEqual(edit(workspace,submitted)["revision"],3)
+            self.assertEqual(workspace.save.call_count,2)
 
 
 if __name__ == "__main__":

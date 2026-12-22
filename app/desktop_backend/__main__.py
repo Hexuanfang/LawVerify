@@ -10,6 +10,7 @@ from .account import run_account
 from .files import MAX_MESSAGE, RequestError, directory, encode
 from .legal import Legal
 from .materials import MaterialParser, process_material
+from .model_assets import configure_model_root, prepare_models, require_models
 from .platform_tls import configure_bundled_ca
 from .release import latest_release_version
 from .review import Reviews
@@ -63,11 +64,15 @@ def serve(staging, *, root=None):
                 if type(request.get("protocolVersion")) is not int or request["protocolVersion"] != 1:
                     raise RequestError("本机协议版本不兼容。")
                 if not workspace:
+                    if op != "render":
+                        require_models()
                     result = process_material(staging, request, request_id, cancelled,
                                               lambda done, total, phase: write({"pageProgress": [done, total, phase]}), parser=parser)
                 elif op in STORAGE_OPERATIONS:
                     result = workspace.handle(request)
                 elif op in REVIEW_OPERATIONS:
+                    if op in {"startEvidencePreparation", "startEvidenceReview"}:
+                        require_models()
                     result = reviews.handle(request)
                 elif op in LEGAL_OPERATIONS:
                     result = legal.handle(op, request.get("legal", {}))
@@ -95,6 +100,7 @@ def main():
     parser = argparse.ArgumentParser(description="LawVerify Python 桌面服务")
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("account")
+    commands.add_parser("prepare-models")
     release = commands.add_parser("check-release")
     release.add_argument("platform")
     release.add_argument("arch")
@@ -105,8 +111,11 @@ def main():
     materials.add_argument("staging", type=Path)
     args = parser.parse_args()
     try:
+        configure_model_root()
         if args.mode == "account":
             write(run_account(sys.stdin.buffer))
+        elif args.mode == "prepare-models":
+            prepare_models(lambda state: write([state["state"], state["done"], state["total"], state.get("message")]))
         elif args.mode == "check-release":
             write(latest_release_version(args.platform, args.arch))
         elif args.mode == "workspace":

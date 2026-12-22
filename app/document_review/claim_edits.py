@@ -23,6 +23,10 @@ def plan_binding(plan):
             "planDigest": plan["plan_digest"], **plan.get("manual_edits", {})}
 
 
+def original_only_ids(plan):
+    return set(plan.get("review", {}).get("original_only_check_ids", []))
+
+
 def validate_ledger(ledger):
     if (not isinstance(ledger, dict) or ledger.get("schemaVersion") != 1
             or not isinstance(ledger.get("operations"), list)
@@ -150,6 +154,25 @@ def apply_edit(plan, operation, *, independent=None):
         raise ValueError("编辑所依据的主张已经变化")
     previous_ids = {row["check_id"] for row in targets}
     affected = claim_closure(plan, previous_ids) | set(operation.get("affectedCheckIds", []))
+    original_only = original_only_ids(plan)
+    action = operation["action"]
+    if action in {"REMOVE", "RESTORE", "CONFIGURE"}:
+        if len(targets) != 1 or action == "REMOVE" and previous_ids & original_only or action == "RESTORE" and not previous_ids <= original_only:
+            raise ValueError("主张的移除或恢复状态已变化，请重新选择")
+        if action == "CONFIGURE" and previous_ids & original_only:
+            raise ValueError("请先恢复原文核验事项，再调整独立主张的必要来源")
+        # 保留原文检查及全部必要来源。变更的是办理分类，受影响的绑定仍须重新批准和核验。
+        rebuilt = deepcopy(plan)
+        rebuilt["review"]["original_only_check_ids"] = sorted(original_only | previous_ids if action == "REMOVE" else original_only - previous_ids if action == "RESTORE" else original_only)
+        for row in rebuilt["checks"]:
+            if row["check_id"] in affected:
+                row["manual_edit_id"] = operation["editId"]
+        rebuilt["dispatch_mapping"] = []
+        rebuilt.pop("association", None)
+        validate_final_graph(rebuilt)
+        return rebuilt, {"affectedCheckIds": sorted(affected), "outputs": [row for row in rebuilt["checks"] if row["check_id"] in previous_ids]}
+    if previous_ids & original_only:
+        raise ValueError("请先恢复原文核验事项，再修改其主张结构")
     outputs = edit_outputs(plan, targets, operation["action"], operation["outputs"])
     blocks, regions = claim_source_blocks(plan)
     indexed = source_index(blocks)
@@ -167,6 +190,8 @@ def apply_edit(plan, operation, *, independent=None):
     gaps = [gap for gap in plan["review"].get("unresolved_ranges", []) if not any(
         anchor_key(a)[:3] == anchor_key(gap)[:3] and a["start"] <= gap["start"] < gap["end"] <= a["end"] for a in edited_anchors)]
     rebuilt = normalized(plan, plan["input_identity"], source_rows + outputs, unique_unresolved_ranges(gaps), blocks)
+    if original_only - {row["check_id"] for row in rebuilt["checks"]}:
+        raise ValueError("本次结构调整会改变已移除事项的原文范围，请先恢复对应主张")
     new = [row for row in rebuilt["checks"] if row.get("manual_edit_id") == operation["editId"]]
     if len(new) != len(outputs):
         raise ValueError("编辑结果和已有独立主张重复，须重新选择范围")
@@ -179,7 +204,10 @@ def apply_edit(plan, operation, *, independent=None):
     fields = plan["review"].get("independent_pass", {}).get("field_observations", [])
     finalize_states(rebuilt, allowed, set(), mechanical, indexed, regions, fields)
     rebuilt["review"]["unresolved_ranges"] = unique_unresolved_ranges(rebuilt["review"]["unresolved_ranges"])
-    affected |= claim_closure(rebuilt, {row["check_id"] for row in new})
+    from .claim_handoff import claim_binding
+    changed = {row["check_id"] for row in rebuilt["checks"] if row["check_id"] not in by_id or
+               claim_binding(rebuilt, row) != claim_binding(plan, by_id[row["check_id"]])}
+    affected |= claim_closure(rebuilt, {row["check_id"] for row in new} | changed)
     for row in rebuilt["checks"]:
         if row["check_id"] in affected:
             row["manual_edit_id"] = operation["editId"]
@@ -219,7 +247,8 @@ def apply_ledger(plan, ledger):
                 ids == {row["checkId"] for row in old["parents"]} or scope and scope == {fingerprint(row) for row in old.get("parentAnchors", [])})]
         except (ValueError, KeyError, TypeError):
             pending.append(operation)
-    plan["manual_edits"] = {**edit_identity(ledger), "pending_edit_ids": [row["editId"] for row in pending]}
+    plan["manual_edits"] = {**edit_identity(ledger), "pending_edit_ids": [row["editId"] for row in pending],
+                            **({"original_only_check_ids": sorted(original_only_ids(plan))} if original_only_ids(plan) else {})}
     if pending and plan["review"]["state"] == "VERIFIED":
         plan["review"]["state"] = "PARTIAL"
     plan["plan_digest"] = fingerprint({k: v for k, v in plan.items() if k != "plan_digest"})

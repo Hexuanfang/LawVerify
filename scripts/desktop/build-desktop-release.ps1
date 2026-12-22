@@ -1,4 +1,4 @@
-param([string]$EvidenceSource)
+param([string]$EvidenceSource, [switch]$Thin)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -7,6 +7,7 @@ $output = Join-Path $work ('tauri-windows-' + (Get-Date -Format 'yyyyMMdd-HHmmss
 $targets = Join-Path $work 'tauri-target'
 $env:CARGO_TARGET_DIR = $targets
 $app = Join-Path $repo 'app'
+if ($Thin -and -not $EvidenceSource) { throw '-Thin requires -EvidenceSource' }
 
 if ($EvidenceSource) {
     $runtime = (Resolve-Path -LiteralPath $EvidenceSource).Path
@@ -42,8 +43,15 @@ if ($EvidenceSource) {
         $app $destination.FullName --harness-python (Join-Path $runtime 'harness/runtime/python.exe')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Path (Join-Path $destination.FullName 'parsing/docling-cpu') | Out-Null
-    foreach ($entry in @('retrieval/models', 'parsing/docling-cpu/docling', 'parsing/docling-cpu/runtime', 'parsing/docling-cpu/models',
-        'parsing/docling-cpu/LICENSE', 'parsing/docling-cpu/SHA256SUMS')) {
+    $resources = @('parsing/docling-cpu/docling', 'parsing/docling-cpu/runtime',
+        'parsing/docling-cpu/LICENSE', 'parsing/docling-cpu/SHA256SUMS')
+    if ($Thin) {
+        & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'stage-model-assets.py') $app (Join-Path $repo 'deploy/models') (Join-Path $destination.FullName 'desktop_backend/model-assets.json')
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } else {
+        $resources += @('retrieval/models')
+    }
+    foreach ($entry in $resources) {
         $parent = Split-Path -Parent (Join-Path $destination.FullName $entry)
         Copy-Item -LiteralPath (Join-Path $app $entry) -Destination $parent -Recurse
     }

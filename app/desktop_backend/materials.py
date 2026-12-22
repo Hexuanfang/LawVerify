@@ -47,13 +47,13 @@ class MaterialParser:
         finally:
             messages.put(None)
 
-    def parse(self, staging, name, digest, supplement, cancelled, progress):
+    def parse(self, staging, name, digest, supplement, cancelled, progress, *, cloud=False):
         if cancelled.is_set():
             raise RequestError("本机任务已取消。")
         if self.process is None or self.process.poll() is not None or self.staging != staging:
             self.start(staging)
         try:
-            self.process.stdin.write(encode({"file": name, "sha256": digest, "supplement": supplement}) + b"\n")
+            self.process.stdin.write(encode({"file": name, "sha256": digest, "supplement": supplement, "cloud": cloud}) + b"\n")
             self.process.stdin.flush()
             deadline = monotonic() + 720
             while not cancelled.is_set() and monotonic() < deadline:
@@ -178,9 +178,12 @@ def process_material(staging, request, identifier, cancelled, progress, *, parse
         raise RequestError("材料解析修订无效。")
     digest = sha256(data).hexdigest()
     if parser is not None:
-        artifact = parser.parse(staging, name, digest, bool(request.get("supplement")), cancelled, progress)
+        artifact = parser.parse(staging, name, digest, bool(request.get("supplement")), cancelled, progress,
+                                cloud=request.get("allowVisualOcr") is True)
     else:
         options = ["--supplement"] if request.get("supplement") else []
+        if request.get("allowVisualOcr") is True:
+            options.append("--allow-visual-ocr")
         progress_file = source.with_name(source.name + ".progress.jsonl")
         progress_file.touch(exist_ok=False)
         try:

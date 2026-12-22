@@ -4,11 +4,12 @@ import re
 from hashlib import sha256
 
 from .decomposition import fingerprint, utf16_size
-from .decomposition_claims import (CALC, CASE, CONDITION, CROSS, DATE, ERR, EVENT, EVIDENCE, FOCUS, LAW, LEGAL,
-                                    NEGATIVE, PROC, PURPOSE, RATE, RECORDED, REPORTER, SUBJECT, TERM,
-                                    RULE_VERSION, anchor, candidate, select_elements, table_columns, text_ranges)
+from .decomposition_claims import (AMOUNT, CASE, CONDITION, CROSS, DATE, ERR, EVIDENCE, FOCUS, LAW, LEGAL,
+                                    NEGATIVE, PROC, PURPOSE, RATE, REPORTER, SUBJECT, TERM, ADJUDICATOR_ROLE, IMPLICIT_AWARD,
+                                    INDEPENDENT_SWITCH, RULE_VERSION, TEMPORAL_LEAD, AGREEMENT_TEMPORAL_LEAD, anchor, attribution_only, candidate, clauses,
+                                    derived_calculation, recorded_fact, reported_actor, select_elements, table_columns, text_ranges)
 from .decomposition_normalization import anchor_key, fields_for, semantic_key, stable_id
-from .statement_patterns import AMOUNT, IDENTIFIER, EVENT_PATTERNS
+from .statement_patterns import IDENTIFIER
 
 
 SEMANTIC_FIELDS = ("speaker", "speaker_basis", "reported_by", "polarity", "modality", "stance", "quoted_polarity")
@@ -18,7 +19,8 @@ REQUEST_BOUNDARY = re.compile(r"[。！？；;\n]+|(?:[，,、]\s*|以及|并且
 CITATION_ONLY = re.compile(r"(?:依据|根据|依照|援引|参见)?\s*(?:" + LAW.pattern.split("|")[0] + r"|" + CASE.pattern + r")\s*[。；;，,]?")
 SENTENCE_BOUNDARY = re.compile(r"[。！？；;\n\t]")
 QUALIFIERS = (NEGATIVE, CONDITION, REPORTER)
-CLAUSE_SWITCH = re.compile(r"(?:[，,]\s*(?:原告|被告|答辩人|我方|对方|一审|原审|原判|此后|随后|其后|备位|于同日|另|实际|构成|应承担|依据|根据|依照|证明|申请期限|管辖|计得|合计|尚欠|暂计|共计|按.{0,25}(?:共计|计得|合计|暂计))|(?:并且|以及|并|及)\s*(?:支付|偿还|返还|判令|请求|赔偿|承担|实际交付|实际付款))")
+CLAUSE_SWITCH = re.compile(INDEPENDENT_SWITCH.pattern + r"|[，,]\s*(?=(?:我方|备位|于同日|暂计|共计|按.{0,25}(?:合计|暂计)))|(?:并且|以及|并|及)\s*(?=(?:支付|偿还|返还|判令|请求|赔偿|承担|实际交付|实际付款))")
+HISTORICAL_NOTICE = re.compile(r"(?:发出|致送|发送|发函|寄送|送达)[^。！？；]{0,70}(?:函|通知)")
 
 
 def mechanical_inventory(blocks, regions):
@@ -56,7 +58,7 @@ def mechanical_inventory(blocks, regions):
                     start = next_start
                     # 本句必须直接表达请求，且没有否定、转述或假设限定语。
                     if (phrase and (REQUEST_START.match(phrase) or re.match(RELIEF, phrase))
-                            and not (CONDITION.search(phrase) or NEGATIVE.search(phrase) or REPORTER.search(phrase))
+                            and not (CONDITION.search(phrase) or NEGATIVE.search(phrase) or reported_actor(phrase))
                             and not re.search(r"(?:共计|合计|计得|暂计|折算|尚欠|依法认定)", phrase)):
                         rows.append(candidate("E-CLAIM", region, [anchor(block, offset, offset + len(phrase))], method="INDEPENDENT_RULE"))
             # 独立核对明确的引用身份；引用所承载的法律论证不由此放行。
@@ -211,8 +213,9 @@ def original_semantics_supported(row, indexed, regions):
     supported = {
         "E-SUBJ": bool(SUBJECT.match(text)),
         "E-CLAIM": bool(REQUEST_START.match(text) or (any(b["kind"] == "request" or REQUEST_START.match(b["text"]) for b in blocks) and re.match(RELIEF, text))),
-        "E-FACT": bool(EVENT.search(text) or RECORDED.search(text) or any(pattern.search(text) for _, pattern in EVENT_PATTERNS)),
-        "E-CALC": bool(CALC.search(text) and AMOUNT.search(text) and not RECORDED.search(text)),
+        "E-FACT": bool(recorded_fact(text) or (row["speaker_basis"] == "REPORTED" and row["speaker"]
+                                               and ADJUDICATOR_ROLE.fullmatch(row["speaker"]))),
+        "E-CALC": derived_calculation(text, blocks[0]["text"]),
         "E-EVID": bool(EVIDENCE.search(text) or any(b.get("table_headers") for b in blocks)),
         "E-PURP": bool(PURPOSE.search(text) or any(b.get("table_headers") for b in blocks) or region["profile_key"] == "zj"),
         "E-LAW": bool(LAW.search(text) or LEGAL.search(text)), "E-CASE": bool(CASE.search(text)),
@@ -227,6 +230,13 @@ def original_semantics_supported(row, indexed, regions):
     if not supported or row["state"] != "CANDIDATE" or any(field["name"] in {"amount", "date"} and field["value"] is None for field in row["fields"]):
         return False
     for a, block in zip(row["anchors"], blocks):
+        if attribution_only(a["quote"]) and len(row["anchors"]) > 1:
+            continue
+        if kind == "E-FACT":
+            independent = [a["quote"][left:right] for left, right in clauses(a["quote"])
+                           if select_elements(a["quote"][left:right], block, region)]
+            if len(independent) > 1:
+                return False
         offset = block["snapshot_anchor"]["start"]
         raw = block["text"].encode("utf-16-le")
         left = len(raw[:(a["start"]-offset)*2].decode("utf-16-le"))
@@ -234,6 +244,24 @@ def original_semantics_supported(row, indexed, regions):
         sentence_start = max((m.end() for m in SENTENCE_BOUNDARY.finditer(block["text"], 0, left)), default=0)
         next_boundary = SENTENCE_BOUNDARY.search(block["text"], right)
         sentence_end = next_boundary.start() if next_boundary else len(block["text"])
+        if kind == "E-FACT":
+            if AGREEMENT_TEMPORAL_LEAD.fullmatch(a["quote"].strip()):
+                return False
+            # 句首仅表达前置时点，不能将其抛弃后单独放行后续动作。
+            lead = block["text"][sentence_start:left].strip()
+            if AGREEMENT_TEMPORAL_LEAD.fullmatch(lead.rstrip("，,").strip()):
+                return False
+        # 在完整原句中识别边界。日期、金额或否定恰好是下一子句的开头时，
+        # 仅截取两者之间的文本会截断边界的前瞻条件。
+        if (kind == "E-CLAIM" and a["quote"].startswith("要求")
+                and HISTORICAL_NOTICE.search(block["text"], sentence_start, left)):
+            return False
+        switches, start = [], sentence_start
+        for switch in CLAUSE_SWITCH.finditer(block["text"], sentence_start, sentence_end):
+            if switch.group().startswith(("，", ",")) and TEMPORAL_LEAD.fullmatch(block["text"][start:switch.start()].strip()):
+                continue
+            switches.append(switch)
+            start = switch.end()
         for pattern in (*QUALIFIERS, AMOUNT, DATE, RATE, TERM, IDENTIFIER):
             for match in pattern.finditer(block["text"], sentence_start, sentence_end):
                 absolute_start = offset + utf16_size(block["text"][:match.start()])
@@ -242,9 +270,14 @@ def original_semantics_supported(row, indexed, regions):
                 partial = match.start() < right and left < match.end() and not contained
                 # 同一原句中未收入的否定、条件或转述，可能改变独立子项的语义。
                 # 只有已明确切换到另一独立陈述的短语，才允许由下一项保留该限定语。
-                between = block["text"][min(right, match.end()):max(left, match.start())]
-                if match.end() <= left and between.strip().endswith(("，", ",", "、", "并", "及", "并且", "以及")):
-                    between += block["text"][left:min(right, left + 32)]
-                if partial or not contained and not CLAUSE_SWITCH.search(between):
+                before, after = min(right, match.end()), max(left, match.start())
+                switched = any(before <= switch.start() <= switch.end() <= after for switch in switches)
+                if pattern is CONDITION and match.end() <= left and not contained:
+                    # 同句前置条件可能支配后续结论，须由实际锚点保留。
+                    return False
+                if (pattern is REPORTER and match.end() <= left and not contained
+                        and ADJUDICATOR_ROLE.fullmatch(match[1]) and IMPLICIT_AWARD.match(a["quote"])):
+                    return False
+                if partial or not contained and not switched:
                     return False
     return True

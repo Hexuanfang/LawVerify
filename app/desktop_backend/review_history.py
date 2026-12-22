@@ -42,6 +42,26 @@ def public_history_receipt(value):
     return source_summary(value)
 
 
+def unchanged_related_findings(previous, current, check_ids, fragment_id):
+    if not previous or not current or current.get("status") == "INVALID":
+        return False
+    def related(report):
+        def matches(ids):
+            return bool(check_ids.intersection(ids or []))
+        events = [row for row in report.get("events", []) if matches(row.get("check_ids"))]
+        event_ids = {row.get("event_id") for row in events}
+        return {"events": events,
+                "conflicts": [row for row in report.get("conflicts", []) if matches(row.get("check_ids")) or row.get("event_id") in event_ids or event_ids.intersection(row.get("event_ids", []))],
+                "calculations": [row for row in report.get("calculations", []) if row.get("target_check_id") in check_ids or matches(row.get("check_ids"))],
+                "issues": [row for row in report.get("issues", []) if matches(row.get("check_ids"))],
+                "facts": [row for row in report.get("facts", []) if row.get("check_id") in check_ids],
+                "limitations": [row for row in report.get("limitations", []) if row.get("check_id") in check_ids or row.get("fragment_id") == fragment_id or fragment_id in row.get("fragment_ids", [])]}
+    findings = related(current)
+    return (not findings["conflicts"] and not findings["limitations"] and findings == related(previous)
+            and all(row.get("status") == state for category, state in (("events", "VERIFIED"), ("facts", "VERIFIED"),
+                    ("issues", "COMPLETE"), ("calculations", "SUPPORTED")) for row in findings[category]))
+
+
 class ReviewHistory:
     def __init__(self, workspace):
         self.workspace = workspace
@@ -162,6 +182,65 @@ class ReviewHistory:
                 raise RequestError("人工复核记录损坏。")
             rows.append(value)
         return sorted(rows, key=lambda row: (row["created_at"], row["decision_id"]))
+
+    def inherit_claim_decisions(self, case_id, document_id, run_id, snapshot, result):
+        """仅为已安全复用且当前仍完全有效的主张生成本轮追加审计。调用方持有工作区锁。"""
+        reuse = result.get("reuse") or {}
+        scope = reuse.get("claimSelection")
+        cached = snapshot.get("harnessReceipts", {}).get(document_id, {})
+        source_id = reuse.get("source_run_id")
+        if not scope or not result.get("summary", {}).get("complete") or not source_id or source_id != cached.get("historyRunId"):
+            return []
+        try:
+            previous = self.read(case_id, source_id)
+            current = self.read(case_id, run_id)
+            old = previous["receipt"]
+            new = current["receipt"]
+            if previous["document_id"] != document_id or current["document_id"] != document_id or old.get("claim_review") != cached.get("claimReview"):
+                return []
+            prior_decisions = {row["checkId"]: row for row in self.decisions(case_id, source_id) if row.get("targetType") == "CLAIM"}
+            current_decisions = {row["checkId"]: row for row in self.decisions(case_id, run_id) if row.get("targetType") == "CLAIM"}
+        except (RequestError, OSError, KeyError, ValueError):
+            return []
+        old_rows = {row["check_id"]: row for row in old.get("claim_review", {}).get("checks", [])}
+        old_items = {row["fragment_id"]: row for row in old.get("items", [])}
+        new_items = {row["fragment_id"]: row for row in new.get("items", [])}
+        affected = set(scope.get("affected_check_ids", []))
+        inherited = []
+        for row in new.get("claim_review", {}).get("checks", []):
+            cid, fragment = row["check_id"], row.get("fragment_id")
+            decision = prior_decisions.get(cid)
+            cache = cached.get("claimDecisions", {}).get(cid, {})
+            if (cid in affected or row.get("status") != "SUPPORTED" or old_rows.get(cid) != row or not fragment
+                    or reuse.get("reasons", {}).get(fragment) != "CURRENT_CLOSED_DEPENDENCIES_AND_REFERENCES_MATCH"
+                    or not decision or decision.get("decision") != "CONFIRMED" or decision.get("claimBinding") != row["binding"]
+                    or cache.get("decisionId") != decision.get("decision_id") or cache.get("runId") != source_id
+                    or cache.get("claimBinding") != row["binding"] or cache.get("decision") != "CONFIRMED"):
+                continue
+            old_result = old_items.get(fragment, {}).get("result", {})
+            new_result = new_items.get(fragment, {}).get("result", {})
+            if not old_result.get("run_id") or old_result.get("run_id") != new_result.get("run_id"):
+                continue
+            ids = {cid} | {check["check_id"] for check in new_result.get("review", {}).get("checks", []) if check.get("check_id")}
+            if not unchanged_related_findings(old.get("case_review"), new.get("case_review"), ids, fragment):
+                continue
+            existing = current_decisions.get(cid)
+            if existing:
+                if existing.get("inheritedFrom", {}).get("decisionId") == decision["decision_id"] and existing.get("claimBinding") == row["binding"]:
+                    inherited.append(existing)
+                continue
+            value = {"schema_version": 1, "decision_id": uuid4().hex, "run_id": run_id, "created_at": datetime.now(timezone.utc).isoformat(),
+                     "identity_basis": "VERIFIED_REUSE", "targetType": "CLAIM", "checkId": cid, "claimBinding": row["binding"],
+                     "decision": "CONFIRMED", "reviewer": decision["reviewer"], "reason": decision["reason"],
+                     "inheritedFrom": {"runId": source_id, "decisionId": decision["decision_id"], "claimBinding": decision["claimBinding"]}}
+            value["decision_sha256"] = digest(value)
+            try:
+                folder = directory(self.folder(case_id) / f"{run_id}.decisions", create=True)
+                publish(folder / f"{value['decision_id']}.json", encode(value))
+            except (RequestError, OSError, ValueError):
+                continue
+            inherited.append(value)
+        return inherited
 
     def append_decision(self, case_id, run_id, decision):
         record = self.read(case_id, run_id)

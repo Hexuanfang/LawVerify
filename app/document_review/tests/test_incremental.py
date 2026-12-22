@@ -47,6 +47,7 @@ class IncrementalTests(unittest.TestCase):
             changed[i] = (matter, identifier, str(int(amount) + 1000), kind)
         new = CaseFixture(new_root, changed, count=51, snapshot_id="s2")
         history = previous(prior, dependency)
+        history_hash = fingerprint(history)
         incremental, model = new.run("incremental.json", previous=history, dependency_output=new.work / "incremental-deps.json")
         full, full_model = new.run("full.json", force_full=True, dependency_output=new.work / "full-deps.json")
         self.assertEqual(len(incremental["reuse"]["reused_fragment_ids"]), 47)
@@ -54,6 +55,7 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(len(model.calls), 3)
         self.assertEqual(len(before_model.calls), len(full_model.calls))
         self.assertEqual(without_run_ids(incremental), without_run_ids(full))
+        self.assertEqual(fingerprint(history), history_hash)
         # 历史材料引用被篡改，即使重新计算外层摘要，也不能通过当前来源的精确复验。
         forged = json.loads(json.dumps(history))
         forged["receipt"]["items"][1]["result"]["review"]["checks"][0]["sources"][0]["references"][0]["quote"] = "伪造引文"

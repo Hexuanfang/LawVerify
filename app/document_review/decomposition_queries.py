@@ -5,18 +5,20 @@ from collections import defaultdict
 from unicodedata import normalize
 
 from .decomposition import fingerprint, utf16_size
-from .decomposition_claims import DATE, NEGATIVE
-from .decomposition_normalization import anchor_key, amount_value, stable_id, values
-from .statement_patterns import AMOUNT, IDENTIFIER
+from .decomposition_claims import AMOUNT, NEGATIVE
+from .decomposition_normalization import FACT_CONTEXT_REASON, anchor_key, amount_value, date_value, numeric_amounts, stable_id, values
+from .statement_patterns import IDENTIFIER
 
 
-QUERY_RULE_VERSION = "claim-query-v1"
-ALLOCATION_RULE_VERSION = "claim-allocation-v1.2"
+QUERY_RULE_VERSION = "claim-query-v1.2"
+ALLOCATION_RULE_VERSION = "claim-allocation-v1.4"
 FRAGMENT_LIMIT = 4000
 INITIAL_LIMIT = 20
 CATALOG_LIMIT = 500
 CONTEXT_REFERENCE = re.compile(r"此后|其后|随后|上述|前述|该笔|此笔|该款|该证据|于同日|同一笔")
 ACCOUNT_REF = re.compile(r"(?:账户|账号|卡号)\s*(?:为|[:：])?\s*([A-Za-z\d-]+)")
+EVIDENCE_DATE = re.compile(r"(?<!\d)(?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*日|(?<!\d)\d{4}\s*[-/]\s*\d{1,2}\s*[-/]\s*\d{1,2}(?!\d)")
+IDENTIFIED_TOTAL = re.compile(r"(合同|订单)(?:总价(?:款)?|总金额|金额)\s*(?:为|[:：]|共计|合计)?\s*(?P<amount>" + AMOUNT.pattern + r")")
 VIEW_PRIORITY = {"CLAIM": 0, "CLAIM_PART": 0, "CALC_INPUT": 0, "CLAIM_CONTEXT": 1, "ORIGINAL_FRAGMENT": 2}
 
 
@@ -78,6 +80,11 @@ def map_check(row, fragments):
 def related_context(plan, check, released):
     """仅复用同区已放行的明确指代对象或计算输入，保留各自原文身份。"""
     related = []
+    if check["element_type"] == "E-FACT":
+        for relation in plan["relations"]:
+            if (relation["relation_type"] == "DEPENDS_ON" and relation["source_check_id"] == check["check_id"]
+                    and relation["target_check_id"] in released and relation["reason"] == FACT_CONTEXT_REASON):
+                related.append(("CLAIM_CONTEXT", released[relation["target_check_id"]]))
     if check["element_type"] == "E-CALC":
         for relation in plan["relations"]:
             if relation["relation_type"] == "CALC_INPUT" and relation["target_check_id"] == check["check_id"] and relation["source_check_id"] in released:
@@ -126,6 +133,18 @@ def query_views(check, related, fragments, mapping):
                 quote = a["quote"][left:left+FRAGMENT_LIMIT]
                 start = a["start"] + utf16_size(a["quote"][:left])
                 add("CLAIM_PART", [{**a, "start": start, "end": start + utf16_size(quote), "quote": quote}])
+    # 完整陈述中的金额和结论可能压低同一编号的反向记录。仅对唯一明确编号增加逐字原文视角。
+    identifier_anchors = {}
+    for a in anchors:
+        for match in IDENTIFIER.finditer(a["quote"]):
+            quote = match[2]
+            start = a["start"] + utf16_size(a["quote"][:match.start(2)])
+            identifier_anchors.setdefault((identifier_kind(match[1]), compact(quote)), {
+                **a, "start": start, "end": start + utf16_size(quote), "quote": quote})
+    if len(identifier_anchors) == 1:
+        identifier = next(iter(identifier_anchors.values()))
+        if len(identifier["quote"]) >= 4:
+            add("CLAIM_PART", [identifier])
     for kind, row in related:
         if kind == "CALC_INPUT":
             add(kind, row["anchors"], row["check_id"])
@@ -172,31 +191,57 @@ def compact(value):
     return re.sub(r"\s+", "", normalize("NFKC", value).casefold())
 
 
-def transaction_ids(text):
-    return {compact(m[2]) for m in IDENTIFIER.finditer(text) if re.search(r"流水号|回单", m[1])}
+def identifier_kind(label):
+    return "合同" if label.startswith("合同") else "订单" if label.startswith("订单") else "交易"
+
+
+def identified_numbers(text):
+    result = defaultdict(set)
+    for match in IDENTIFIER.finditer(text):
+        result[identifier_kind(match[1])].add(compact(match[2]))
+    return result
+
+
+def identified_totals(text):
+    result = defaultdict(set)
+    for match in IDENTIFIED_TOTAL.finditer(text):
+        result[match[1]].update(numeric_amounts([amount_value(match["amount"])]))
+    return result
 
 
 def candidate_features(check, evidence, requirement):
-    raw = evidence["text"]
-    claim = check["statement"]
-    identifiers = transaction_ids(claim)
-    evidence_ids = transaction_ids(raw)
-    exact_transaction = bool(identifiers & evidence_ids)
+    raw = normalize("NFKC", evidence["text"])
+    claim = normalize("NFKC", check["statement"])
+    identifiers = identified_numbers(claim)
+    evidence_ids = identified_numbers(raw)
+    shared_kinds = identifiers.keys() & evidence_ids.keys()
+    matched_kinds = {kind for kind in shared_kinds if identifiers[kind] & evidence_ids[kind]}
+    exact_transaction = "交易" in matched_kinds
     accounts = {compact(match[1]) for match in ACCOUNT_REF.finditer(claim)}
     evidence_accounts = {compact(match[1]) for match in ACCOUNT_REF.finditer(raw)}
     exact_account = bool(accounts & evidence_accounts)
     raw_key = compact(raw)
     hints = [compact(v) for v in requirement["source_hint"] if v]
-    amount = {amount_value(match.group()) for match in AMOUNT.finditer(raw)} - {None}
-    expected_amount = set(values(check, "amount"))
+    amount = numeric_amounts(amount_value(match.group()) for match in AMOUNT.finditer(raw))
+    expected_amount = numeric_amounts(values(check, "amount"))
     same_amount = bool(amount & expected_amount)
-    same_date = any(compact(m.group()) in raw_key for m in DATE.finditer(claim))
-    counter = exact_transaction and ((bool(expected_amount and amount) and not same_amount) or
+    claim_dates = {date_value(match.group()) for match in EVIDENCE_DATE.finditer(claim)} - {None}
+    evidence_dates = {date_value(match.group()) for match in EVIDENCE_DATE.finditer(raw)} - {None}
+    same_date = bool(claim_dates & evidence_dates)
+    counter = exact_transaction and ((len(expected_amount) == len(amount) == 1 and not same_amount) or
                                      ((check["polarity"] == "NEGATE") != bool(NEGATIVE.search(raw))) or
                                      bool(accounts and evidence_accounts and not exact_account))
-    scope_conflict = not exact_transaction and (bool(identifiers and evidence_ids and not identifiers.intersection(evidence_ids)) or
+    scope_conflict = not exact_transaction and (bool(shared_kinds - matched_kinds) or
                                                 bool(accounts and evidence_accounts and not exact_account))
+    # 合同或订单编号相同不等于同一付款事件。只有同一明确编号下的同类总额差异才作为待查反证。
+    if not scope_conflict and matched_kinds & {"合同", "订单"}:
+        claim_totals, evidence_totals = identified_totals(claim), identified_totals(raw)
+        counter |= any(len(identifiers[kind]) == len(evidence_ids[kind]) == 1 and
+                       len(claim_totals[kind]) == len(evidence_totals[kind]) == 1 and
+                       claim_totals[kind] != evidence_totals[kind]
+                       for kind in matched_kinds & {"合同", "订单"})
     identity_match = 4 if exact_transaction else 0
+    identity_match += 3 * len(matched_kinds & {"合同", "订单"})
     identity_match += 3 if exact_account else 0
     identity_match += 2 * sum(bool(hint in raw_key) for hint in hints)
     field_match = int(same_amount) + int(same_date)
@@ -276,14 +321,19 @@ def allocate_candidates(requirements, mappings, catalog, *, fragment_limit=INITI
 
     necessary = [task for task in tasks if task[0]["required"]]
     auxiliary = [task for task in tasks if not task[0]["required"]]
+    fragment_checks = defaultdict(set)
+    for row, _, fid in tasks:
+        fragment_checks[fid].add(row["check_id"])
     for row, slot, fid in necessary:
         details = slot.get("candidate_details", row.get("candidate_details", {}))
+        primary_candidates = [eid for eid in slot["candidate_ids"] if details.get(eid, {}).get("candidate_role") != "POTENTIAL_COUNTEREVIDENCE"]
         # 原段检索已包含事实支持分配；只有明确的原文或身份线索才值得优先挤占其候选预算。
-        specific = [eid for eid in slot["candidate_ids"] if details.get(eid, {}).get("candidate_role") == "SPECIFIED_SOURCE_CANDIDATE"
+        specific = [eid for eid in primary_candidates if details.get(eid, {}).get("candidate_role") == "SPECIFIED_SOURCE_CANDIDATE"
                     or details.get(eid, {}).get("exact_statement_match") or details.get(eid, {}).get("identity_match", 0) > 0]
         if not offer(row, slot, fid, specific):
-            if not offer(row, slot, fid, original_options(row, slot)):
-                offer(row, slot, fid, slot["candidate_ids"])
+            if not offer(row, slot, fid, [eid for eid in original_options(row, slot) if eid in primary_candidates]):
+                if not offer(row, slot, fid, primary_candidates):
+                    offer(row, slot, fid, slot["candidate_ids"])
     for row, slot, fid in necessary:
         counters = [eid for eid in slot["candidate_ids"] if slot.get("candidate_details", row.get("candidate_details", {})).get(eid, {}).get("candidate_role") == "POTENTIAL_COUNTEREVIDENCE"]
         if not any(eid in slot["allocated_ids"] for eid in counters):
@@ -295,11 +345,22 @@ def allocate_candidates(requirements, mappings, catalog, *, fragment_limit=INITI
         for row, slot, fid in necessary + auxiliary:
             details = slot.get("candidate_details", row.get("candidate_details", {}))
             offer(row, slot, fid, [eid for eid in slot["candidate_ids"] if original_rank(details.get(eid, {})) == rank])
-    # 展示用的一主二辅并非检索证据目录上限。
+    # 同段拆成多个事实后，每项仍有必要来源和反证的首位候选。
+    # 扩展时复用已分配原文，独立新增候选须有更明确的身份、字段或反证线索，避免弱相关结果随主张数累积。
     for _ in range(fragment_limit):
         changed = False
         for row, slot, fid in necessary + auxiliary:
-            changed |= offer(row, slot, fid, slot["candidate_ids"])
+            options = slot["candidate_ids"]
+            if len(fragment_checks[fid]) > 1:
+                details = slot.get("candidate_details", row.get("candidate_details", {}))
+                def eligible(eid):
+                    detail = details.get(eid, {})
+                    return (eid in fragments[fid] or detail.get("candidate_role") in {"SPECIFIED_SOURCE_CANDIDATE", "POTENTIAL_COUNTEREVIDENCE"}
+                            or detail.get("exact_statement_match") or detail.get("identity_match", 0) > 0
+                            or detail.get("field_match", 0) >= 2 and any(
+                                priority == VIEW_PRIORITY["CLAIM"] and rank <= 2 for priority, rank in detail.get("view_ranks", [])))
+                options = [eid for eid in options if eligible(eid)]
+            changed |= offer(row, slot, fid, options)
         if not changed:
             break
 

@@ -122,36 +122,27 @@ class VersionedSearchTests(unittest.TestCase):
         result = SimpleNamespace(document=object())
         parsed = SimpleNamespace(status="ready", pending=[], conversion=result)
 
-        def convert(path, *, progress_callback, **_):
-            total = totals[path.name]
-            for completed in range(1, total + 1):
-                progress_callback(SimpleNamespace(kind="page_completed", page_no=total-completed+1,
-                                                  completed_pages=completed, total_pages=total))
-            return result
-
-        def get_cached(path, digest, convert, audit, **_):
+        def get_cached(path, digest, audit, *, progress, **_):
             if path.name != "cached.pdf":
-                convert()
+                total = totals[path.name]
+                progress(0, total, "regions")
+                progress(total, total, "regions")
             return parsed
 
-        with patch("pypdfium2.PdfDocument") as pdf, \
-                patch("doclingrag.parsing.engine.make_converter") as converter, \
+        with patch("doclingrag.parsing.engine.make_converter") as converter, \
                 patch("doclingrag.parsing.cache.parse_cached_visual", side_effect=get_cached), \
                 patch("doclingrag.parsing.evidence.extract_conversion",
                       side_effect=lambda result, path, relative, **kwargs: iter([
                           Evidence(relative, "第 1 页", (1,), self.text)
                       ])), patch("doclingrag.neural.Encoder"), patch("doclingrag.neural.add_vectors"):
-            pdf.return_value.__len__.side_effect = [3, 2]
-            converter.return_value.convert.side_effect = convert
             rows = []
             self.assertEqual(build_index(corpus, self.root / "paged.sqlite", 4,
                                          progress=lambda *event: rows.append(event)), (3, 3))
         self.assertEqual(rows, [
             ("index_materials", 0, 3),
-            ("index_material_pages", 0, 3), ("index_material_pages", 1, 3),
-            ("index_material_pages", 2, 3), ("index_material_pages", 3, 3),
+            ("index_material_pages", 0, 3), ("index_material_pages", 3, 3),
             ("index_materials", 1, 3),
-            ("index_material_pages", 0, 2), ("index_material_pages", 1, 2), ("index_material_pages", 2, 2),
+            ("index_material_pages", 0, 2), ("index_material_pages", 2, 2),
             ("index_materials", 2, 3), ("index_materials", 3, 3), ("index_vectors", 0, 0),
         ])
-        self.assertEqual(pdf.call_count, 2)
+        converter.assert_not_called()

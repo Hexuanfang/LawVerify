@@ -130,6 +130,24 @@ class Workspace:
         documents = snapshot["documents"]
         if len({document["id"] for document in documents}) != len(documents):
             raise ValueError("duplicate document")
+        tasks = snapshot.get('supplementTasks', [])
+        document_ids = {row['id'] for row in documents}
+        material_ids = {row.get('id') for row in snapshot['materials']}
+        if not isinstance(tasks, list) or any(not isinstance(task, dict) or not is_id(task.get('id')) for task in tasks):
+            raise ValueError('invalid supplement tasks')
+        if len({task['id'] for task in tasks}) != len(tasks):
+            raise ValueError('duplicate supplement task')
+        for task in tasks:
+            attachments, affected = task.get('attachments'), task.get('affectedDocuments')
+            if (task.get('documentId') not in document_ids or not isinstance(attachments, list)
+                    or any(not is_id(key) or key not in material_ids for key in attachments)
+                    or not isinstance(affected, list) or any(not is_id(key) or key not in document_ids for key in affected)
+                    or task['documentId'] not in affected or not isinstance(task.get('requirement'), str)
+                    or not task['requirement'].strip() or not isinstance(task.get('anchors'), list)
+                    or not isinstance(task.get('history'), list) or not isinstance(task.get('checked'), dict)
+                    or any(key not in affected or not isinstance(value, dict) or not isinstance(value.get('binding'), list)
+                           for key, value in task.get('checked', {}).items())):
+                raise ValueError('invalid supplement task binding')
         for document in documents:
             if not is_id(document["id"]) or not isinstance(document.get("items"), list):
                 raise ValueError("invalid document")
@@ -138,6 +156,21 @@ class Workspace:
                 if (type(context["claimConfirmationPending"]) is not bool
                         or context["claimConfirmationPending"] and context.get("confirmed") is not True):
                     raise ValueError("invalid claim confirmation state")
+                ledger = document.get("claimEdits") or {}
+                if "claimEditApprovalRevision" in context and (type(context["claimEditApprovalRevision"]) is not int
+                        or not isinstance(ledger, dict) or type(ledger.get("revision",0)) is not int
+                        or not 0 <= context["claimEditApprovalRevision"] <= ledger.get("revision", 0)):
+                    raise ValueError("invalid claim edit approval revision")
+                if "claimApproval" in context and (not isinstance(context["claimApproval"], dict) or any(
+                        not is_id(cid) or not isinstance(value, dict) or not is_digest(value.get("binding"))
+                        or value.get("decision") not in {"approved", "deferred", "confirmed"}
+                        for cid, value in context["claimApproval"].items())):
+                    raise ValueError("invalid claim approval binding")
+            titles = document.get("claimTitles")
+            if titles is not None and (not isinstance(titles, dict) or any(not is_id(cid) or not isinstance(value, dict)
+                    or not is_digest(value.get("binding")) or not isinstance(value.get("title"), str)
+                    or not 0 < len(value["title"].strip()) <= 160 for cid, value in titles.items())):
+                raise ValueError("invalid claim title binding")
             limit = document.get("nextReviewNumber")
             if limit is None:
                 continue

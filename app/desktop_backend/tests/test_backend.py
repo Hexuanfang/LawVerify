@@ -85,14 +85,15 @@ class ReviewPublicationTests(unittest.TestCase):
     def test_p0_b05_omitted_material_and_late_revision(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         revision = 1
-        workspace = SimpleNamespace(staging=folder, lock=nullcontext, latest=lambda _: {"revision": revision})
+        workspace = SimpleNamespace(staging=folder, lock=nullcontext,
+                                    latest=lambda _: {"revision": revision, "snapshot": {"documents": [{"id": "draft"}]}})
         reviews = Reviews(workspace)
         self.addCleanup(reviews.close)
         digest = "a" * 64
         scope = {"case_id": "case-1", "snapshot_id": "app-1", "index_generation": "gen"}
         manifest = {"case_id": "case-1", "snapshot_id": "app-1"}
         result = {"scope": scope, "document": {"sha256": digest}, "coverage": {"status": "COMPLETE", "limitations": []}}
-        request = {"caseId": "case-1", "revision": 1, "review": {"hash": digest, "stage": "first_instance"}}
+        request = {"caseId": "case-1", "revision": 1, "review": {"documentId": "draft", "hash": digest, "stage": "first_instance"}}
         job = {"cancelled": Event(), "step": 0, "progress": ReviewProgress()}
 
         def restore(_workspace, _request, folder, _cancelled):
@@ -112,7 +113,8 @@ class ReviewPublicationTests(unittest.TestCase):
 
     def test_p0_b04_recovery_only_uses_current_incomplete_checkpoint(self):
         root = Path(self.enterContext(TemporaryDirectory()))
-        workspace = SimpleNamespace(staging=root, lock=nullcontext, latest=lambda _: {"revision": 1})
+        workspace = SimpleNamespace(staging=root, lock=nullcontext,
+                                    latest=lambda _: {"revision": 1, "snapshot": {"documents": [{"id": "draft"}]}})
         reviews = Reviews(workspace)
         self.addCleanup(reviews.close)
         digest = "b" * 64
@@ -121,7 +123,7 @@ class ReviewPublicationTests(unittest.TestCase):
         snapshot = {"case_id": "case-2", "snapshot_id": "app-1"}
         receipt = {"scope": scope, "snapshot": snapshot, "document": {"sha256": digest}, "summary": {"complete": False},
                    "coverage": {"status": "PARTIAL", "limitations": []}}
-        request = {"caseId": "case-2", "revision": 1, "review": {"hash": digest, "stage": "first_instance"}}
+        request = {"caseId": "case-2", "revision": 1, "review": {"documentId": "draft", "hash": digest, "stage": "first_instance"}}
         job = {"cancelled": Event(), "step": 0, "progress": ReviewProgress()}
 
         def restore(_workspace, _request, folder, _cancelled):
@@ -235,7 +237,8 @@ class GatewayTests(unittest.TestCase):
         class Mock(BaseHTTPRequestHandler):
             def do_GET(self):
                 requests.append((self.path, self.headers.get("Authorization"), None))
-                self.send_json({"success": True, "data": {"user": {"name": "mock"}}})
+                data = {"pointsBalance": -12} if self.path == "/api/account/entitlements" else {"user": {"name": "mock"}}
+                self.send_json({"success": True, "data": data})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -287,6 +290,12 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.requests[-1], ("/api/account/profile", "Bearer mock-account", None))
         run_account(io.BytesIO(b'{"action":"login","body":{"email":"sample@example.invalid"}}'))
         self.assertEqual(self.requests[-1][2], {"email": "sample@example.invalid"})
+
+    def test_account_entitlements_forwarding(self):
+        reply = run_account(io.BytesIO(b'{"action":"entitlements","token":"mock-account"}'))
+        self.assertEqual(reply["status"], 200)
+        self.assertEqual(reply["envelope"]["data"]["pointsBalance"], -12)
+        self.assertEqual(self.requests[-1], ("/api/account/entitlements", "Bearer mock-account", None))
 
     def test_legal_search_detail_session_and_deduplication(self):
         service = Legal()

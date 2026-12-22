@@ -196,6 +196,8 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority):
                "approval_state": approval_state, "dispatch_state": "NOT_EXECUTED", "status": "NEEDS_REVIEW", "reason": None, "result_refs": [], "source_results": []}
         if check.get("manual_edit_id"):
             row["manual_edit_id"] = check["manual_edit_id"]
+        if cid in plan.get("review", {}).get("original_only_check_ids", []):
+            row["original_only"] = True
         match = matched.get(cid)
         key = match[0] if match else None
         if key and len(hits[key]) != 1:

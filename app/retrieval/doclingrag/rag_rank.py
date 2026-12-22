@@ -11,6 +11,9 @@ from . import index
 from .rag_features import build_item, chargrams, corpus_weights, literal_tokens
 from .rag_support import SupportCorpus, query_facts
 from .rag_semantic_support import contextual_support, support_matrices, support_scores
+from .rag_priority import allocate_top_five
+from .rag_counter_priority import allocate_counter_topics
+from .rag_event_priority import allocate_extended
 from .rag_allocation import (
     group_mass, needed_slots, support_swaps,
     replace_unbound, structural_guard,
@@ -51,9 +54,22 @@ def prepare_views(candidate, rows, pairs, *, secondary_depth=SECONDARY_RERANK_DE
 
 def score_pairs(ranker, pairs, progress=None, *, parallel=False):
     ordered = sorted(pairs, key=lambda pair: len(pair[0]) + len(pair[1]))
+    cache = getattr(ranker, "batch_cache", None)
+    batches = []
+    done = 0
+    for start in range(0, len(ordered), 8):
+        batch = ordered[start:start + 8]
+        key = cache.key(ranker, batch) if cache is not None else None
+        values = cache.read(key, len(batch)) if cache is not None else None
+        if values is None:
+            batches.append((batch, key))
+        else:
+            pairs.update(zip(batch, values, strict=True))
+            done += len(batch)
     if progress is not None:
-        progress("rerank_pairs", 0, len(ordered))
-    batches = [ordered[start:start + 8] for start in range(0, len(ordered), 8)]
+        progress("rerank_pairs", done, len(ordered))
+    if not batches:
+        return
 
     def score(model, batch):
         result, _ = model.run(batch)
@@ -63,8 +79,10 @@ def score_pairs(ranker, pairs, progress=None, *, parallel=False):
         return values
 
     def collect(results):
-        done = 0
-        for batch, values in zip(batches, results, strict=True):
+        nonlocal done
+        for (batch, key), values in zip(batches, results, strict=True):
+            if cache is not None:
+                cache.write(key, values)
             pairs.update(zip(batch, values, strict=True))
             done += len(batch)
             if progress is not None:
@@ -72,7 +90,7 @@ def score_pairs(ranker, pairs, progress=None, *, parallel=False):
 
     workers = getattr(ranker, "batch_workers", 1) if parallel and len(ordered) >= 256 else 1
     if workers == 1:
-        collect(score(ranker, batch) for batch in batches)
+        collect(score(ranker, batch) for batch, _ in batches)
         return
 
     from .neural import Reranker
@@ -87,31 +105,39 @@ def score_pairs(ranker, pairs, progress=None, *, parallel=False):
     # INT8 分数受批次内输入影响，保持原有每批输入及顺序，只并行执行独立批次。
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        collect(pool.map(score_independent, batches))
+        collect(pool.map(score_independent, (batch for batch, _ in batches)))
     finally:
         pool.shutdown(cancel_futures=True)
 
 
-def allocate(keys, features, facts, raw, semantic, token, mass, spans, texts, tables):
-    """输出完整排序，前10位按冻结的多事实候选分配策略选择。"""
+def allocate(keys, features, facts, raw, semantic, token, mass, spans, texts, tables, *, query="", sources=None):
+    """输出完整排序，在已有多事实候选基础上分配实际前五条引文。"""
     scores = features @ np.asarray(RANK_WEIGHTS)
     order = sorted(range(len(keys)), key=lambda n: (-scores[n], keys[n]))
-    if len(order) <= 10:
+    if len(order) <= 5:
         return [keys[n] for n in order]
-    initial = order[:10]
-    prior = np.zeros(len(keys))
-    prior[order] = 1 / np.sqrt(np.arange(1, len(keys) + 1))
     anchors = np.asarray([fact["kind"] == "anchor" for fact in facts])
     semantic_support, blended = support_matrices(raw, anchors, semantic, token)
-    protected = 10 - max(2, needed_slots(semantic_support, anchors, initial))
-    density = support_swaps(semantic_support, mass, initial, prior, protected)
-    presence = support_swaps(semantic_support, mass, density, prior, protected, anchors)
-    token_selection = support_swaps(blended, mass, presence, prior, protected, anchors)
     joint = contextual_support(raw, blended, facts, spans, anchors)
-    guard = structural_guard(blended, joint, anchors, facts, texts, tables)
     weights = group_mass(mass, anchors, [fact["text"] for fact in facts])
-    chosen = replace_unbound(blended, joint, weights, token_selection, prior, protected, anchors, guard)
-    return [keys[n] for n in chosen] + [keys[n] for n in order if n not in chosen]
+    if len(order) > 10:
+        initial = order[:10]
+        prior = np.zeros(len(keys))
+        prior[order] = 1 / np.sqrt(np.arange(1, len(keys) + 1))
+        protected = 10 - max(2, needed_slots(semantic_support, anchors, initial))
+        density = support_swaps(semantic_support, mass, initial, prior, protected)
+        presence = support_swaps(semantic_support, mass, density, prior, protected, anchors)
+        token_selection = support_swaps(blended, mass, presence, prior, protected, anchors)
+        guard = structural_guard(blended, joint, anchors, facts, texts, tables)
+        chosen = replace_unbound(blended, joint, weights, token_selection, prior, protected, anchors, guard)
+        order = chosen + [n for n in order if n not in chosen]
+    if query:
+        relevance = scores/sum(RANK_WEIGHTS)
+        order = allocate_top_five(query, order, relevance, facts, raw, blended, joint, weights, anchors, texts)
+        order = allocate_counter_topics(query, order, relevance, raw, joint, anchors, weights, texts, sources)
+        if sources is not None:
+            order = allocate_extended(query, order, relevance, facts, raw, blended, joint, weights, anchors, texts, sources)
+    return [keys[n] for n in order]
 
 
 def load_corpus(db, projected):
@@ -161,9 +187,10 @@ def rank_candidates(corpus, vectors, queries, encoder, reranker, *, progress=Non
         keys = record["keys"]
         texts = [rows[str(k)]["context"] for k in keys]
         tables = ["#/tables/" in rows[str(k)]["position"] for k in keys]
+        sources = [rows[str(k)]["source"] for k in keys]
         result[record["query"]] = allocate(
             keys, record["features"], record["facts"], record["raw"],
-            semantic, token, record["mass"], record["spans"], texts, tables,
+            semantic, token, record["mass"], record["spans"], texts, tables, query=record["query"], sources=sources,
         )
         if progress is not None:
             progress("semantic_support", number, len(records))

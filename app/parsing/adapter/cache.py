@@ -1,4 +1,4 @@
-"""V3 原件级解析缓存。桌面、建库及单文件入口复用同一私有缓存。"""
+"""GLM-OCR 原件级解析缓存。桌面、建库及单文件入口复用同一私有缓存。"""
 
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,11 +11,10 @@ from pathlib import Path
 from time import monotonic, perf_counter, sleep
 
 from .glm_ocr import GlmOcr, write_json
-from .pipeline import VISUAL_SUFFIXES, digest_file, parse_visual, pending_regions, project_conversion
-from .quality import POLICY_VERSION
+from .document_ocr import POLICY_VERSION, VISUAL_SUFFIXES, digest_file, parse_document
 
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 def cache_root():
@@ -45,8 +44,8 @@ def _parser_fingerprint():
 
 def cache_profile(path, digest, *, threads, cloud, supplement):
     return {"format": CACHE_VERSION, "policy": POLICY_VERSION, "parser": _parser_fingerprint(),
-            "source_sha256": digest, "suffix": path.suffix.lower(), "threads": threads,
-            "cloud": cloud, "full_page_ocr": supplement, "platform": os.name}
+            "source_sha256": digest, "suffix": path.suffix.lower(), "full_page_ocr": supplement,
+            "platform": os.name}
 
 
 def _private_directory(path):
@@ -108,14 +107,15 @@ def _receipts(directory, digest):
         if (receipt.get("source_sha256") != digest or receipt.get("request_id") != path.stem
                 or receipt.get("status") not in ("submitted", "success", "unknown", "rejected")
                 or not isinstance(receipt.get("page"), int) or not isinstance(receipt.get("crop_sha256"), str)
+                or not 1 <= receipt.get("page_count", 0) <= 30
                 or not isinstance(receipt.get("bbox"), list) or len(receipt["bbox"]) != 4):
             raise ValueError("OCR 缓存回执损坏，无法确认既往请求状态")
         records.append(receipt)
     return records
 
 
-class _RegionClient:
-    """中断恢复时先核对同原件、同裁剪的持久回执。"""
+class _DocumentClient:
+    """中断恢复时先核对同原件、同分段的持久回执。"""
 
     def __init__(self, directory, digest, records, key):
         self.directory = directory
@@ -125,11 +125,11 @@ class _RegionClient:
         self.client = None
         self.reused = 0
 
-    def request(self, crop, *, source_sha256, authorized):
+    def request_document(self, crop, *, expected_pages, source_sha256, authorized):
         if not authorized or source_sha256 != self.digest:
             raise PermissionError("当前原件区域未授权云解析")
         crop_hash = sha256(crop.data).hexdigest()
-        matches = [record for record in self.records if record["page"] == crop.page
+        matches = [record for record in self.records if record["page"] == crop.page and record["page_count"] == expected_pages
                    and tuple(record["bbox"]) == crop.bbox and record["crop_sha256"] == crop_hash]
         if matches:
             receipt = next((record for record in reversed(matches) if record["status"] == "success"), matches[-1])
@@ -140,8 +140,9 @@ class _RegionClient:
         if not self.key:
             return {"request_id": None, "status": "missing_api_key", "seconds": 0, "cost_usd": None}
         if self.client is None:
-            self.client = GlmOcr(self.key, self.directory)
-        receipt = self.client.request(crop, source_sha256=source_sha256, authorized=True)
+            self.client = GlmOcr(self.key, self.directory, timeout=180)
+        receipt = self.client.request_document(crop, source_sha256=source_sha256, authorized=True,
+                                               expected_pages=expected_pages)
         self.records.append(receipt)
         return receipt
 
@@ -168,6 +169,8 @@ def _restore_conversion(payload, path):
             document.name = path.stem
         document.origin.filename = path.name
         document.origin.uri = None
+    if document.origin is None:
+        document.name = path.stem
     return conversion
 
 
@@ -211,14 +214,12 @@ class CachedVisual:
     audit: dict
 
 
-def parse_cached_visual(path: Path, digest: str, convert, audit: Path, *, threads=4,
-                        cloud=True, supplement=False, max_file_size=100 * 1024**2, max_pages=500):
-    """在 Docling 转换之前查询结果。convert 仅用于真实缓存未命中。"""
+def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
+                        cloud=True, supplement=False, max_file_size=100 * 1024**2, max_pages=500, progress=None):
+    """缓存读取不要求联网；未命中时仅在获准且有凭据的情况下提交。"""
     started = perf_counter()
     gateway = os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
     credential = os.environ.get("LAWVERIFY_CLOUD_TOKEN" if gateway else "ZAI_API_KEY")
-    if gateway and not credential:
-        cloud = False
     if (path.suffix.lower() not in VISUAL_SUFFIXES or not 0 < path.stat().st_size <= max_file_size
             or digest_file(path) != digest):
         raise ValueError("原件格式、大小或哈希无效")
@@ -250,24 +251,23 @@ def parse_cached_visual(path: Path, digest: str, convert, audit: Path, *, thread
             write_json(audit / "regions.json", payload["regions"])
             write_json(audit / "result.json", payload["result"])
         else:
-            conversion_started = perf_counter()
-            conversion = convert()
-            if cloud:
-                client = _RegionClient(requests, digest, before, credential)
-            resolved, regions = parse_visual(path, digest, conversion, audit, threads=threads,
-                                             seconds=perf_counter() - conversion_started, cloud=cloud, client=client)
-            pending = pending_regions(resolved, regions)
-            conversion = project_conversion(conversion, resolved, regions, pending)
+            if not cloud:
+                raise ValueError("没有可复用的解析结果，请授权整份材料进行在线解析。")
+            if not credential:
+                raise ValueError("请登录 LawVerify 后使用 GLM-OCR 解析。")
+            client = _DocumentClient(requests, digest, before, credential)
+            conversion, pending, regions, result = parse_document(path, digest, client, max_pages=max_pages,
+                                                                    supplement=supplement, progress=progress)
+            audit.mkdir(parents=True, exist_ok=False)
+            write_json(audit / "regions.json", regions)
+            write_json(audit / "result.json", result)
             pending = json.loads(_encoded(pending))
             payload = {"profile": profile, "conversion": _conversion_payload(conversion), "pending": pending,
-                       "result": json.loads((audit / "result.json").read_text(encoding="utf-8")),
-                       "regions": json.loads((audit / "regions.json").read_text(encoding="utf-8"))}
+                       "result": result, "regions": regions}
             if not 1 <= payload["result"]["page_count"] <= max_pages:
                 raise ValueError("原件物理页数超限")
             conversion = _restore_conversion(payload["conversion"], path)
-            # 无凭据的暂时结果不阻挡后续有效授权。已完成的待核状态仍可复用。
-            if all(row["status"] != "missing_api_key" for row in regions["requests"]):
-                _commit(entry, payload)
+            _commit(entry, payload)
         if digest_file(path) != digest:
             raise ValueError("原件在解析期间发生变化")
         write_json(audit / "pending-regions.json", pending)

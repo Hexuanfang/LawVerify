@@ -73,6 +73,26 @@ class FirstPassTests(unittest.TestCase):
         self.assertEqual(set(checks[-1]["calculation_missing_inputs"]), {"base", "rate", "period", "method"})
         self.check_integrity(plan)
 
+    def test_fact_domains_and_recorded_amounts_do_not_become_calculations(self):
+        plan = self.plan("事实与理由",
+                         "车辆交强险期限自2025年4月1日至2026年3月31日，商业险则自2025年3月1日至2026年2月28日。",
+                         "车辆送修，维修费用共计6000元。",
+                         "教育培训服务总价为三万元，学员已经实际缴费。",
+                         "股份转让价款按投资成本五万元及年化13%的投资利息计算，支付节点约定为摘牌后满六个自然月。")
+        checks = plan["checks"]
+        self.assertEqual([r["element_type"] for r in checks], ["E-FACT"] * 8)
+        self.assertTrue(any(f["name"] == "amount" and f["raw"] == "三万元" and f["value"] == "30000"
+                            for r in checks for f in r["fields"]))
+        self.assertTrue(any(f["name"] == "term" and "六个自然月" in f["raw"] for r in checks for f in r["fields"]))
+        self.check_integrity(plan)
+
+    def test_recorded_payment_total_and_actual_calculation_stay_distinct(self):
+        from document_review.decomposition_claims import derived_calculation
+        self.assertFalse(derived_calculation("王某通过银行转账支付房款共计2193799元"))
+        self.assertTrue(derived_calculation("甲公司应支付房款共计100万元"))
+        self.assertTrue(derived_calculation("按100万元和20万元计算得房款共计120万元"))
+        self.assertTrue(derived_calculation("利息共计3万元"))
+
     def test_response_group_negative_period_and_distinct_events(self):
         plan = self.plan("原告所称4月1日付款3万元与事实不符。", "答辩人于4月11日付款3.5万元，此后未再付款。",
                          title="答辩状")

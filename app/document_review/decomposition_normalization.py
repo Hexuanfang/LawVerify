@@ -6,14 +6,17 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from .decomposition import fingerprint, utf16_size
-from .decomposition_claims import CASE, DATE, RATE, TERM, CONDITION, RULE_VERSION, REPORTER
-from .statement_patterns import AMOUNT, IDENTIFIER, LAW
+from .decomposition_claims import (AMOUNT, CASE, DATE, RATE, TERM, CONDITION, RULE_VERSION,
+                                   ADJUDICATOR_ROLE, PERIODIC_INTEREST_TOTAL, PERIODIC_PAYMENT,
+                                   attribution_only, reported_actor)
+from .statement_patterns import IDENTIFIER, LAW
 
 
 ACCOUNT = re.compile(r"(?:账户|账号|卡号)\s*(?:为|[:：])?\s*[A-Za-z\d-]+")
 EVIDENCE_REF = re.compile(r"证据\s*(?:第|编号|序号)?\s*[A-Za-z\d一二三四五六七八九十]+")
 CHANNEL = re.compile(r"银行转账|微信|支付宝|现金|支票|汇款|转账")
-PERIOD = re.compile(r"此后|其后|从.{1,30}?至.{1,30}?(?:期间|为止)|截至.{1,20}?(?:日|月|年)|自.{1,20}?(?:日起|以来)")
+PERIOD = re.compile(r"于当日|于同日|当日|同日|此后|其后|从.{1,30}?至.{1,30}?(?:期间|为止)|截至.{1,20}?(?:日|月|年)|自.{1,20}?(?:日起|以来)")
+FACT_CONTEXT_REASON = "同一原句明确时间或收讫对象指代"
 RHETORIC = {"显然恶意", "显然不诚信", "不言而喻", "令人遗憾"}
 FIELD_PATTERNS = (("amount", AMOUNT), ("date", DATE), ("rate", RATE), ("term", TERM),
                   ("identifier", IDENTIFIER), ("account", ACCOUNT), ("channel", CHANNEL),
@@ -60,6 +63,13 @@ def amount_value(raw):
     cleaned = raw.replace("人民币", "").replace("￥", "").replace("¥", "").replace("，", "").replace(",", "").strip()
     match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([百千万亿]*)元(?:整)?", cleaned)
     if match is None:
+        # 中文金额使用检索已有的明确数值转换，保留逐字原文。未识别金额不猜测。
+        if re.fullmatch(r"[零〇一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟]+元(?:整)?", cleaned):
+            from retrieval.doclingrag.rag_support import numeric
+            try:
+                return format(numeric(cleaned.removesuffix("整").removesuffix("元")), "f")
+            except (InvalidOperation, ValueError, KeyError):
+                return None
         return None
     units = {"": 1, "百": 100, "千": 1000, "万": 10000, "十万": 100000, "百万": 1000000,
              "千万": 10000000, "亿": 100000000}
@@ -68,6 +78,21 @@ def amount_value(raw):
         return format(Decimal(match[1]) * multiplier, "f") if multiplier is not None else None
     except InvalidOperation:
         return None
+
+
+def numeric_amounts(raw_values):
+    """仅用于数值比较，保留原始字段值和原文锚点不变。"""
+    result = set()
+    for value in raw_values:
+        if value is None:
+            continue
+        try:
+            number = Decimal(value)
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+        if number.is_finite():
+            result.add(number)
+    return result
 
 
 def date_value(raw):
@@ -99,8 +124,8 @@ def fields_for(row):
                 if name == "date":
                     field["precision"] = "DAY" if re.search(r"\d{4}", raw) else "MONTH_DAY"
                 fields.append(field)
-        for name, pattern in (("reported_speaker", REPORTER), ("condition", CONDITION)):
-            match = pattern.search(source["quote"])
+        for name in ("reported_speaker", "condition"):
+            match = reported_actor(source["quote"]) if name == "reported_speaker" else CONDITION.search(source["quote"])
             if match:
                 raw = match[1] if name == "reported_speaker" else source["quote"][match.start():]
                 start = source["start"] + utf16_size(source["quote"][:match.start()])
@@ -137,6 +162,20 @@ def overlaps(a, b):
     return anchor_key(a)[:3] == anchor_key(b)[:3] and a["start"] < b["end"] and b["start"] < a["end"]
 
 
+def contains(outer, inner):
+    return anchor_key(outer)[:3] == anchor_key(inner)[:3] and outer["start"] <= inner["start"] < inner["end"] <= outer["end"]
+
+
+def competing_anchor_overlap(left, right, a, b):
+    if not overlaps(a, b):
+        return False
+    smaller, larger = (a, b) if len(a["quote"]) <= len(b["quote"]) else (b, a)
+    # 同一明确裁判转述前缀可以由同句多个独立事项共享。其他正文重叠仍视为竞争边界。
+    return not (left["speaker_basis"] == right["speaker_basis"] == "REPORTED" and left["speaker"] == right["speaker"]
+                and smaller["start"] == larger["start"] and larger["quote"].startswith(smaller["quote"])
+                and attribution_only(smaller["quote"]))
+
+
 def merge_candidates(plan, candidates, gaps):
     rows, indexed, by_block = [], {}, defaultdict(list)
     order = {block["block_id"]: i for i, block in enumerate(plan["blocks"])}
@@ -157,6 +196,16 @@ def merge_candidates(plan, candidates, gaps):
             row["reason"] = "CONTINUATION_TARGET_AMBIGUOUS"
         key = semantic_key(row)
         prior = indexed.get(key)
+        if prior and row["state"] == prior["state"] == "CANDIDATE" and len(prior["anchors"]) == len(row["anchors"]) == 1:
+            a, b = prior["anchors"][0], row["anchors"][0]
+            # 同一原话仅有标点范围不同，取实际包含较短范围的锚点，防止制造两个相互重叠的定位。
+            if (contains(a, b) or contains(b, a)) and a["quote"].strip(" 。！？；;，,\n\t") == b["quote"].strip(" 。！？；;，,\n\t"):
+                selected = a if contains(a, b) else b
+                prior["anchors"] = [selected]
+                prior["statement"] = selected["quote"]
+                row["anchors"] = [selected]
+                combine(prior, row)
+                continue
         unambiguous = (row["element_type"] != "E-FACT" or DATE.search(row["statement"]) or IDENTIFIER.search(row["statement"]) or
                        prior and any(anchor_key(a) == anchor_key(b) for a in row["anchors"] for b in prior["anchors"]))
         if prior and not IDENTIFIER.search(row["statement"]) and any(a["block_id"] in separate_rows for a in row["anchors"] + prior["anchors"]) and not any(anchor_key(a) == anchor_key(b) for a in row["anchors"] for b in prior["anchors"]):
@@ -166,8 +215,11 @@ def merge_candidates(plan, candidates, gaps):
             continue
         if row["methods"] == ["MODEL"]:
             overlapping = {id(item): item for a in row["anchors"] for item in by_block[(a["origin"], a["block_id"], row["element_type"])]
-                           if any(overlaps(a, b) for b in item["anchors"])}
-            if overlapping:
+                           if any(competing_anchor_overlap(row, item, a, b) for b in item["anchors"])}
+            refinement = len(overlapping) == 1 and all(
+                all(any(contains(b, a) for b in item["anchors"]) for a in row["anchors"])
+                for item in overlapping.values())
+            if overlapping and not refinement:
                 # 模型多摘录不能把规则已识别的多个独立事件静默合并。
                 for a in row["anchors"]:
                     gaps.append({**a, "reason": "MODEL_RULE_BOUNDARY_DIFFERENCE"})
@@ -214,11 +266,31 @@ def add_relation(plan, kind, source, target, reason):
     target["relations"].append(rid)
 
 
+def contextual_fact(previous, row, block):
+    """仅以连续原文中的明确指代建立依赖，避免跨句补写主体或期间。"""
+    if (not block or previous["element_type"] != "E-FACT" or row["element_type"] != "E-FACT"
+            or previous["speaker"] != row["speaker"] or len(previous["anchors"]) != 1 or len(row["anchors"]) != 1):
+        return False
+    a, b = previous["anchors"][0], row["anchors"][0]
+    if anchor_key(a)[:3] != anchor_key(b)[:3] or a["end"] > b["start"]:
+        return False
+    offset = block["snapshot_anchor"]["start"]
+    gap = block["text"].encode("utf-16-le")[(a["end"]-offset)*2:(b["start"]-offset)*2].decode("utf-16-le")
+    if not re.fullmatch(r"[，,、\s]*(?:并(?:且)?|以及|及|和)?[，,、\s]*", gap):
+        return False
+    text = row["statement"]
+    temporal = bool(values(previous, "date") and (re.match(r"(?:于)?(?:当日|同日)", text)
+                    or re.match(r"(?:不再|亦没有|也没有|亦未|也未)", text) and re.search(r"自.{0,25}日起", previous["statement"])))
+    receipt = bool(re.search(r"收到$", text) and re.search(r"(?:寄出|寄送|发出|发送).{0,22}(?:通知|函件|邮件|文书)", previous["statement"]))
+    return temporal or receipt
+
+
 def group_claims(plan):
     by_region = defaultdict(list)
     for row in plan["checks"]:
         by_region[row["region_id"]].append(row)
     block_order = {block["block_id"]: i for i, block in enumerate(plan["blocks"])}
+    original_blocks = {block["block_id"]: block for block in plan["blocks"]}
     for rows in by_region.values():
         response, evidence, request = [], [], None
         for row in rows:
@@ -275,6 +347,8 @@ def group_claims(plan):
             items = list({row["check_id"]: row for row in items}.values())
             for index, row in enumerate(items):
                 kind = row["element_type"]
+                if index and contextual_fact(items[index-1], row, original_blocks.get(row["anchors"][0]["block_id"])):
+                    add_relation(plan, "DEPENDS_ON", row, items[index-1], FACT_CONTEXT_REASON)
                 if kind not in {"E-LAW", "E-CALC"}:
                     continue
                 for other in items[max(0, index - 1):index] + items[index + 1:index + 2]:
@@ -284,14 +358,17 @@ def group_claims(plan):
                         else:
                             add_relation(plan, "DEPENDS_ON", row, other, "同段相邻法律评价及事实前提待复核")
                     if kind == "E-CALC" and other["element_type"] == "E-FACT":
-                        add_relation(plan, "CALC_INPUT", other, row, "同段相邻事实可能构成计算输入，口径待核")
+                        if not PERIODIC_INTEREST_TOTAL.match(row["statement"]) or PERIODIC_PAYMENT.search(other["statement"]):
+                            add_relation(plan, "CALC_INPUT", other, row, "同段相邻事实可能构成计算输入，口径待核")
                     if kind == "E-CALC" and other["element_type"] == "E-CLAIM":
                         add_relation(plan, "SUPPORTS", row, other, "同段相邻请求及推导金额待核")
         for items in by_identity.values():
             for index, row in enumerate(items):
+                amounts = numeric_amounts(values(row, "amount"))
                 for other in items[index + 1:]:
+                    other_amounts = numeric_amounts(values(other, "amount"))
                     if (row.get("quoted_polarity", row["polarity"]) != other.get("quoted_polarity", other["polarity"]) or
-                            values(row, "amount") and values(other, "amount") and values(row, "amount") != values(other, "amount")):
+                            amounts and other_amounts and amounts != other_amounts):
                         add_relation(plan, "CONFLICTS_WITH", row, other, "同一明确事务编号的金额或肯否差异")
         for row in rows:
             for hint in row.get("model_relation_hints", []):
@@ -301,7 +378,11 @@ def group_claims(plan):
                                for a in item["anchors"])}
                 if len(targets) == 1:
                     target = next(iter(targets.values()))
-                    add_relation(plan, hint["type"], row, target, "模型原文定位建议，关系语义待独立复核")
+                    if hint["type"] == "CALC_INPUT" and row["element_type"] == "E-CALC" and target["element_type"] == "E-FACT":
+                        # 既有关系契约为输入指向计算。两端类型明确时纠正模型的反向表达，避免与本地边构成虚假循环。
+                        add_relation(plan, "CALC_INPUT", target, row, "模型原文定位建议，关系语义待独立复核")
+                    else:
+                        add_relation(plan, hint["type"], row, target, "模型原文定位建议，关系语义待独立复核")
                     hint["target_check_id"] = target["check_id"]
                 else:
                     hint["state"] = "UNRESOLVED"
@@ -334,9 +415,11 @@ def source_plan(plan, row):
         row["source_requirements"].append(requirement["requirement_id"])
     add("DOCUMENT", "核对原始陈述及限定范围", ["待核文书"])
     if kind == "E-FACT":
-        payment = re.search(r"付款|支付|已付|未付|转账|汇款|收款|还款|入账|偿还", text)
+        payment = re.search(r"付款|支付|已付|未付|转账|汇款|收款|还款|入账|偿还|缴纳|缴费", text)
         agreement = re.search(r"签订|签署|借条|(?:双方|合同|协议).{0,12}约定", text) and not re.search(r"未按.{0,20}约定|违反.{0,20}约定", text)
-        if payment and not agreement:
+        if row["speaker_basis"] == "REPORTED" and row["speaker"] and ADJUDICATOR_ROLE.fullmatch(row["speaker"]):
+            add("CASE_EVIDENCE", "核对实际裁判或仲裁文书的认定及处理范围", ["裁判文书", "判决书", "仲裁裁决书"])
+        elif payment and not agreement:
             gaps = []
             if row["polarity"] == "NEGATE":
                 gaps = [name for name in ("account", "channel") if not values(row, name)]

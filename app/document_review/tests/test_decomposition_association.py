@@ -13,7 +13,8 @@ from document_review.decomposition import PLAN_FILE, build_decomposition, finger
 from document_review.decomposition_association import (associate_claims, candidate_clusters, confirmed_source_map,
                                                        validate_association_binding, verify_association_sources)
 from document_review.decomposition_claims import extract_decomposition
-from document_review.decomposition_queries import allocate_candidates, map_check
+from document_review.decomposition_normalization import amount_value
+from document_review.decomposition_queries import allocate_candidates, candidate_features, map_check, query_views
 from document_review.decomposition_review import review_decomposition
 from document_review.desktop import LocalParagraphMarker
 from document_review.docx import read_document
@@ -274,6 +275,118 @@ class D6AssociationTests(unittest.TestCase):
         self.assertFalse(any(by_id[eid]["document_id"] == "other" for eid in source["allocated_ids"]))
         self.assertTrue(any(len(cluster["candidate_ids"]) == 2 and all(by_id[eid]["document_id"] == "bank" for eid in cluster["candidate_ids"]) for cluster in association["clusters"]))
 
+    def test_equivalent_money_and_date_formats_are_not_counterevidence(self):
+        check = {"statement": "甲于2025年4月8日转账100.00元，流水号为TX-01", "polarity": "AFFIRM",
+                 "fields": [{"name": "amount", "raw": "100.00元", "value": amount_value("100.00元")}]}
+        source = {"source_hint": [], "expected_material_kinds": []}
+        identity, fields, counter, scope_conflict = candidate_features(
+            check, {"text": "甲于2025-04-08转账100元，流水号为TX-01"}, source)
+        self.assertGreater(identity, 0)
+        self.assertEqual(fields, 2)
+        self.assertFalse(counter)
+        self.assertFalse(scope_conflict)
+        wrapped = {"text": "甲于2025年4月8\n日转账100元，流水号为TX-01"}
+        self.assertEqual(candidate_features(check, wrapped, source)[1], 2)
+        self.assertTrue(candidate_features(check, {"text": "甲于2025-04-08转账120元，流水号为TX-01"}, source)[2])
+
+    def test_amount_format_does_not_create_false_claim_conflict(self):
+        quotes = ["甲于5月1日转账100.00元，流水号为TX-01", "甲于5月1日转账100元，流水号为TX-01",
+                  "甲于5月1日转账120元，流水号为TX-01"]
+        plan = self.case("民事起诉状", [quote+"。" for quote in quotes],
+                         [("回单.pdf", "bank", quotes[0]+"。")], [spec(quote) for quote in quotes])
+        statements = {row["check_id"]: row["statement"] for row in plan["checks"]}
+        conflicts = {frozenset((statements[row["source_check_id"]], statements[row["target_check_id"]]))
+                     for row in plan["relations"] if row["relation_type"] == "CONFLICTS_WITH"}
+        self.assertNotIn(frozenset(quotes[:2]), conflicts)
+        self.assertIn(frozenset((quotes[0], quotes[2])), conflicts)
+
+    def test_contract_and_order_identity_distinguish_same_amount_and_different_field(self):
+        source = {"source_hint": [], "expected_material_kinds": []}
+        for statement, amount, other, difference, unrelated_field in [
+            ("合同编号C-1001，合同总价10000元", "10000元", "合同号C-1002，合同总价10000元",
+             "合同号C-1001，合同总价9000元", "合同号C-1001，实际付款9000元"),
+            ("订单编号PO-1001，订单金额为500元", "500元", "订单号PO-1002，订单金额为500元",
+             "订单号PO-1001，订单金额为600元", "订单号PO-1001，已付600元"),
+        ]:
+            with self.subTest(statement=statement):
+                check = {"statement": statement, "polarity": "AFFIRM", "fields": [
+                    {"name": "amount", "raw": amount, "value": amount_value(amount)}]}
+                self.assertTrue(candidate_features(check, {"text": other}, source)[3])
+                identity, _, counter, scope_conflict = candidate_features(check, {"text": difference}, source)
+                self.assertGreater(identity, 0)
+                self.assertTrue(counter)
+                self.assertFalse(scope_conflict)
+                self.assertFalse(candidate_features(check, {"text": unrelated_field}, source)[2])
+
+    def test_contract_amount_counterevidence_reaches_authorized_initial_catalog(self):
+        q = "双方签订合同编号C-1001的合同，合同总价为10000元"
+        self.case("民事起诉状", [q+"。"], [
+            ("签署合同.pdf", "contract", q+"。"),
+            ("对照合同.pdf", "counter", "合同号C-1001，合同总价为9000元。"),
+            ("其他合同.pdf", "other", "合同号C-1002，合同总价为10000元。"),
+            ("付款凭证.pdf", "payment", "合同号C-1001，实际付款9000元。"),
+        ], [spec(q)])
+        plan = self.associated()
+        self.integrity(plan)
+        association = plan["association"]
+        source = next(row for row in association["source_results"] if row["source_kind"] == "CASE_EVIDENCE")
+        by_id = {row["evidence_id"]: row for row in association["candidate_catalog"]}
+        classified = {by_id[eid]["document_id"]: detail["candidate_role"] for eid, detail in source["candidate_details"].items()}
+        self.assertEqual(classified.get("counter"), "POTENTIAL_COUNTEREVIDENCE")
+        self.assertNotEqual(classified.get("payment"), "POTENTIAL_COUNTEREVIDENCE")
+        self.assertIn("counter", {by_id[eid]["document_id"] for eid in source["allocated_ids"]})
+        self.assertNotIn("other", {by_id[eid]["document_id"] for eid in source["allocated_ids"]})
+
+    def test_identifier_view_supplies_counter_candidate_when_original_results_omit_it(self):
+        q = "双方签订合同编号C-1001的设备采购合同，合同总价为10000元"
+        supporting = [(f"合同复印件{i}.pdf", f"support-{i}", q+f"。复印件第{i+1}份。") for i in range(5)]
+        self.case("民事起诉状", [q+"。"], [*supporting,
+            ("合同补充记录.pdf", "counter", "合同号C-1001，合同总价为9000元。"),
+            ("其他合同.pdf", "other", "合同号C-1002，合同总价为10000元。"),
+        ], [spec(q)])
+        plan, index, scope, documents, blocks, authority, _ = self.info
+        # 固定原段返回的五个原件候选，隔离查询视角的影响；所有候选仍须通过正常索引回查。
+        with closing(sqlite3.connect(index)) as db:
+            entries = [candidate({"case_id":scope["case_id"], "path":path, "document_id":documents[path]["document_id"],
+                                  "document_version":documents[path]["document_version"], "text":body,
+                                  "location":{"position":position,"pages":json.loads(pages)}}, documents, scope["case_id"])
+                       for path, position, pages, body in db.execute("SELECT source,position,pages,body FROM evidence ORDER BY id")]
+        initial = [row for row in entries if row["document_id"].startswith("support-")]
+        counter = next(row for row in entries if row["document_id"] == "counter")
+        for block in blocks:
+            block["citations"]["evidence"] = initial
+            block["checks"][0].update(status="candidates", evidence_ids=[row["evidence_id"] for row in initial])
+        self.info = (plan, index, scope, documents, blocks, authority, initial)
+        result = self.associated(retrieve=lambda queries: {q: [counter] if q == "C-1001" else initial for q in queries})
+        plan = result
+        self.integrity(plan)
+        association = plan["association"]
+        self.assertIn("C-1001", {row["text"] for row in association["queries"]})
+        source = next(row for row in association["source_results"] if row["source_kind"] == "CASE_EVIDENCE")
+        by_id = {row["evidence_id"]: row for row in association["candidate_catalog"]}
+        self.assertIn("counter", {by_id[eid]["document_id"] for eid in source["allocated_ids"]})
+
+    def test_identifier_view_requires_one_typed_identity(self):
+        for quote, expected in [
+            ("合同编号C-1001，合同号C-1001，合同总价10000元", ["C-1001"]),
+            ("合同编号C-1001，订单号C-1001，合同总价10000元", []),
+            ("合同编号C-1001与合同编号C-1002", []),
+        ]:
+            with self.subTest(quote=quote):
+                views = query_views({"anchors": [{"quote": quote, "start": 0, "end": len(quote)}]},
+                                    [], {}, {"occurrences": []})
+                self.assertEqual([row["text"] for row in views if row["view_kind"] == "CLAIM_PART"], expected)
+
+    def test_required_source_keeps_non_counter_candidate_before_reserving_counter(self):
+        for limit in (1, 2):
+            row = {"requirement_id":"r", "check_id":"c", "source_kind":"CASE_EVIDENCE", "required":True,
+                   "allocated_ids":[], "slots":[{"slot_id":"r", "candidate_ids":["counter", "candidate"], "allocated_ids":[],
+                   "candidate_details":{"counter":{"identity_match":4,"candidate_role":"POTENTIAL_COUNTEREVIDENCE"},
+                                        "candidate":{"identity_match":3,"candidate_role":"CANDIDATE"}}}]}
+            mapping = [{"check_id":"c", "fragment_id":"f", "initial_evidence_ids":[]}]
+            ids, _ = allocate_candidates({"r":row}, mapping, {"counter":{}, "candidate":{}}, fragment_limit=limit)
+            self.assertEqual(ids, ["candidate", "counter"][:limit])
+
     def test_no_review_release_makes_no_fact_queries(self):
         q = "甲实际交付100元"
         self.case("民事起诉状", [q+"。"], [("交付.pdf", "doc", q+"。")], [spec(q)], online=False)
@@ -336,6 +449,20 @@ class D6AssociationTests(unittest.TestCase):
             expected = {exact,*original[:4]} if specific else set(original)
             self.assertEqual(set(ids),expected)
             self.assertTrue(all(row["allocated_ids"] for row in rows.values()))
+
+    def test_several_atomic_claims_do_not_each_expand_with_weak_unanchored_candidates(self):
+        mappings = [{"check_id":cid,"fragment_id":"f","initial_evidence_ids":[]} for cid in ("a","b")]
+        reqs = {}
+        for cid, specific in (("a","direct"),("b","counter")):
+            details = {"original":{"view_ranks":[[2,1]],"candidate_role":"CANDIDATE"},
+                       "weak-"+cid:{"view_ranks":[[0,1]],"candidate_role":"CANDIDATE"},
+                       specific:{"view_ranks":[[0,2]],"candidate_role":"POTENTIAL_COUNTEREVIDENCE" if cid=="b" else "CANDIDATE",
+                                 "identity_match":4}}
+            reqs[cid] = {"requirement_id":cid,"check_id":cid,"source_kind":"CASE_EVIDENCE","required":True,"allocated_ids":[],
+                         "slots":[{"slot_id":cid,"candidate_ids":[specific,"original","weak-"+cid],"candidate_details":details,"allocated_ids":[]}]}
+        result, _ = allocate_candidates(reqs,mappings,{eid:{} for eid in ("original","direct","counter","weak-a","weak-b")})
+        self.assertEqual(set(result),{"original","direct","counter"})
+        self.assertTrue(all(row["allocated_ids"] for row in reqs.values()))
 
     def test_scope_bound_cache_rebind_and_tamper(self):
         q="甲实际交付100元"

@@ -1,6 +1,5 @@
 """受信历史回执的闭合片段依赖与安全增量调度。"""
 
-from copy import deepcopy
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
@@ -56,7 +55,8 @@ def runtime_fingerprint(settings, legal):
     code = []
     for folder in (ROOT / "harness/evidence_harness", ROOT / "document_review", ROOT / "retrieval/doclingrag"):
         for path in sorted(folder.rglob("*")):
-            if path.is_file() and path.suffix in {".py", ".pyc", ".md", ".txt"} and "tests" not in path.parts and "__pycache__" not in path.parts:
+            if (path.suffix in {".py", ".pyc", ".md", ".txt"} and "tests" not in path.parts
+                    and "__pycache__" not in path.parts and path.is_file()):
                 code.append((path.relative_to(ROOT).as_posix(), sha256(path.read_bytes()).hexdigest()))
     return fingerprint({"model_id": settings.model_id, "model_endpoint": settings.model.url, "model_timeout": settings.model.timeout,
                         "model_transfer": settings.allow_model_transfer, "retrieval_timeout": settings.retrieval.timeout,
@@ -208,12 +208,14 @@ def closed_result(result, ids):
 
 
 def rebind_result(result, authority, profile, span, evidence):
-    result = deepcopy(result)
     replacements = {}
+    expected_checks = {}
     definitions = profile["direction_review"]["checks"]
+    snapshot = asdict(authority.snapshot)
     for check in result["review"]["checks"]:
         key = check["check_id"]
-        expected = requested_check(asdict(authority.snapshot), key, definitions[key])
+        expected = requested_check(snapshot, key, definitions[key])
+        expected_checks[key] = expected
         for anchor in expected.anchors:
             original = anchor.codepoints(authority.text)
             relative = original | {"start": original["start"] - span["start"], "end": original["end"] - span["start"]}
@@ -221,6 +223,7 @@ def rebind_result(result, authority, profile, span, evidence):
                 "utf16": anchor.utf16(), "codepoints": original, "fragment": relative}
 
     def rebind(value):
+        # 历史回执为 JSON，递归重建列表和字典即可保留原回执不可变。
         if isinstance(value, list):
             return [rebind(row) for row in value]
         if isinstance(value, dict):
@@ -233,8 +236,7 @@ def rebind_result(result, authority, profile, span, evidence):
     result = rebind(result)
     for check in result["review"]["checks"]:
         key = check["check_id"]
-        expected = requested_check(asdict(authority.snapshot), key, definitions[key])
-        verified = validate_check(authority, evidence, check, expected, definitions[key]["issue_id"], span)
+        verified = validate_check(authority, evidence, check, expected_checks[key], definitions[key]["issue_id"], span)
         if not verified["all_necessary_supported"]:
             raise ValueError("HISTORICAL_SOURCE_REVALIDATION_FAILED")
     return result

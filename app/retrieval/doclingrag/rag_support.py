@@ -6,8 +6,6 @@ import math
 import re
 import unicodedata
 
-import numpy as np
-
 from . import index
 
 
@@ -191,6 +189,8 @@ class SupportCorpus:
         return records
 
     def weights(self, facts):
+        import numpy as np
+
         return np.asarray([
             max((self.value_weights.get(value, 1.) for value in fact["values"]), default=1.)
             if fact["kind"] == "anchor" else self.mass(fact["terms"]) / max(1, len(fact["terms"]))
@@ -210,6 +210,8 @@ class SupportCorpus:
         return lexical
 
     def matrix(self, facts, keys):
+        import numpy as np
+
         support = np.zeros((len(keys), len(facts)), dtype=float)
         locations = np.zeros((len(keys), len(facts)), dtype=np.int32)
         fact_masses = [self.mass(fact["terms"]) for fact in facts]

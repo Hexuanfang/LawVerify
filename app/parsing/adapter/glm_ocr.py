@@ -209,12 +209,16 @@ class GlmOcr:
         self.timeout = timeout
         output.mkdir(parents=True, exist_ok=True)
 
-    def _gateway_request(self, file, request_id):
+    def _gateway_request(self, file, request_id, expected_pages=None):
         from desktop_backend.account import NoRedirect
         from desktop_backend.gateway import gateway_origin
 
-        request = Request(gateway_origin() + "/api/ai/ocr/layout-parsing",
-                          json.dumps({"file": file}).encode("utf-8"),
+        endpoint = "document-parsing" if expected_pages is not None else "layout-parsing"
+        payload = {"file": file}
+        if expected_pages is not None:
+            payload["expectedPages"] = expected_pages
+        request = Request(gateway_origin() + "/api/ai/ocr/" + endpoint,
+                          json.dumps(payload).encode("utf-8"),
                           {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
                            "X-Ai-Request-Id": str(request_id)}, method="POST")
         with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
@@ -224,8 +228,16 @@ class GlmOcr:
         return json.loads(data)
 
     def request(self, crop: Crop, *, source_sha256: str, authorized: bool) -> dict:
+        return self._submit(crop, source_sha256=source_sha256, authorized=authorized)
+
+    def request_document(self, crop: Crop, *, expected_pages: int, source_sha256: str, authorized: bool) -> dict:
+        if not 1 <= expected_pages <= 30:
+            raise ValueError("云端识别分段页数无效")
+        return self._submit(crop, source_sha256=source_sha256, authorized=authorized, expected_pages=expected_pages)
+
+    def _submit(self, crop: Crop, *, source_sha256: str, authorized: bool, expected_pages=None) -> dict:
         if not authorized:
-            raise PermissionError("当前原件区域未授权云解析")
+            raise PermissionError("当前原件未授权云解析")
         encoded = base64.b64encode(crop.data).decode("ascii")
         for attempt in range(3):
             nonce = uuid4()
@@ -234,13 +246,15 @@ class GlmOcr:
             record = {"request_id": request_id, "status": "submitted", "source_sha256": source_sha256,
                       "page": crop.page, "bbox": crop.bbox, "width": crop.width, "height": crop.height,
                       "crop_sha256": sha256(crop.data).hexdigest(), "bytes": len(crop.data), "mime": crop.mime}
+            if expected_pages is not None:
+                record["page_count"] = expected_pages
             write_json(target, record)
             start = time.perf_counter()
             try:
                 file = f"data:{crop.mime};base64,{encoded}"
                 if self.gateway:
                     record["gateway_request_id"] = str(nonce)
-                    response = self._gateway_request(file, nonce)
+                    response = self._gateway_request(file, nonce, expected_pages)
                 else:
                     with self.client_type(api_key=self.api_key, base_url=ENDPOINT, timeout=self.timeout, max_retries=0) as client:
                         response = client.layout_parsing.create(model=MODEL, file=file, request_id=request_id,

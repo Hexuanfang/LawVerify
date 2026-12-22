@@ -1,6 +1,7 @@
 """结构化索引内部的文书证据检索投影和原文候选池。"""
 
 from itertools import zip_longest
+from functools import lru_cache
 import heapq
 import json
 
@@ -13,6 +14,25 @@ from .source_relevance import disallowed_sources
 RECALL_DEPTH = 120
 LOW_BUDGET = 40
 HIGH_BUDGET = 80
+
+
+class _DocumentQueryEncoder:
+    """单次检索内只复用完全相同的有序 E5 查询批次。"""
+
+    def __init__(self, encoder):
+        self._encoder = encoder
+        self._cached_encode = lru_cache(maxsize=1024)(
+            lambda texts: encoder.encode(list(texts), query=True))
+
+    def __getattr__(self, name):
+        return getattr(self._encoder, name)
+
+    def encode(self, texts, *, query=False):
+        # 保留 INT8 每批序列及填充，不能将不同批次拆成单条后拼接。
+        if query and 0 < len(texts) <= 32:
+            return self._cached_encode(tuple(texts))
+        return self._encoder.encode(texts, query=query)
+
 
 _SCHEMA = """
 CREATE TABLE rag_fragment (
@@ -204,6 +224,8 @@ def search_document(db, query, limit, source, encoder, reranker):
 
 def search_documents(db, queries, limit, source, encoder, reranker, *, progress=None):
     """复用同一文书的评分统计，返回各原段独立的候选与 Top-K。"""
+    if encoder is not None:
+        encoder = _DocumentQueryEncoder(encoder)
     if progress is not None:
         progress("recall_candidates", 0, len(queries))
     pools = {}

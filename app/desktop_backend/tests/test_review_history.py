@@ -124,6 +124,57 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaises(RequestError):
                 self.history.append_decision("case-1","run-claim",decision)
 
+    def test_reused_claim_inherits_only_verified_current_history_decision(self):
+        binding = "a"*64
+        claim = {"check_id":"payment","binding":binding,"fragment_id":"b1","status":"SUPPORTED","source_results":[]}
+        old = self.receipt()
+        old["claim_review"] = {"schema_version":1,"binding":{},"checks":[claim]}
+        old["items"][0]["result"]["run_id"] = "same-fragment-run"
+        old["case_review"] = {"status":"COMPLETE","facts":[],"events":[],"issues":[],"calculations":[],"conflicts":[],"limitations":[]}
+        with self.workspace.lock():
+            self.history.save("case-1","doc-1",1,"old-reuse",old,self.dependency(),{})
+        current = self.case | {"harnessReceipts":{"doc-1":{"historyRunId":"old-reuse","claimReview":old["claim_review"]}}}
+        self.save(1,current)
+        with self.workspace.lock():
+            decision = self.history.append_decision("case-1","old-reuse",{"targetType":"CLAIM","checkId":"payment","claimBinding":binding,
+                "decision":"CONFIRMED","reviewer":"测试律师","reason":"已核对原件"})
+        current["harnessReceipts"]["doc-1"]["claimDecisions"] = {"payment":{"decisionId":decision["decision_id"],"runId":"old-reuse","claimBinding":binding,"decision":"CONFIRMED"}}
+        self.save(2,current)
+        new = self.receipt(3)
+        new["claim_review"] = old["claim_review"] | {"binding":{"edit_revision":1,"edit_digest":"b"*64}}
+        new["items"][0]["result"]["run_id"] = "same-fragment-run"
+        new["case_review"] = old["case_review"]
+        new["reuse"] = {"source_run_id":"old-reuse","reasons":{"b1":"CURRENT_CLOSED_DEPENDENCIES_AND_REFERENCES_MATCH"},
+                        "claimSelection":{"affected_check_ids":["other"]}}
+        with self.workspace.lock():
+            self.history.save("case-1","doc-1",3,"new-reuse",new,self.dependency(),{})
+            inherited = self.history.inherit_claim_decisions("case-1","doc-1","new-reuse",current,new)
+            self.assertEqual(len(inherited),1)
+            self.assertEqual(inherited[0]["inheritedFrom"]["decisionId"],decision["decision_id"])
+            self.assertEqual(inherited[0]["run_id"],"new-reuse")
+            self.assertEqual(self.history.decisions("case-1","new-reuse"),inherited)
+            affected = {**new,"reuse":{**new["reuse"],"claimSelection":{"affected_check_ids":["payment"]}}}
+            self.assertEqual(self.history.inherit_claim_decisions("case-1","doc-1","new-reuse",current,affected),[])
+            changed = new | {"claim_review":new["claim_review"] | {"checks":[claim | {"source_results":[{"changed":True}]}]}}
+            self.history.save("case-1","doc-1",3,"changed-reuse",changed,self.dependency(),{})
+            self.assertEqual(self.history.inherit_claim_decisions("case-1","doc-1","changed-reuse",current,changed),[])
+
+    def test_post_edit_d7_requires_explicit_current_edit_selection(self):
+        ledger = {"schemaVersion":1,"revision":1,"operations":[{"editId":"edit"}]}
+        ledger["digest"] = fingerprint(ledger)
+        current = self.case | {"documents":[self.case["documents"][0] | {"claimEdits":ledger,"phase":"awaiting"}],
+                               "harnessReceipts":{"doc-1":{"historyRunId":"old-run","document":{"sha256":self.sha}}}}
+        with self.workspace.lock():
+            self.workspace.save("case-1",1,current,self.workspace.latest("case-1"),claim_edit=True)
+        reviews = Reviews(self.workspace)
+        self.addCleanup(reviews.close)
+        request = {"caseId":"case-1","revision":2,"review":{"documentId":"doc-1","hash":self.sha,"stage":"first_instance"}}
+        job = {"cancelled":Event(),"progress":ReviewProgress()}
+        with patch("desktop_backend.review.preparation.restore") as restore:
+            with self.assertRaisesRegex(RequestError,"确认定向重核"):
+                reviews.run(request,job)
+            restore.assert_not_called()
+
     def test_p1_c03_current_and_stale_tasks_are_published_to_their_revisions(self):
         reviews = Reviews(self.workspace)
         self.addCleanup(reviews.close)

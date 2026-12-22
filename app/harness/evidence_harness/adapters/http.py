@@ -1,11 +1,14 @@
 import json
 import os
-from http.client import HTTPException
+from http.client import HTTPException, HTTPSConnection
+from functools import partial
+import socket
+import ssl
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from evidence_harness.core.contracts import HarnessError, get_object, require
@@ -13,11 +16,76 @@ from evidence_harness.core.contracts import HarnessError, get_object, require
 
 MAX_RESPONSE_BYTES = 4_000_000
 MAX_STREAM_BYTES = 16 * 1024 * 1024
+CONNECT_ATTEMPT_SECONDS = 8
 
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def transient_connect_error(error):
+    return (isinstance(error, (ssl.SSLEOFError, ConnectionResetError, ConnectionAbortedError,
+                               ConnectionRefusedError, TimeoutError))
+            or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+
+
+class PreSendHTTPSConnection(HTTPSConnection):
+    """仅在 connect 阶段允许一次恢复，HTTP POST 尚未送入该连接。"""
+    def __init__(self, *args, diagnostics=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.diagnostics = diagnostics
+
+    def connect(self):
+        started = monotonic()
+        budget = self.timeout if isinstance(self.timeout, (int, float)) else None
+        if budget is not None:
+            self.timeout = min(budget, CONNECT_ATTEMPT_SECONDS)
+        try:
+            super().connect()
+        except OSError as error:
+            if self.diagnostics is not None:
+                self.diagnostics.setdefault("connect_errors", []).append(type(error).__name__)
+            if not transient_connect_error(error):
+                raise
+            if self.sock is not None:
+                self.sock.close()
+                self.sock = None
+            if budget is not None:
+                remaining = budget - (monotonic() - started)
+                if remaining <= 0:
+                    raise
+                self.timeout = min(remaining, CONNECT_ATTEMPT_SECONDS)
+            if self.diagnostics is not None:
+                self.diagnostics["pre_send_reconnects"] = 1
+            try:
+                super().connect()
+            except OSError as second:
+                if self.diagnostics is not None:
+                    self.diagnostics.setdefault("connect_errors", []).append(type(second).__name__)
+                raise
+        if budget is not None:
+            # 首次建连超时不能耗尽整个模型调用预算，握手完成后恢复到剩余推理预算。
+            self.timeout = budget - (monotonic() - started)
+            if self.timeout <= 0:
+                if self.sock is not None:
+                    self.sock.close()
+                    self.sock = None
+                raise TimeoutError("connection deadline")
+            if self.sock is not None:
+                self.sock.settimeout(self.timeout)
+        if self.diagnostics is not None:
+            self.diagnostics["connected"] = True
+
+
+class PreSendHTTPSHandler(HTTPSHandler):
+    def __init__(self, diagnostics=None):
+        super().__init__()
+        self.diagnostics = diagnostics
+
+    def https_open(self, request):
+        return self.do_open(partial(PreSendHTTPSConnection, diagnostics=self.diagnostics),
+                            request, context=self._context)
 
 
 def read_model_stream(response, on_output):
@@ -70,7 +138,7 @@ def read_model_stream(response, on_output):
         flush()
 
 
-def post_json(endpoint, payload, timeout, *, local=False, on_output=None):
+def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconnect=False, diagnostics=None):
     url, key = endpoint.url, endpoint.key()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json; charset=utf-8"}
     gateway = (not local and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
@@ -90,11 +158,19 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None):
         method="POST",
     )
     handlers = [NoRedirect(), ProxyHandler({})] if local else [NoRedirect()]
+    if reconnect and url.startswith("https://"):
+        handlers.append(PreSendHTTPSHandler(diagnostics))
+    if diagnostics is not None:
+        diagnostics["gateway"] = gateway
+        if gateway:
+            diagnostics["request_id"] = headers["X-Ai-Request-Id"]
     result = Queue(maxsize=1)
 
     def exchange():
         try:
             with build_opener(*handlers).open(request, timeout=timeout) as response:
+                if diagnostics is not None:
+                    diagnostics["response_started"] = True
                 if on_output is not None:
                     require(response.headers.get_content_type() == "text/event-stream", "INVALID_HTTP_RESPONSE")
                     value = read_model_stream(response, on_output)
@@ -104,11 +180,18 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None):
                     value = get_object(json.loads(data.decode("utf-8")), "INVALID_HTTP_RESPONSE")
             result.put((value, None))
         except HTTPError as exc:
+            if diagnostics is not None:
+                diagnostics["http_status"] = exc.code
             exc.close()
             result.put((None, HarnessError(f"HTTP_{exc.code}", retryable=not gateway and (exc.code == 429 or 500 <= exc.code < 600))))
-        except TimeoutError:
+        except TimeoutError as exc:
+            if diagnostics is not None:
+                diagnostics["network_exception"] = type(exc).__name__
             result.put((None, HarnessError("TIMEOUT", retryable=not gateway)))
-        except (URLError, OSError, HTTPException):
+        except (URLError, OSError, HTTPException) as exc:
+            if diagnostics is not None:
+                cause = exc.reason if isinstance(exc, URLError) else exc
+                diagnostics["network_exception"] = type(cause).__name__
             result.put((None, HarnessError("NETWORK_ERROR", retryable=not gateway)))
         except (ValueError, RecursionError):
             result.put((None, HarnessError("INVALID_HTTP_RESPONSE")))

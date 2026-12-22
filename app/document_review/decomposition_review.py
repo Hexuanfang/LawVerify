@@ -7,19 +7,19 @@ from copy import deepcopy
 
 from .decomposition import fingerprint
 from .decomposition_claims import (EXTRACTION_INSTRUCTIONS, RULE_VERSION as CLAIM_RULE_VERSION, PROMPT_VERSION as CLAIM_PROMPT_VERSION, anchor, claim_source_blocks,
-                                   extraction_inputs, model_batches, model_failure_reason, read_model_candidates)
+                                   extraction_inputs, local_candidates, model_batches, model_failure_reason, read_model_candidates, table_columns)
 from .claim_batches import TRANSIENT_FAILURES, PriorBatchUnresolved, checkpoint_key, evaluate_batch, execute_batches
-from .decomposition_normalization import FIELD_RULES, anchor_key, normalize_claims, overlaps, stable_id, values
+from .decomposition_normalization import FIELD_RULES, anchor_key, competing_anchor_overlap, contains, normalize_claims, overlaps, stable_id, values
 from .decomposition_review_rules import (SEMANTIC_FIELDS, canonical_row, check_signature, mechanical_inventory, original_semantics_supported,
                                          source_index, validate_structure)
 
 
-REVIEW_RULE_VERSION = "decomposition-review-v1.2"
-REVIEW_PROMPT_VERSION = "qwen-independent-review-v5"
-REPAIR_PROMPT_VERSION = "qwen-local-repair-v5"
+REVIEW_RULE_VERSION = "decomposition-review-v1.16"
+REVIEW_PROMPT_VERSION = "qwen-independent-review-v17"
+REPAIR_PROMPT_VERSION = "qwen-local-repair-v17"
 REVIEW_INSTRUCTIONS = ("你是独立的第二轮文书拆解复核人员。仅依据给定原文及区域规则重新列出完整的核验事项；"
                        "不要推测首轮结果，也不要评价证据能否证明事实。必须检查拆分、归并、角色、转述、否定、条件及引用。"
-                       "每个语义事项给出可回切的 polarity、modality，存在明确回应时给出 stance，有明确转述人时给出 speaker。"
+                       "每个语义事项均须分别给出可回切的 polarity、modality 两条属性，存在明确回应时给出 stance，仅有明确的转述来源时给出 speaker。"
                        "逐项填写必要 source_kinds（含 DOCUMENT）、关系及无法确定的范围。"
                        "输入有 field_rules 时，完整检查可见范围中这些字段，无法确定时保留 unresolved；不得宣称法定适用性。\n"
                        + EXTRACTION_INSTRUCTIONS.replace("第一轮主张抽取", "独立复核") +
@@ -28,7 +28,10 @@ REVIEW_INSTRUCTIONS = ("你是独立的第二轮文书拆解复核人员。仅�
                        "ABSENT 仅指实际读取范围中未见内容，不能跨未读范围；判断不清用 UNCERTAIN。")
 REPAIR_INSTRUCTIONS = ("你负责局部重读并重新拆解文书。输入仅含受影响原文和待复核问题类型，独立重新列出该范围的全部事项。"
                        "修复遗漏、过拆、归属、否定、条件、数值、定位及关系；原文没有内容时不得补写。"
-                       "对无法解决的范围明确输出 unresolved。语义属性、来源和定位要求与独立复核相同。\n" + REVIEW_INSTRUCTIONS)
+                       "issues 中若有 input_id 对应的 boundary_groups，每组是本块出现过宽边界时从受管原文机械切出的多个逐字片段。"
+                       "请逐一判断组内片段是否各自能独立核验；若是设备清单与另列总价等独立事实，必须分别生成 checks 并完整给出属性和来源。"
+                       "同时重新检查本批全部原文和必要限定；机械片段仅提示需要检查的分隔位置，无法确认语义或边界时保留 unresolved。"
+                       "对无法解决的范围明确输出 unresolved；不能直接照搬问题清单中的描述。语义属性、来源和定位要求与独立复核相同。\n" + REVIEW_INSTRUCTIONS)
 MAX_REPAIRS = 2
 
 
@@ -62,7 +65,7 @@ def key_blocks(row):
 
 def key_overlap(left, right):
     return left["region_id"] == right["region_id"] and left["element_type"] == right["element_type"] and any(
-        overlaps(a, b) for a in left["anchors"] for b in right["anchors"])
+        competing_anchor_overlap(left, right, a, b) for a in left["anchors"] for b in right["anchors"])
 
 
 def gap_overlap(row, gaps):
@@ -129,7 +132,7 @@ def run_model(inputs, regions, invoke, *, marker=None, progress=None, issues=Non
                 call.update(state="UNRESOLVED", reason="MODEL_REVIEW_UNAVAILABLE")
                 return [], [{**r, "reason": call["reason"]} for r in ranges], call, []
             local_issues = None if issues is None else [issue for issue in issues if any(
-                issue.get("block_id") == item["block_id"] for item in data)]
+                issue["input_id"] == item["id"] for item in data)]
             payload = {"blocks": data, "issues": local_issues}
             call.update(checkpoint_key(marker, phase, payload))
             def validate(response):
@@ -163,6 +166,34 @@ def repair_ranges(selected, verified, gaps, indexed):
     return [a for key, row in selected.items() if key not in verified for a in row["anchors"]] + [
         gap for gap in gaps if all(k in gap for k in ("origin", "block_id", "start", "end"))
         and not gap_covered(gap, selected, verified, indexed)]
+
+
+def repair_issues(targets, boundary_ranges, regions, blocks):
+    """仅为已发现过宽边界的当前输入，回切原文机械分隔位置。"""
+    headers = [block for block in blocks if block["kind"] == "table_header"]
+    issues = []
+    for item, block, start in targets:
+        issue = {"block_id": block["block_id"], "input_id": item["id"], "reason": "LOCAL_REVIEW_DIFFERENCE_OR_UNRESOLVED"}
+        source = anchor(block, start, start + len(item["text"]))
+        conflicts = [span for span in boundary_ranges if contains(source, span)]
+        if conflicts:
+            candidates = local_candidates(block, regions[item["region_id"]], table_columns=table_columns(block, headers))
+            exact = {anchor_key(row["anchors"][0]): row["anchors"][0] for row in candidates
+                     if row["element_type"] == "E-FACT" and len(row["anchors"]) == 1 and not row.get("continuation")
+                     and contains(source, row["anchors"][0]) and item["text"].count(row["anchors"][0]["quote"]) == 1}
+            parts = sorted(exact.values(), key=lambda a: a["start"])
+            groups = []
+            for span in conflicts:
+                matching = [part for part in parts if contains(span, part)]
+                if len(matching) < 2 or any(a["end"] > b["start"] for a, b in zip(matching, matching[1:])):
+                    continue
+                quotes = [part["quote"] for part in matching]
+                if quotes not in groups:
+                    groups.append(quotes)
+            if groups:
+                issue.update(reason="LOCAL_REVIEW_BOUNDARY_DIFFERENCE", boundary_groups=groups)
+        issues.append(issue)
+    return issues
 
 
 def read_field_observations(response, data):
@@ -540,7 +571,7 @@ def unavailable(structure, reason):
     return {**plan, "plan_digest": fingerprint(plan)}
 
 
-def review_decomposition(structure, first, marker=None, *, progress=None):
+def review_decomposition(structure, first, marker=None, *, progress=None, _independent_model_result=None):
     from desktop_backend.files import MAX_MESSAGE
 
     validate_structure(structure)
@@ -548,7 +579,7 @@ def review_decomposition(structure, first, marker=None, *, progress=None):
         return unavailable(structure, structure["coverage"]["blocked_reason"])
     if not first_pass_identity_ok(structure, first):
         return unavailable(structure, "FIRST_PASS_IDENTITY_OR_SCOPE_MISMATCH")
-    if progress is not None:
+    if progress is not None and _independent_model_result is None:
         progress("decomposition_review", 0, 0)
     identity = {**first["input_identity"], "review_rule_version": REVIEW_RULE_VERSION, "review_prompt_version": REVIEW_PROMPT_VERSION,
                 "repair_prompt_version": REPAIR_PROMPT_VERSION}
@@ -561,8 +592,11 @@ def review_decomposition(structure, first, marker=None, *, progress=None):
     mechanical_plan = normalized(structure, identity, mechanical_inventory(blocks, regions), [], blocks)
     mechanical, _ = validate_inventory(mechanical_plan, indexed, regions)
     mechanical = {key: row for key, row in mechanical.items() if original_semantics_supported(row, indexed, regions)}
-    model_rows, model_gaps, calls, field_observations = run_model(inputs, regions, getattr(marker, "review_claims", None),
-                                                                 marker=marker, progress=progress) if permitted else ([], [], [], [])
+    if permitted and _independent_model_result is not None:
+        model_rows, model_gaps, calls, field_observations = _independent_model_result
+    else:
+        model_rows, model_gaps, calls, field_observations = run_model(inputs, regions, getattr(marker, "review_claims", None),
+                                                                     marker=marker, progress=progress) if permitted else ([], [], [], [])
     independent_plan = normalized(structure, identity, model_rows, model_gaps, blocks)
     independent_model, independent_invalid = validate_inventory(independent_plan, indexed, regions)
     independent = {**mechanical, **independent_model}
@@ -615,7 +649,11 @@ def review_decomposition(structure, first, marker=None, *, progress=None):
         if repair is None or not targets:
             break
         target_blocks = {(item[1]["origin"], item[1].get("attachment_id", ""), item[1]["block_id"]) for item in targets}
-        issues = [{"block_id": item[1]["block_id"], "reason": "LOCAL_REVIEW_DIFFERENCE_OR_UNRESOLVED"} for item in targets]
+        # 边界问题由当前原文重新切分，未向独立复核输入首轮候选或任何语义结论。
+        boundary_ranges = [gap for gap in pending if gap.get("reason") == "MODEL_RULE_BOUNDARY_DIFFERENCE"]
+        boundary_ranges.extend(a for key, row in selected.items() if key not in verified and row["element_type"] == "E-FACT"
+                               and "MODEL" in row["methods"] for a in row["anchors"])
+        issues = repair_issues(targets, boundary_ranges, regions, blocks)
         rows, gaps, records, repaired_fields = run_model(targets, regions, repair, marker=marker, progress=progress, issues=issues, attempt=attempt)
         attempted_ids = {key for record in records if record.get("reason") != "MODEL_CIRCUIT_OPEN" for key in record["input_ids"]}
         attempted_blocks = {(block["origin"], block.get("attachment_id", ""), block["block_id"]) for item, block, _ in targets if item["id"] in attempted_ids}

@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Event, Lock
 from time import sleep
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from document_review.claim_batches import BatchDeferred, ClaimBatchCache, PriorBatchUnresolved, execute_batches
 from document_review.decomposition_claims import extract_decomposition
@@ -15,6 +16,73 @@ from test_decomposition_review import FixedReview, FACT_SOURCES
 
 
 class BatchExecutionTests(unittest.TestCase):
+    def test_default_waits_for_original_wave_before_starting_next_batch(self):
+        marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
+        release, second, third = Event(), Event(), Event()
+        def execute(batch, allowed):
+            if batch == 0:
+                self.assertTrue(release.wait(3))
+            elif batch == 1:
+                second.set()
+            elif batch == 2:
+                third.set()
+            return [], [], {"id": batch, "state": "CANDIDATE"}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(execute_batches, range(3), execute, marker)
+            try:
+                self.assertTrue(second.wait(3))
+                self.assertFalse(third.wait(.08))
+            finally:
+                release.set()
+            result = task.result(timeout=3)
+        self.assertEqual([row[2]["id"] for row in result], [0, 1, 2])
+
+    @patch("document_review.claim_batches._ENABLE_BATCH_LOOKAHEAD", True)
+    def test_successful_wave_can_use_idle_slot_without_changing_batch_order(self):
+        marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
+        third = Event()
+        calls = []
+        def execute(batch, allowed):
+            calls.append((batch, allowed))
+            if batch == 0:
+                self.assertTrue(third.wait(3), "next wave waited for the entire successful pair")
+            if batch == 2:
+                third.set()
+            return [], [], {"id": batch, "state": "CANDIDATE"}
+        output = execute_batches(range(5), execute, marker)
+        self.assertEqual([row[2]["id"] for row in output], list(range(5)))
+        self.assertEqual(sorted(calls), [(i, True) for i in range(5)])
+
+    @patch("document_review.claim_batches._ENABLE_BATCH_LOOKAHEAD", True)
+    def test_lookahead_preserves_original_wave_circuit_decisions(self):
+        marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
+        for statuses in (("ok", "failure", "failure", "failure", "ok", "ok"),
+                         ("failure", "reused", "failure", "ok", "failure", "failure", "ok"),
+                         ("failure", "failure", "ok", "ok"),
+                         ("ok", "ok", "failure", "reused", "failure", "reused", "ok")):
+            with self.subTest(statuses=statuses):
+                expected, failures, opened = [], 0, False
+                for start in range(0, len(statuses), 2):
+                    for status in statuses[start:start+2]:
+                        expected.append(not opened)
+                        if not opened and status != "reused":
+                            failures = failures + 1 if status == "failure" else 0
+                    opened = opened or failures >= 2
+                observed = {}
+                def execute(index, allowed):
+                    observed[index] = allowed
+                    sleep(.008 if index % 2 == 0 else .001)
+                    if not allowed:
+                        return [], [], {"id": index, "reason": "MODEL_CIRCUIT_OPEN"}
+                    state = statuses[index]
+                    row = {"id": index, "state": "CANDIDATE"} if state == "ok" else {"id": index, "reason": "MODEL_TIMEOUT"}
+                    if state == "reused":
+                        row["reused_unresolved"] = True
+                    return [], [], row
+                result = execute_batches(range(len(statuses)), execute, marker)
+                self.assertEqual([row[2]["id"] for row in result], list(range(len(statuses))))
+                self.assertEqual([observed[i] for i in range(len(statuses))], expected)
+
     def test_gateway_schema_and_120_second_deadline(self):
         marker = object.__new__(QwenParagraphMarker)
         marker.gateway = True

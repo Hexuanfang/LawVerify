@@ -42,9 +42,14 @@ def recipe(kind):
         files.extend(path if path.is_file() else path.with_suffix(".pyc") for path in entries)
     if kind != "raw":
         model = "e5" if kind == "index" else "rerank"
-        files.extend(path for path in (ROOT / "retrieval" / "models" / model).rglob("*")
-                     if path.is_file() and path.name in {"model.onnx", "tokenizer.json"})
-    return digest([(str(path.relative_to(ROOT)), file_hash(path)) for path in sorted(files)])
+        model_root = Path(os.environ.get("LAWVERIFY_MODEL_ROOT", ROOT))
+        model_directory = model_root / "retrieval" / "models" / model
+        model_files = [(str(path.relative_to(model_root)), file_hash(path))
+                       for path in sorted(model_directory.rglob("*"))
+                       if path.is_file() and path.name in {"model.onnx", "tokenizer.json"}]
+    else:
+        model_files = []
+    return digest(sorted([(str(path.relative_to(ROOT)), file_hash(path)) for path in files] + model_files))
 
 
 def read_json(path):
@@ -526,8 +531,9 @@ def prepare(workspace, request, job):
                 if reused:
                     write_json(folder / "reused-sources.json", reused)
                 job["step"] = 1
+                visual_options = ["--allow-visual-ocr"] if review.get("allowOnline") is True else []
                 python_module(sys.executable, ROOT, "document_review.desktop", "index", folder,
-                              "--progress", timeout=1500, cancelled=cancelled, on_progress=collect)
+                              "--progress", *visual_options, timeout=1500, cancelled=cancelled, on_progress=collect)
                 built = read_json(work / "build.json")
                 index = publish_cache(workspace, request, cancelled, "indexes", index_key, work,
                                       ("index.sqlite", "build.json"), {"generation": built["scope"]["index_generation"],
@@ -563,8 +569,14 @@ def prepare(workspace, request, job):
                     reviewed, prior_paths = reusable_reviewed(workspace, case_id, reuse_key) if not defer_decomposition else (None, [])
                     if reviewed is not None:
                         shutil.copy2(reviewed, folder / "reusable-decomposition.json")
+                    batch_key = digest({"document": document_key, "index_generation": index[1]["generation"]})
+                    try:
+                        rerank_dir = directory(cache_path(workspace, case_id, "rerank-batches", batch_key, create=True), create=True)
+                    except (OSError, ValueError):
+                        pass
+                    else:
+                        write_json(folder / "rerank-cache.json", {"path": str(rerank_dir.resolve())})
                     if policy["mode"] != "local":
-                        batch_key = digest({"document": document_key, "index_generation": index[1]["generation"]})
                         batch_dir = directory(cache_path(workspace, case_id, "claim-batches", batch_key, create=True), create=True)
                         write_json(folder / "claim-batch-cache.json", {"path": str(batch_dir.resolve()), "prior_paths": prior_paths,
                                                                         "retry": retry, **checkpoint})
@@ -574,7 +586,7 @@ def prepare(workspace, request, job):
                 job["step"] = 2
                 python_module(sys.executable, ROOT, "document_review.desktop", "associate", folder,
                               "--stage", review["stage"], "--progress", *options, timeout=1500,
-                              cancelled=cancelled, on_progress=collect)
+                              cancelled=cancelled, on_progress=collect, renew_on_progress=True)
                 connections = read_json(work / "associated" / "connections.json")
                 if connections["scope"] != scope or connections["sha256"] != review["hash"]:
                     raise RequestError("文书准备结果与当前版本不符。")

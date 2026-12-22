@@ -9,7 +9,8 @@ from uuid import uuid4
 from .index import INDEX_VERSION, STRUCTURED_INDEX_VERSION, add_evidence, initialize
 from .provenance import load_manifest, store_provenance, verify_digest
 
-_FORMATS = {".pdf", ".docx", ".xlsx", ".csv"}
+_VISUAL = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+_FORMATS = _VISUAL | {".docx", ".xlsx", ".csv"}
 
 
 def build_index(
@@ -25,6 +26,8 @@ def build_index(
     excluded_pages=None,
     progress=None,
     model_threads=2,
+    visual_cloud=True,
+    visual_supplements=None,
 ) -> tuple[int, int]:
     corpus = corpus.resolve()
     output = output.parent.resolve() / output.name
@@ -42,6 +45,7 @@ def build_index(
     projections = projected_sources or {}
     reused = reused_sources or {}
     excluded = excluded_pages or {}
+    supplements = set(visual_supplements or ())
     if projections and manifest is None:
         raise ValueError("导入桌面分段需要原材料版本清单。")
     if (reused or excluded) and (manifest is None or version != STRUCTURED_INDEX_VERSION):
@@ -55,7 +59,7 @@ def build_index(
         and path.resolve().is_relative_to(corpus)
     ]
     if not sources:
-        raise ValueError("语料目录没有可导入的 PDF、DOCX、XLSX 或 CSV。")
+        raise ValueError("语料目录没有可导入的 PDF、图片、DOCX、XLSX 或 CSV。")
     provenance = (
         load_manifest(manifest, (path.relative_to(corpus).as_posix() for path in sources))
         if manifest is not None else None
@@ -84,29 +88,11 @@ def build_index(
 
     def convert(path):
         nonlocal converter
-        options = {"max_num_pages": 500} if path.suffix.lower() == ".pdf" else {}
-        if options and progress is not None:
-            # 页数仅用于展示，读取失败仍由既有解析入口处理。
-            import pypdfium2 as pdfium
-
-            total = 0
-            try:
-                with closing(pdfium.PdfDocument(path)) as pdf:
-                    total = len(pdf)
-            except (OSError, ValueError, pdfium.PdfiumError):
-                pass
-            progress("index_material_pages", 0, total)
-
-            def conversion_progress(event):
-                if event.kind == "page_completed":
-                    progress("index_material_pages", event.completed_pages, event.total_pages)
-
-            options["progress_callback"] = conversion_progress
         if converter is None:
             from .parsing.engine import make_converter
 
             converter = make_converter(threads)
-        return converter.convert(path, raises_on_error=False, max_file_size=256 * 1024**2, **options)
+        return converter.convert(path, raises_on_error=False, max_file_size=256 * 1024**2)
     with NamedTemporaryFile(
         prefix=".doclingrag-", suffix=".tmp", dir=output.parent, delete=False
     ) as tmp:
@@ -128,14 +114,19 @@ def build_index(
                 if relative in projections:
                     entries = projections[relative]
                 else:
-                    if path.suffix.lower() == ".pdf":
+                    if path.suffix.lower() in _VISUAL:
                         from .parsing.cache import parse_cached_visual
-                        from .parsing.pipeline import digest_file
+                        from .parsing.document_ocr import digest_file
 
                         digest = documents[relative][2] if provenance else digest_file(path)
                         audit = output.parent / f"{output.name}.ocr-v3" / f"{digest}-{uuid4().hex}"
-                        cached = parse_cached_visual(path, digest, lambda: convert(path), audit, threads=threads,
-                                                     max_file_size=256 * 1024**2)
+                        def visual_progress(done, total, _phase):
+                            if progress is not None:
+                                progress("index_material_pages", done, total)
+
+                        cached = parse_cached_visual(path, digest, audit, threads=threads, cloud=visual_cloud,
+                                                     supplement=relative in supplements,
+                                                     max_file_size=256 * 1024**2, progress=visual_progress)
                         optional_text = optional_text or cached.status == "needs_review" or bool(cached.pending)
                         result = cached.conversion
                     else:
@@ -155,11 +146,11 @@ def build_index(
                 count += written
                 if progress is not None:
                     progress("index_materials", position, len(sources))
-            from .neural import MODEL_DIR, Encoder, add_vectors
+            from .neural import model_directory, Encoder, add_vectors
 
             if progress is not None:
                 progress("index_vectors", 0, 0)
-            encoder = Encoder(MODEL_DIR / "e5", threads=model_threads)
+            encoder = Encoder(model_directory() / "e5", threads=model_threads)
             add_vectors(db, encoder, progress=progress)
             if structured:
                 from .rag import build_projection

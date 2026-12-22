@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import sqlite3
 
-from .index import DEFAULT_LIMIT, MAX_QUERY_LENGTH, open_index, search, search_document
+from .index import DEFAULT_LIMIT, MAX_QUERY_LENGTH, STRUCTURED_INDEX_VERSION, open_index, search, search_document
 from .provenance import index_scope, source_identity
 
 
@@ -67,10 +67,11 @@ def create_server(index, token, port, *, models=None):
     with open_index(index) as db:
         if index_scope(db) is None:
             raise ValueError("HTTP 服务需要用 --manifest 构建的索引。")
+        structured = db.execute("PRAGMA user_version").fetchone()[0] == STRUCTURED_INDEX_VERSION
     if models is None:
         from .neural import bundled_models
 
-        models = bundled_models()
+        models = bundled_models(direct_query=True) if structured else bundled_models()
 
     class SearchHandler(BaseHTTPRequestHandler):
         timeout = 8

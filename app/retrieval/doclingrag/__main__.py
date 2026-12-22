@@ -34,8 +34,10 @@ def json_evidence(result):
 def _query_models(db):
     from .neural import bundled_models
 
-    models = bundled_models()
-    if db.execute("PRAGMA user_version").fetchone()[0] == STRUCTURED_INDEX_VERSION:
+    structured = db.execute("PRAGMA user_version").fetchone()[0] == STRUCTURED_INDEX_VERSION
+    # 交互式结构化检索的短查询以小线程预算降低争用，文书批量关联另有明确线程预算。
+    models = bundled_models(direct_query=True) if structured else bundled_models()
+    if structured:
         # 结构化索引直接核验混合召回的候选，重排不会补回缺失的事实或出处。
         models["reranker"] = None
     return models

@@ -1,7 +1,7 @@
-"""混合解析的原件区域、表格结构和坐标契约（内部接口）。"""
+"""解析的原件区域、表格结构和坐标契约（内部接口）。"""
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
 from math import isfinite
@@ -32,16 +32,6 @@ def intersection(a: Box, b: Box) -> float:
 
 def coverage(region: Box, container: Box) -> float:
     return intersection(region, container) / area(region)
-
-
-def union(regions) -> Box:
-    regions = list(regions)
-    return (min(r[0] for r in regions), min(r[1] for r in regions),
-            max(r[2] for r in regions), max(r[3] for r in regions))
-
-
-def expand(region: Box, x: float = .02, y: float = .025) -> Box:
-    return max(0, region[0] - x), max(0, region[1] - y), min(1, region[2] + x), min(1, region[3] + y)
 
 
 def normalized(text: str) -> str:
@@ -207,94 +197,7 @@ class Block:
 
 
 @dataclass(frozen=True)
-class Line:
-    bbox: Box
-    text: str
-    from_ocr: bool
-
-
-@dataclass
-class PageView:
-    number: int
-    blocks: list[Block] = field(default_factory=list)
-    lines: list[Line] = field(default_factory=list)
-    media: str = "raster_unknown"
-
-
-@dataclass(frozen=True)
-class Issue:
-    rule: str
-    page: int
-    bbox: Box
-    detail: str
-    status: str = "issue"
-
-
-@dataclass(frozen=True)
 class Region:
     page: int
     bbox: Box
     reasons: tuple[str, ...]
-
-
-def local_pages(record: dict, page_count: int, media: list[str]) -> list[PageView]:
-    pages = [PageView(n + 1, media=media[n]) for n in range(page_count)]
-    doc = record.get("document", {})
-    nodes = {node["self_ref"]: node for key in ("texts", "tables") for node in doc.get(key, [])}
-    order = record.get("reading_order", list(nodes))
-    for idx, ref in enumerate(order):
-        node = nodes.get(ref)
-        if not node:
-            continue
-        for prov_index, p in enumerate(node.get("prov", [])):
-            number = p["page_no"]
-            if not 1 <= number <= len(pages):
-                continue
-            size = doc.get("pages", {}).get(str(number), {}).get("size", {})
-            try:
-                w, h = size["width"], size["height"]
-                b = p["bbox"]
-                top, bottom = b["t"], b["b"]
-                if b.get("coord_origin") == "BOTTOMLEFT":
-                    top, bottom = h - top, h - bottom
-                bounds = box((b["l"] / w, top / h, b["r"] / w, bottom / h))
-            except (ValueError, TypeError, KeyError, ZeroDivisionError):
-                continue
-            grid = None
-            if ref.startswith("#/tables/"):
-                data = node["data"]
-                try:
-                    grid = Grid(data["num_rows"], data["num_cols"], tuple(
-                        GridCell(c["start_row_offset_idx"], c["start_col_offset_idx"],
-                                 c["end_row_offset_idx"] - c["start_row_offset_idx"],
-                                 c["end_col_offset_idx"] - c["start_col_offset_idx"],
-                                 c["text"], c.get("column_header", False))
-                        for c in data["table_cells"]))
-                except (ValueError, KeyError):
-                    pass
-                text = grid.text() if grid else "\n".join(c["text"] for c in data.get("table_cells", []))
-                kind = "table"
-            else:
-                text = node.get("text", "")
-                kind = "formula" if node.get("label") == "formula" else "text"
-                span = p.get("charspan")
-                if span and len(node["prov"]) > 1:
-                    text = text[span[0]:span[1]]
-                # Docling 的列表标号存放在 marker 而非正文 text 中。标号属于原件，
-                # 否则覆盖规则会把正确识别的列表号当作数字缺失，产生虚假异常。
-                marker=node.get("marker","") if node.get("label")=="list_item" and prov_index==0 else ""
-                if marker and not text.lstrip().startswith(marker):
-                    text=f"{marker} {text}"
-            if text or grid:
-                # 同一 Docling 文本节点可以由多个具有独立 charspan 的物理框组成。
-                # 每个框必须有独立的内部标识，才能安全地移除或替换一个子块。
-                region_ref = ref if len(node["prov"]) == 1 else f"{ref}/prov/{prov_index}"
-                pages[number - 1].blocks.append(Block(number, bounds, region_ref, kind, text, idx, grid))
-    for page in pages:
-        for line in record.get("lines", {}).get(str(page.number), []):
-            if line.get("text", "").strip():
-                try:
-                    page.lines.append(Line(box(line["bbox"]), line["text"], bool(line["from_ocr"])))
-                except (ValueError, KeyError):
-                    continue
-    return pages

@@ -1,28 +1,51 @@
 import hashlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
+from unittest.mock import patch
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
 from document_review.docx import read_document
 from document_review.paragraph_marker import QwenParagraphMarker, read_marked_ids
 from document_review.review_plan import original_check
+from desktop_backend.runtime import ENTRY
 
 
 TOKEN = "local-document-evidence-test-token"
 PAYMENT = "被告于 2026 年 6 月 12 日单笔支付货款人民币 28,000 元（流水号 0612-0831），尚欠货款人民币 86,000 元。"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+APP_ROOT = Path(__file__).resolve().parents[2]
 
 
 class ParallelScreeningTests(unittest.TestCase):
+    def test_resume_uses_validated_screening_with_same_authorization(self):
+        from document_review.claim_batches import ClaimBatchCache
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        batch = [{"id": "b1", "text": "合成事实"}]
+        marker = object.__new__(QwenParagraphMarker)
+        marker.claim_batch_cache = ClaimBatchCache(root, {"authorization": "test-1"})
+        with patch.object(marker, "request", return_value=json.dumps(model_reply(["b1"], [])).encode()) as request:
+            self.assertEqual(marker.classify(batch), ["b1"])
+            request.assert_called_once()
+        resumed = object.__new__(QwenParagraphMarker)
+        resumed.claim_batch_cache = ClaimBatchCache(root, {"authorization": "test-1"})
+        with patch.object(resumed, "request", side_effect=AssertionError("重复在线筛选")):
+            self.assertEqual(resumed.classify(batch), ["b1"])
+        resumed.claim_batch_cache = ClaimBatchCache(root, {"authorization": "test-2"})
+        with patch.object(resumed, "request", return_value=json.dumps(model_reply([], ["b1"])).encode()) as request:
+            self.assertEqual(resumed.classify(batch), [])
+            request.assert_called_once()
+
     def test_gateway_batches_overlap_and_preserve_all_marks(self):
         marker = object.__new__(QwenParagraphMarker)
         marker.gateway = True
@@ -159,8 +182,8 @@ class DocumentScreeningTests(unittest.TestCase):
         with http_responder(model) as port:
             environment = dict(os.environ, LAWVERIFY_DESKTOP_GATEWAY="1", LAWVERIFY_CLOUD_URL=f"http://127.0.0.1:{port}",
                                LAWVERIFY_CLOUD_TOKEN=TOKEN, LOCAL_SEARCH_TOKEN="", PYTHONIOENCODING="ascii")
-            process = subprocess.run([sys.executable, "-B", "-m", "document_review", "screen",
-                                      str(self.document)], env=environment, capture_output=True, encoding="utf-8", check=True)
+            process = subprocess.run([sys.executable, "-B", "-c", ENTRY, "document_review", "screen",
+                                      str(self.document)], cwd=APP_ROOT, env=environment, capture_output=True, encoding="utf-8", check=True)
         report = json.loads(process.stdout)
         (path, auth, payload), = calls
         self.assertEqual((path, auth, payload["model"]), ("/api/ai/chat/completions", f"Bearer {TOKEN}", "qwen3.8-flash"))
@@ -192,13 +215,13 @@ class DocumentScreeningTests(unittest.TestCase):
             return 200, model_reply([], ["b1"])
 
         with http_responder(model) as port:
-            command = [sys.executable, "-B", "-X", "utf8", "-m", "document_review", "screen",
+            command = [sys.executable, "-B", "-X", "utf8", "-c", ENTRY, "document_review", "screen",
                        str(self.document)]
             environment = dict(os.environ, LAWVERIFY_DESKTOP_GATEWAY="1", LAWVERIFY_CLOUD_URL=f"http://127.0.0.1:{port}",
                                LAWVERIFY_CLOUD_TOKEN="success-token")
-            success = subprocess.run(command, env=environment, capture_output=True, encoding="utf-8", check=True)
+            success = subprocess.run(command, cwd=APP_ROOT, env=environment, capture_output=True, encoding="utf-8", check=True)
             failure = subprocess.run(command, env={**environment, "LAWVERIFY_CLOUD_TOKEN": TOKEN},
-                                     capture_output=True, encoding="utf-8")
+                                     cwd=APP_ROOT, capture_output=True, encoding="utf-8")
         empty = json.loads(success.stdout)
         self.assertEqual(empty["paragraphs"], [])
         self.assertEqual(empty["summary"], {"parsed_blocks": 1, "examined_paragraphs": 1,
@@ -206,6 +229,52 @@ class DocumentScreeningTests(unittest.TestCase):
         self.assertEqual(failure.returncode, 2)
         self.assertEqual(failure.stdout, "")
         self.assertIn("HTTP 503", failure.stderr)
+
+    def test_desktop_association_reports_gateway_failure_without_response_content(self):
+        from desktop_backend.files import RequestError
+        from desktop_backend.runtime import ROOT, python_module
+        from document_review.association import put_json, source_catalog
+        from retrieval.doclingrag.index import STRUCTURED_INDEX_VERSION, initialize
+        from retrieval.doclingrag.provenance import store_provenance
+
+        work = self.root / "review"
+        work.mkdir()
+        corpus = self.root / "materials"
+        corpus.mkdir()
+        docx(self.root / "document.docx", paragraph(PAYMENT))
+        with closing(sqlite3.connect(work / "index.sqlite")) as db, db:
+            initialize(db, version=STRUCTURED_INDEX_VERSION)
+            store_provenance(db, {"case_id": "fixture", "snapshot_id": "app-1"}, {})
+        scope, _ = source_catalog(work / "index.sqlite")
+        put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+        put_json(self.root / "decomposition-input.json", {"defer_decomposition": True})
+        policy = self.root / "policy.toml"
+        policy.write_text("[case]\nallow_model_transfer = true\n", encoding="utf-8")
+
+        for status, code, expected in (
+                (400, "POINTS_INSUFFICIENT", "积分不足"),
+                (400, "AI_MODEL_NOT_ALLOWED", "模型不可用"),
+                (401, "INVALID_TOKEN", "重新登录"),
+                (502, "AI_UPSTREAM_FAILED", "稍后重试"),
+                (503, "private-response-content", "HTTP 503")):
+            with self.subTest(status=status, code=code):
+                def model(*_):
+                    return status, {"error": {"code": code, "message": "private-response-content"}}
+
+                with http_responder(model) as port, patch.dict(os.environ, {
+                        "LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_TOKEN": TOKEN,
+                        "LAWVERIFY_CLOUD_URL": f"http://127.0.0.1:{port}"}):
+                    with self.assertRaises(RequestError) as failure:
+                        python_module(sys.executable, ROOT, "document_review.desktop", "associate", self.root,
+                                      "--stage", "first_instance", "--config", policy,
+                                      timeout=20, cancelled=Event())
+                message = str(failure.exception)
+                self.assertIn(expected, message)
+                self.assertIn(f"HTTP {status}", message)
+                self.assertRegex(message, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+                self.assertNotIn("private-response-content", message)
+                self.assertNotIn(TOKEN, message)
+                self.assertFalse((work / "associated").exists())
 
 
     def test_invalid_model_marks_do_not_become_an_empty_result(self):

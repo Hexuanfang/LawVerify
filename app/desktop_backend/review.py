@@ -11,15 +11,17 @@ from uuid import uuid4
 
 from .files import MAX_MESSAGE, RequestError, directory, encode, is_digest, is_id, read_file
 from .review_history import ReviewHistory
-from .runtime import ROOT, collect_progress, python_module
+from .runtime import ROOT, AssociationInterrupted, collect_progress, python_module
 from .workspace import Workspace
 from . import preparation
 from .material_scope import decision, known_documents
 from document_review.review import DESKTOP_PROCESS_GRACE, desktop_document_timeout
 
 
-FORMATS = {".pdf", ".docx", ".xlsx", ".csv"}
+VISUAL_FORMATS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+FORMATS = VISUAL_FORMATS | {".docx", ".xlsx", ".csv"}
 STAGES = {"first_instance", "second_instance", "final_award"}
+ASSOCIATION_RECOVERY_LIMIT = 2
 
 
 def material_filename(name):
@@ -64,7 +66,9 @@ def review_inputs(workspace, case_id, revision, review, cancelled):
                 continue
             name, extension = material_filename(file["name"])
             relative = f"{index}/{name}"
-            if extension not in FORMATS or material.get("previousRegions") is not None or material.get("status") == "error":
+            legacy_visual = (extension in VISUAL_FORMATS and material.get("regions")
+                             and material.get("parserVersion") != "glm-document-v1")
+            if extension not in FORMATS or legacy_visual or material.get("previousRegions") is not None or material.get("status") == "error":
                 relative += ".original"
                 regions = [region for region in material.get("regions", []) if region.get("id") and (region.get("text") or "").strip()]
                 if not regions:
@@ -91,6 +95,10 @@ def stage_review(workspace, stage, case_id, revision, review, cancelled):
         if review.get("documentId") is not None:
             (stage / "document.docx").write_bytes(workspace.blob(review["hash"]))
         corpus = directory(stage / "materials", create=True)
+        by_id = {material.get("id"): material for material in current["snapshot"]["materials"]}
+        visual_supplements = [source["path"] for source in manifest["documents"] if source["path"] not in projected
+                              and Path(source["path"]).suffix.lower() in VISUAL_FORMATS
+                              and by_id[source["document_id"]].get("parserSupplement") is True]
         for source in manifest["documents"]:
             if cancelled.is_set():
                 raise RequestError("准备已取消。")
@@ -100,6 +108,8 @@ def stage_review(workspace, stage, case_id, revision, review, cancelled):
     (stage / "manifest.json").write_bytes(encode(manifest))
     if projected:
         (stage / "projected-materials.json").write_bytes(encode(projected))
+    if visual_supplements:
+        (stage / "visual-supplements.json").write_bytes(encode(visual_supplements))
     if filters := page_filters(manifest, restrictions):
         (stage / "excluded-pages.json").write_bytes(encode(filters))
     return manifest, omitted
@@ -155,7 +165,7 @@ class ReviewProgress:
         self.started = monotonic()
 
     def collect(self, stream):
-        collect_progress(stream, self.update)
+        return collect_progress(stream, self.update)
 
     def update(self, event):
         kind, fragment_id = event["kind"], event.get("id")
@@ -208,7 +218,19 @@ class Reviews:
 
     def prepare(self, request, job):
         with self.prepare_lock:
-            return preparation.prepare(self.workspace, request, job)
+            for attempt in range(ASSOCIATION_RECOVERY_LIMIT + 1):
+                if job["cancelled"].is_set():
+                    raise RequestError("准备已取消。")
+                try:
+                    return preparation.prepare(self.workspace, request, job)
+                except AssociationInterrupted as error:
+                    if job["cancelled"].is_set():
+                        raise RequestError("准备已取消。") from error
+                    if attempt == ASSOCIATION_RECOVERY_LIMIT:
+                        raise RequestError(f"{error}已自动恢复 {attempt} 次仍未完成，请继续核验。") from error
+                    # 原准备目录已回收，下一次执行重新校验案卷并读取已保存的批次。
+                    if job["cancelled"].wait(1):
+                        raise RequestError("准备已取消。") from error
 
     def run(self, request, job):
         if job["cancelled"].is_set():
@@ -218,15 +240,39 @@ class Reviews:
         with TemporaryDirectory(prefix="evidence-", dir=self.workspace.staging) as temporary:
             folder = Path(temporary)
             selection = review.get("claimSelection")
+            from .claim_operations import pending_edit_review, pending_supplements
+            with self.workspace.lock():
+                current = self.workspace.latest(case_id)
+                snapshot = (current or {}).get('snapshot', {})
+                document = next((row for row in snapshot.get('documents', []) if row['id'] == review.get('documentId')), {})
+                receipt = snapshot.get('harnessReceipts', {}).get(review.get('documentId'), {})
+            supplement_tasks = pending_supplements(snapshot, document, receipt)
+            if supplement_tasks and (not isinstance(selection, dict) or not selection.get('supplementTaskIds')):
+                raise RequestError('补证材料尚待确认定向重核。')
+            if pending_edit_review(document, receipt) and (not isinstance(selection, dict) or selection.get("editRevision") is None):
+                raise RequestError("当前主张调整尚待确认定向重核。")
             if selection is not None:
-                from .claim_operations import current_plan, plan_binding, selection_scope
+                from .claim_operations import current_plan, edit_selection_scope, plan_binding, selection_scope, supplement_selection_scope
                 if (not isinstance(selection, dict) or type(selection.get("allowExpansion")) is not bool
                         or review.get("forceFull")):
                     raise RequestError("指定主张重核范围无效。")
-                plan, _ = current_plan(self.workspace, request)
+                plan, associated = current_plan(self.workspace, request)
                 if selection.get("planBinding") != plan_binding(plan):
                     raise RequestError("指定主张的拆解版本已变化，请重新选择重核范围。")
-                scope = selection_scope(plan, selection.get("targets"), allow_expansion=selection["allowExpansion"])
+                if selection.get("editRevision") is not None:
+                    scope = edit_selection_scope(plan, document, receipt, selection["editRevision"],
+                                                 [row["id"] for row in preparation.read_json(associated / "connections.json")["blocks"]],
+                                                 allow_expansion=selection["allowExpansion"])
+                elif selection.get('targets') is not None:
+                    scope = selection_scope(plan, selection.get("targets"), allow_expansion=selection["allowExpansion"])
+                else:
+                    scope = None
+                if selection.get('supplementTaskIds') is not None:
+                    scope = supplement_selection_scope(plan, document, receipt, snapshot, supplement_tasks, selection['supplementTaskIds'],
+                                                       [row['id'] for row in preparation.read_json(associated / 'connections.json')['blocks']],
+                                                       preparation.inputs(self.workspace, request, job['cancelled'])[0], allow_expansion=selection['allowExpansion'], base=scope)
+                if scope is None:
+                    raise RequestError('指定主张重核范围无效。')
                 if selection.get("requiredFragmentIds") != scope["required_fragment_ids"]:
                     raise RequestError("主张依赖范围已变化，请重新确认。")
                 (folder / "claim-selection.json").write_bytes(encode(scope))
@@ -313,6 +359,10 @@ class Reviews:
                                 result["case_review"]["status"] = "PARTIAL"
                     if current["revision"] != request["revision"]:
                         raise RequestError("案卷已更新，请用当前版本重试核验。")
+                    if result.get("history_run_id") and selection is not None:
+                        inherited = self.history.inherit_claim_decisions(case_id, review["documentId"], run_id, current["snapshot"], result)
+                        if inherited:
+                            result["inherited_claim_decisions"] = inherited
             else:
                 with self.workspace.lock():
                     current = self.workspace.latest(case_id)
@@ -356,9 +406,14 @@ class Reviews:
             if sum(not value["future"].done() for value in self.jobs.values()) >= 4 or len(self.jobs) >= 32:
                 raise RequestError("本机核验任务已满，请稍后重试。")
             job_id, job = uuid4().hex, {"cancelled": Event(), "step": 0, "progress": ReviewProgress(), "run_id": uuid4().hex}
+            job['identity'] = {'caseId': request['caseId'], 'revision': request['revision'], 'documentId': review.get('documentId'),
+                               'hash': review.get('hash'), 'kind': 'review' if op == 'startEvidenceReview' else 'preparation',
+                               'stage': review['stage'], 'allowOnline': review.get('allowOnline', False), 'runId': job['run_id'],
+                               'forceFull': review.get('forceFull', False), 'claimSelection': review.get('claimSelection'),
+                               'retryDecomposition': review.get('retryDecomposition', False)}
             job["future"] = self.pool.submit(self.prepare if op == "startEvidencePreparation" else self.run, request, job)
             self.jobs[job_id] = job
-            return {"jobId": job_id, "step": 0, "done": False}
+            return {"jobId": job_id, "step": 0, "done": False, 'identity': job['identity']}
         job = self.jobs.get(review.get("jobId"))
         if op == "cancelEvidenceReview":
             if job:
@@ -369,6 +424,8 @@ class Reviews:
         if not job:
             raise RequestError("本机核验任务已失效，请重新核验。")
         result = {"done": job["future"].done(), "step": job["step"]}
+        if 'identity' in job:
+            result['identity'] = job['identity']
         if result["done"]:
             job["read_final"] = True
             try:

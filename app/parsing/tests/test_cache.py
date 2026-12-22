@@ -25,36 +25,25 @@ class CacheTests(TestCase):
         image.save(self.source)
         self.digest = cache.digest_file(self.source)
         self.calls = []
-        self.conversions = []
         recorded = self.calls
 
         class Client:
-            def __init__(self, key, directory):
+            def __init__(self, key, directory, **_):
                 self.directory = directory
 
-            def request(self, crop, *, source_sha256, authorized):
+            def request_document(self, crop, *, expected_pages, source_sha256, authorized):
                 recorded.append(crop.page)
+                sleep(.15)
                 receipt = {"request_id": "test-request", "status": "unknown", "source_sha256": source_sha256,
-                           "page": crop.page, "bbox": crop.bbox, "crop_sha256": sha256(crop.data).hexdigest(),
+                           "page": crop.page, "page_count": expected_pages, "bbox": crop.bbox, "crop_sha256": sha256(crop.data).hexdigest(),
                            "cost_usd": None, "seconds": 1}
                 write_json(self.directory / "test-request.json", receipt)
                 return receipt
 
         self.enterContext(patch.object(cache, "GlmOcr", Client))
 
-    def convert(self):
-        from docling.datamodel.document import ConversionAssets
-        from docling.datamodel.base_models import ConversionStatus
-        from docling_core.types.doc import DoclingDocument, Size
-
-        self.conversions.append(1)
-        sleep(.15)
-        document = DoclingDocument(name="source")
-        document.add_page(1, Size(width=256, height=256))
-        return ConversionAssets(status=ConversionStatus.SUCCESS, document=document)
-
     def parse(self, name, *, path=None, **options):
-        return cache.parse_cached_visual(path or self.source, self.digest, self.convert,
+        return cache.parse_cached_visual(path or self.source, self.digest,
                                         self.root / name, **options)
 
     def test_concurrent_hit_and_corrupt_result_recover_from_receipt(self):
@@ -64,7 +53,6 @@ class CacheTests(TestCase):
             first = executor.submit(self.parse, "first")
             second = executor.submit(self.parse, "second", path=renamed)
             results = [first.result(), second.result()]
-        self.assertEqual(len(self.conversions), 1)
         self.assertEqual(self.calls, [1])
         self.assertEqual(sorted(row.audit["cache_hit"] for row in results), [False, True])
         self.assertEqual(results[0].status, results[1].status)
@@ -85,17 +73,18 @@ class CacheTests(TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(recovered.pending, results[0].pending)
 
-    def test_missing_credential_can_recover_and_local_mode_is_isolated(self):
+    def test_missing_credential_can_recover_and_unapproved_requests_reuse_only(self):
         with patch.dict(os.environ, {"ZAI_API_KEY": ""}):
-            missing = self.parse("missing")
-        self.assertEqual(missing.regions["requests"][0]["status"], "missing_api_key")
-        self.assertFalse(missing.audit["cache_hit"])
+            with self.assertRaisesRegex(ValueError, "登录"):
+                self.parse("missing")
+        with self.assertRaisesRegex(ValueError, "授权"):
+            self.parse("unapproved", cloud=False)
         restored = self.parse("restored")
         self.assertEqual(restored.regions["requests"][0]["status"], "unknown")
         self.assertEqual(len(self.calls), 1)
         offline = self.parse("offline", cloud=False)
-        self.assertEqual(offline.regions["requests"][0]["status"], "cloud_disabled")
-        self.assertNotEqual(offline.audit["cache_key"], restored.audit["cache_key"])
+        self.assertEqual(offline.regions["requests"][0]["status"], "unknown")
+        self.assertEqual(offline.audit["cache_key"], restored.audit["cache_key"])
         self.assertTrue(self.parse("offline-again", cloud=False).audit["cache_hit"])
         self.assertEqual(len(self.calls), 1)
 
@@ -118,10 +107,8 @@ class CacheTests(TestCase):
     def test_changed_source_version_profile_and_missing_receipt(self):
         first = self.parse("initial")
         normal = cache.cache_profile(self.source, self.digest, threads=4, cloud=True, supplement=False)
-        for profile in ({"threads": 8, "cloud": True, "supplement": False},
-                        {"threads": 4, "cloud": True, "supplement": True},
-                        {"threads": 4, "cloud": False, "supplement": False}):
-            self.assertNotEqual(normal, cache.cache_profile(self.source, self.digest, **profile))
+        self.assertNotEqual(normal, cache.cache_profile(self.source, self.digest, threads=4, cloud=True, supplement=True))
+        self.assertEqual(normal, cache.cache_profile(self.source, self.digest, threads=8, cloud=False, supplement=False))
         with patch.object(cache, "_parser_fingerprint", return_value="new-parser"):
             self.assertNotEqual(normal, cache.cache_profile(self.source, self.digest, threads=4, cloud=True, supplement=False))
         receipt = Path(first.audit["receipt_directory"]) / "test-request.json"

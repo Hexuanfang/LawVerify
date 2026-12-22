@@ -73,7 +73,7 @@ def run_account(stream):
             raise ValueError
         value = json.loads(payload)
         action = value["action"]
-        if action not in ("profile", "login", "register", "sms/send", "phone/login", "phone/register", "logout"):
+        if action not in ("profile", "entitlements", "login", "register", "sms/send", "phone/login", "phone/register", "logout"):
             raise RequestError("不支持的平台账号操作。")
         token = value.get("token", "")
         if not isinstance(token, str) or any(not 33 <= ord(char) < 127 for char in token):
@@ -88,7 +88,7 @@ def run_account(stream):
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = Request(f"{origin}/api/account/{action}", body, headers,
-                      method="GET" if action == "profile" else "POST")
+                      method="GET" if action in ("profile", "entitlements") else "POST")
     try:
         try:
             handlers = [NoRedirect()]

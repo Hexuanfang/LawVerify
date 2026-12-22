@@ -6,6 +6,7 @@ from evidence_harness.core.contracts import Evidence, HarnessError, get_array, g
 from .supplement_search import MAX_ROUNDS
 from evidence_harness.legal.legal_references import Reference
 from .facts import _Run
+from .direct_payment_recovery import recover_exact_payment
 
 
 MAX_EVIDENCE_SPANS = 32
@@ -47,6 +48,11 @@ class BatchItem:
 
     def anchors(self, by_alias):
         result = {}
+        prior = {}
+        for claim in self.reassess_claims:
+            for ref in claim.get("references", []):
+                if ref["relation"] in {"SUPPORT", "OPPOSE"}:
+                    prior.setdefault(ref["evidence_id"], []).append(ref)
         for alias, evidence in by_alias.items():
             start = 0
             spans = []
@@ -61,14 +67,24 @@ class BatchItem:
                 start = end
             if evidence.text[start:].strip():
                 spans.append((start, len(evidence.text)))
+            # 护栏可将已定位的引证扩展到同一原文上下文。复判仍须传递可精确回切的既有引证，
+            # 不能以覆盖其中一段的普通句子锚点代替完整原文。
+            for ref in prior.get(evidence.evidence_id, []):
+                start, end = ref["start"], ref["end"]
+                if ((start, end) not in spans and 0 <= start < end <= len(evidence.text)
+                        and ref["document_id"] == evidence.document.document_id
+                        and ref["document_version"] == evidence.document.document_version
+                        and evidence.text[start:end] == ref["quote"]):
+                    spans.append((start, end))
             result[alias] = {f"{alias}s{index}": {"evidence_id": alias, "start": start, "end": end,
                                                    "quote": evidence.text[start:end]}
                              for index, (start, end) in enumerate(spans, 1)}
         return result
 
-    def apply_assessments(self, response, stage, *, claims=None):
+    def apply_assessments(self, response, stage, *, claims=None, strict_direct=False):
         by_alias = self.by_alias()
         anchors = {span_id: anchor for spans in self.anchors(by_alias).values() for span_id, anchor in spans.items()}
+        assessment_claims = {claim["claim_id"]: claim for claim in (self.run.claims if claims is None else claims)}
         def resolve(row):
             code = "INVALID_EVIDENCE_REFERENCE"
             references = []
@@ -77,10 +93,38 @@ class BatchItem:
                 anchor = anchors.get(get_text(reference.get("span_id"), code, 64))
                 require(anchor is not None, code)
                 references.append({**anchor, "relation": reference.get("relation"), "reason": reference.get("reason")})
+            if strict_direct:
+                from .single_slot_relations import check_single_slot_relations, exact_disposition_assessment
+                for ref in references:
+                    require(get_text(ref["relation"], code, 16) in {"SUPPORT", "OPPOSE", "CONTEXT"}, code)
+                    get_text(ref["reason"], code)
+                claim = assessment_claims[row["claim_id"]]
+                checked = check_single_slot_relations(claim["statement"], references, by_alias)
+                added_opposition = any(before["relation"] != "OPPOSE" and after["relation"] == "OPPOSE"
+                                       for before, after in zip(references, checked, strict=True))
+                references = checked
+                # 在可能更正实际证明关系前，先验证被替换的模型字段，原校验随后照常执行。
+                row_code = "INVALID_ASSESSMENT"
+                require(get_text(row.get("coverage"), row_code, 16) in {"FULL", "PARTIAL", "NONE", "UNCERTAIN"}, row_code)
+                get_text(row.get("reason"), row_code)
+                for missing in get_array(row.get("missing"), row_code, 20):
+                    get_text(missing, row_code, 500)
+                if added_opposition:
+                    reason = "实际引文明示同一付款义务已全部实际履行，与所核未付款主张相反。"
+                    row = {**row, "reason": reason}
+                    if not any(ref["relation"] == "SUPPORT" for ref in references):
+                        row = {**row, "coverage": "NONE", "missing": []}
+                completed = exact_disposition_assessment(claim, row, references, by_alias)
+                if completed is not None:
+                    return completed
+            recovered = recover_exact_payment(self.run, assessment_claims[row["claim_id"]],
+                                               row, references, by_alias, anchors)
+            if recovered is not None:
+                return recovered
             return {**row, "references": references}
 
-        self.run.apply_assessments(response, by_alias, stage, claims=claims, resolve=resolve,
-                                   scoped_reassessment=stage == "reassess")
+        return self.run.apply_assessments(response, by_alias, stage, claims=claims, resolve=resolve,
+                                          scoped_reassessment=stage == "reassess" and not strict_direct)
 
     def model_input(self, initial):
         by_alias = self.by_alias()
@@ -105,6 +149,67 @@ class BatchItem:
         if prior:
             value["prior_references"] = prior
         return value
+
+
+def single_reassessment(run, evidence, stage, claims):
+    """普通直接核验使用同一批量原文跨度；仅发送前可退回原直接入口。"""
+    from evidence_harness.adapters.qwen import Qwen, batch_schema
+
+    if (not isinstance(run.model, Qwen) or not run.model.supports_combined_evidence
+            or not run.procedure or not run.preserve_prior or not evidence or not claims
+            or len(claims) > MAX_GROUP_CLAIMS or len(run.fragment) > MAX_GROUP_FRAGMENT_CHARS):
+        return None
+    by_id = {source.evidence_id: source for source in evidence}
+    if len(by_id) != len(evidence):
+        return None
+    for claim in claims:
+        for ref in claim.get("references", []):
+            if ref["relation"] not in {"SUPPORT", "OPPOSE"}:
+                continue
+            source = by_id.get(ref["evidence_id"])
+            if (source is None or source.document.document_id != ref["document_id"]
+                    or source.document.document_version != ref["document_version"]
+                    or not 0 <= ref["start"] < ref["end"] <= len(source.text)
+                    or source.text[ref["start"]:ref["end"]] != ref["quote"]):
+                return None
+    item = BatchItem(run.fragment_id or "single", "b1", run, run.fragment, list(evidence), reassess_claims=claims)
+    model_item = item.model_input(False)
+    for model_source, source in zip(model_item["evidence"], evidence, strict=True):
+        model_source["locator"] = source.locator
+    from .single_slot_relations import candidate_semantic_hints
+    anchor_texts = {span["span_id"]: {"quote": span["text"]}
+                    for source in model_item["evidence"] for span in source["spans"]}
+    for claim in model_item["claims"]:
+        hints = candidate_semantic_hints(claim["statement"], anchor_texts)
+        if hints:
+            claim["semantic_hints"] = hints
+    spans = sum(len(source["spans"]) for source in model_item["evidence"])
+    if (len(json.dumps(model_item, ensure_ascii=False)) > MAX_MODEL_GROUP_CHARS
+            or spans + 4 * len(claims) > MAX_GROUP_WORK):
+        return None
+    payload = {"items": [model_item]}
+    model_payload = {**payload, "procedure": run.procedure}
+    if run.case_context:
+        model_payload["case_context"] = run.case_context
+    schema = batch_schema(payload["items"], initial=False)
+    # 网关的字符串及 JSON Schema 限制以 UTF-16 码元计数。
+    if (len(json.dumps(model_payload, ensure_ascii=False).encode("utf-16-le")) // 2 > 150000
+            or len(json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-16-le")) // 2 > 150000):
+        return None
+
+    # 单次替换有且仅有一次模型网络请求；失败保留本轮待核状态。
+    phase = "model_reassess" if stage == "reassess" else "model_initial"
+    try:
+        result = run.model_call("single_reassess", payload, phase=phase, retry=False)
+        rows = get_array(result.get("items"), "INVALID_ASSESSMENTS", 1)
+        require(len(rows) == 1, "ASSESSMENT_MISSING_OR_DUPLICATE")
+        row = get_object(rows[0], "INVALID_ASSESSMENTS")
+        require(row.get("fragment_id") == item.slot, "ASSESSMENT_MISSING_OR_DUPLICATE")
+    except HarnessError as error:
+        for claim in claims:
+            run.issue(error.code, stage, claim)
+        return False
+    return item.apply_assessments(row, stage, claims=claims, strict_direct=True)
 
 
 def model_groups(items, *, initial):

@@ -7,11 +7,14 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 
 from retrieval.doclingrag.http_search import search_document_batch, search_document_index
 from retrieval.doclingrag.rag import citation_rows
 from retrieval.doclingrag.index import STRUCTURED_INDEX_VERSION, open_index
 from retrieval.doclingrag.provenance import index_scope
+from retrieval.doclingrag.rag_priority import COMPLEX_QUERY_LIMIT, TOP_FIVE, ordinary_query_limit
+from retrieval.doclingrag.rag_counter_priority import select_ordinary_evidence
 
 from .docx import read_document
 from .coverage import include_required, make_inventory
@@ -26,6 +29,8 @@ from .decomposition_reuse import REVIEWED_FILE, reuse_reviewed
 MAX_FRAGMENT = 4000
 MAX_INITIAL = 20
 MAX_CATALOG = 500
+# 原段检索与独立模型等待重叠须通过真实完整性能及关联等价门禁。
+_ENABLE_ORDINARY_RETRIEVAL_OVERLAP = True
 
 
 def json_bytes(value):
@@ -42,7 +47,7 @@ def get_json(path):
 
 
 def build(corpus, manifest, work, threads, *, projected_sources=None, reused_sources=None, excluded_pages=None,
-          progress=None, model_threads=2):
+          progress=None, model_threads=2, visual_cloud=True, visual_supplements=None):
     from retrieval.doclingrag.build import build_index
 
     corpus = corpus.resolve(strict=True)
@@ -59,8 +64,8 @@ def build(corpus, manifest, work, threads, *, projected_sources=None, reused_sou
     index = work / "index.sqlite"
     files, fragments = build_index(corpus, index, threads, version=STRUCTURED_INDEX_VERSION,
                                    manifest=manifest, on_parsed=export, projected_sources=projected_sources,
-                                   reused_sources=reused_sources, excluded_pages=excluded_pages,
-                                   progress=progress, model_threads=model_threads)
+                                   reused_sources=reused_sources, excluded_pages=excluded_pages, visual_cloud=visual_cloud,
+                                   progress=progress, model_threads=model_threads, visual_supplements=visual_supplements)
     with open_index(index) as db:
         result = {"files": files, "fragments": fragments, "scope": index_scope(db)}
     put_json(work / "build.json", {**result, "corpus": str(corpus)})
@@ -237,7 +242,8 @@ def retrieve_candidates(blocks, index, scope, documents, workers, top_k, models,
         if model_cache is not None and "models" in model_cache:
             models = model_cache["models"]
         else:
-            models = bundled_models(threads=model_threads, rerank_workers=max(1, min(4, (os.cpu_count() or 1) // model_threads)))
+            models = bundled_models(threads=model_threads, rerank_workers=max(1, min(4, (os.cpu_count() or 1) // model_threads)),
+                                    rerank_cache=model_cache.get("rerank_cache") if model_cache is not None else None)
             if model_cache is not None:
                 model_cache["models"] = models
 
@@ -278,9 +284,16 @@ def attach_evidence(blocks, index, scope, documents, workers, top_k, models, *, 
                     progress=None, model_threads=2, previous_connections=None, model_cache=None):
     for block in blocks:
         block["checks"] = [original_check(block)]
-    retrieved = cached_candidates(blocks, previous_connections, index, scope, documents, top_k)
+    limits = {text: ordinary_query_limit(text) if top_k is None else top_k
+              for text in dict.fromkeys(block["text"] for block in blocks)}
+    batch_limit = max(limits.values(), default=TOP_FIVE if top_k is None else top_k)
+    retrieved = cached_candidates(blocks, previous_connections, index, scope, documents, batch_limit)
+    if top_k is None and retrieved is not None and any(
+            limits[text] > TOP_FIVE and 0 < len(rows) < limits[text] for text, rows in retrieved.items()):
+        # 旧固定五条回执或未能确认容量的复用结果，应重新取得复杂原段的完整预算。
+        retrieved = None
     if retrieved is None:
-        retrieved = retrieve_candidates(blocks, index, scope, documents, workers, top_k, models, progress, model_threads,
+        retrieved = retrieve_candidates(blocks, index, scope, documents, workers, batch_limit, models, progress, model_threads,
                                         model_cache=model_cache)
     elif progress is not None:
         progress("recall_candidates", len(retrieved), len(retrieved))
@@ -319,12 +332,19 @@ def attach_evidence(blocks, index, scope, documents, workers, top_k, models, *, 
             check.update(status="failed", reason="本地证据查询失败", evidence_ids=[])
             rows = []
         else:
+            rows = rows[:limits[block["text"]]]
+            if top_k is None:
+                rows = select_ordinary_evidence(block["text"], rows)
             check.update(status="candidates" if rows else "no_results",
                          evidence_ids=[row["evidence_id"] for row in rows])
         evidence = {row["evidence_id"]: row for row in rows}
         block["citations"] = {"evidence": list(evidence.values()), "statutes": [], "similar_cases": []}
-        ids = []
-        for evidence_id, row in evidence.items():
+        block["initial_evidence_ids"] = []
+
+    def add_initial(block, rows):
+        ids = block["initial_evidence_ids"]
+        for row in rows:
+            evidence_id = row["evidence_id"]
             if len(ids) == MAX_INITIAL:
                 break
             if len(row["text"]) > MAX_FRAGMENT:
@@ -333,14 +353,47 @@ def attach_evidence(blocks, index, scope, documents, workers, top_k, models, *, 
                 continue
             initial[evidence_id] = row
             ids.append(evidence_id)
-        block["initial_evidence_ids"] = ids
-        block["initial_evidence_omitted"] = len(evidence) - len(ids)
+
+    for block in blocks:
+        rows = block["citations"]["evidence"]
+        add_initial(block, rows[:TOP_FIVE] if top_k is None else rows)
+    if top_k is None:
+        # 全部原段的基础五条先写入目录，复杂原段的扩展证据使用剩余容量。
+        for block in blocks:
+            add_initial(block, block["citations"]["evidence"][TOP_FIVE:])
+    for block in blocks:
+        block["initial_evidence_omitted"] = len(block["citations"]["evidence"]) - len(block["initial_evidence_ids"])
     return list(initial.values())
+
+
+def _ordinary_selection(report, screened, marker, previous_association, scope):
+    previous_connections = None
+    selection = None
+    if previous_association is not None:
+        try:
+            old = previous_association["connections"]
+            marked = previous_association["selection"]
+            if (old["sha256"] == report["sha256"] and marked["sha256"] == report["sha256"]
+                    and old["scope"]["case_id"] == scope["case_id"]
+                    and old["scope"]["index_generation"] == scope["index_generation"]):
+                ids = marked["ids"]
+                rows = [block for block in screened["blocks"] if block["id"] in ids]
+                if [block["id"] for block in rows] == ids:
+                    selection = {**screened, "blocks": rows, "paragraph_selection": marked["paragraph_selection"]}
+                    previous_connections = old
+        except (KeyError, TypeError, ValueError):
+            pass
+    if selection is None:
+        selection = marker.mark(screened)
+    marked = {"sha256": report["sha256"], "ids": [row["id"] for row in selection["blocks"]],
+              "paragraph_selection": selection.get("paragraph_selection")}
+    blocks = [fragment for block in include_required(screened, selection) for fragment in fragment_blocks(block)]
+    return selection, marked, blocks, previous_connections
 
 
 def associate(work, document, marker, procedure, *, approved=None, event_date=None, workers=4, top_k=5, models=None,
               progress=None, upstream=None, procedure_sources=None, model_threads=2, previous_association=None,
-              decomposition_context=None, previous_reviewed=None):
+              decomposition_context=None, previous_reviewed=None, rerank_cache=None):
     from .upstream import SCOPE_KINDS, check_candidates, complete_periods, confirmed_materials, document_candidates, own_case_documents, scope_mode
     from .context_candidates import specialty_candidates
     work = work.resolve(strict=True)
@@ -400,49 +453,70 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
         except (ValueError, KeyError, TypeError, RecursionError):
             previous_reviewed = None
     defer_decomposition = context.get("defer_decomposition") is True
-    reviewed = None
-    if defer_decomposition:
-        decomposition = unavailable(decomposition, "AWAITING_CONTEXT_CONFIRMATION")
-    else:
-        reused = None if context.get("retry_decomposition") else reuse_reviewed(decomposition, previous_reviewed)
-        if reused is not None:
-            decomposition = reused
-        else:
-            first_pass = extract_decomposition(decomposition, marker, progress=progress)
-            decomposition = review_decomposition(decomposition, first_pass, marker, progress=progress)
-        if context.get("persist_reviewed") and decomposition.get("extraction"):
-            reviewed = deepcopy(decomposition)
-    if context.get("claim_edits") and not defer_decomposition:
-        from .claim_edits import apply_ledger
-        decomposition = apply_ledger(decomposition, context["claim_edits"])
+    reused = None if defer_decomposition or context.get("retry_decomposition") else reuse_reviewed(decomposition, previous_reviewed)
+    from .claim_preparation import independent_overlap_allowed, prepare_independent_claims
+    overlap_claims = not defer_decomposition and reused is None and independent_overlap_allowed(decomposition, marker)
     screened = report if selected_kinds is None else {**report, "blocks": [block for block in report["blocks"] if block["kind"] in selected_kinds]}
-    previous_connections = None
-    selection = None
-    if previous_association is not None:
-        try:
-            old = previous_association["connections"]
-            marked = previous_association["selection"]
-            if (old["sha256"] == report["sha256"] and marked["sha256"] == report["sha256"]
-                    and old["scope"]["case_id"] == scope["case_id"]
-                    and old["scope"]["index_generation"] == scope["index_generation"]):
-                ids = marked["ids"]
-                rows = [block for block in screened["blocks"] if block["id"] in ids]
-                if [block["id"] for block in rows] == ids:
-                    selection = {**screened, "blocks": rows, "paragraph_selection": marked["paragraph_selection"]}
-                    previous_connections = old
-        except (KeyError, TypeError, ValueError):
-            pass
-    if selection is None:
-        selection = marker.mark(screened)
-    marked = {"sha256": report["sha256"], "ids": [row["id"] for row in selection["blocks"]],
-              "paragraph_selection": selection.get("paragraph_selection")}
-    blocks = [fragment for block in include_required(screened, selection) for fragment in fragment_blocks(block)]
-    model_cache = {}
-    own_cases = own_case_documents(upstream) if upstream else None
-    initial = attach_evidence(blocks, index, scope, documents, workers, top_k, models,
-                              required_ids=(row["evidence_id"] for row in authority.get("complete_periods", [])),
-                              own_cases=own_cases, progress=progress, model_threads=model_threads,
-                              previous_connections=previous_connections, model_cache=model_cache)
+    model_cache = {"rerank_cache": rerank_cache}
+    own_cases = None
+
+    def prepare_claims(structure):
+        reviewed = None
+        if defer_decomposition:
+            plan = unavailable(structure, "AWAITING_CONTEXT_CONFIRMATION")
+        else:
+            if reused is not None:
+                plan = reused
+            elif overlap_claims:
+                plan = prepare_independent_claims(structure, marker, progress=progress)
+            else:
+                first_pass = extract_decomposition(structure, marker, progress=progress)
+                plan = review_decomposition(structure, first_pass, marker, progress=progress)
+            if context.get("persist_reviewed") and plan.get("extraction"):
+                reviewed = deepcopy(plan)
+        if context.get("claim_edits") and not defer_decomposition:
+            from .claim_edits import apply_ledger
+            plan = apply_ledger(plan, context["claim_edits"])
+        return plan, reviewed
+
+    def select_ordinary():
+        return _ordinary_selection(report, screened, marker, previous_association, scope)
+
+    def retrieve_ordinary(blocks, previous_connections, report_progress):
+        return attach_evidence(blocks, index, scope, documents, workers, top_k, models,
+                               required_ids=(row["evidence_id"] for row in authority.get("complete_periods", [])),
+                               own_cases=own_cases, progress=report_progress, model_threads=model_threads,
+                               previous_connections=previous_connections, model_cache=model_cache)
+
+    if _ENABLE_ORDINARY_RETRIEVAL_OVERLAP and overlap_claims:
+        # 筛选云端请求先完成，本地关联独立执行，D3/D5 仍共用原两槽。
+        selection, marked, blocks, previous_connections = select_ordinary()
+        own_cases = own_case_documents(upstream) if upstream else None
+        events, progress_lock = [], Lock()
+        ordinary_visible = False
+        def ordinary_progress(*event):
+            with progress_lock:
+                if ordinary_visible:
+                    progress(*event)
+                else:
+                    events.append(event)
+        with ThreadPoolExecutor(max_workers=1) as ordinary:
+            pending = ordinary.submit(retrieve_ordinary, blocks, previous_connections,
+                                      ordinary_progress if progress is not None else None)
+            decomposition, reviewed = prepare_claims(decomposition)
+            if progress is not None:
+                # D3/D5 阶段完成后按既有事件格式顺序发布已完成的普通关联进度。
+                with progress_lock:
+                    for event in events:
+                        progress(*event)
+                    events.clear()
+                    ordinary_visible = True
+            initial = pending.result()
+    else:
+        decomposition, reviewed = prepare_claims(decomposition)
+        selection, marked, blocks, previous_connections = select_ordinary()
+        own_cases = own_case_documents(upstream) if upstream else None
+        initial = retrieve_ordinary(blocks, previous_connections, progress)
     catalog = {"schema_version": 1, "case_id": scope["case_id"],
                "documents": [{key: value for key, value in row.items() if key != "sha256"} for row in documents.values()],
                "initial_evidence": [{key: value for key, value in row.items() if key != "path"} for row in initial]}
@@ -471,7 +545,8 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
         return retrieve_candidates([{"text": query} for query in queries], index, scope, documents, workers, 5,
                                    models, progress, model_threads, model_cache=model_cache)
 
-    retrieval_identity = {"mode": "bundled" if models is None else "explicit", "legacy_top_k": top_k, "claim_top_k": 5,
+    retrieval_identity = {"mode": "bundled" if models is None else "explicit",
+                          "legacy_top_k": COMPLEX_QUERY_LIMIT if top_k is None else top_k, "claim_top_k": 5,
                           "model_threads": model_threads, "own_cases": own_cases or {}}
     if models is not None:
         retrieval_identity["model_fingerprints"] = {name: getattr(model, "fingerprint", None) for name, model in models.items()}
@@ -479,7 +554,8 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
                                      retrieve=claim_retrieve, own_cases=own_cases, retrieval=retrieval_identity,
                                      review_plan=review_plan, upstream=upstream)
     review_plan = draft_claims(decomposition, legacy_plan, upstream)
-    initial = merge_claim_evidence(decomposition, blocks, catalog, initial, index, scope, documents, authority, own_cases)
+    initial = merge_claim_evidence(decomposition, blocks, catalog, initial, index, scope, documents, authority, own_cases,
+                                   ordinary_base_limit=TOP_FIVE if top_k is None else None)
     catalog["initial_evidence"] = [{key: value for key, value in row.items() if key != "path"} for row in initial]
     if progress is not None:
         progress("association", 0, 0)

@@ -20,6 +20,7 @@ from .pdf_rows import PageLine, PageLines, recover_pdf_row
 _BREAK = re.compile(r"[。！？；!?;\n]|\.\s")
 _MAX_FRAGMENT = 650
 _OVERLAP = 48
+_VISUAL = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 
 
 def _fragments(text: str):
@@ -39,7 +40,7 @@ def _fragments(text: str):
 
 
 def _position(doc: DoclingDocument, item, kind: str) -> tuple[str, tuple[int, ...]]:
-    pages = tuple(sorted({ref.page_no for ref in item.prov})) if kind == ".pdf" else ()
+    pages = tuple(sorted({ref.page_no for ref in item.prov})) if kind in _VISUAL else ()
     if pages:
         page_text = "、".join(map(str, pages))
         return f"第 {page_text} 页 · {item.self_ref}", pages
@@ -74,6 +75,10 @@ def _table_evidence(
         (context, item.caption_text(doc), *dict.fromkeys(headers))
     )
     for row, cells in sorted(rows.items()):
+        if kind in _VISUAL:
+            # 合并数据单元格同时属于其覆盖的后续物理行。
+            cells = [*cells, *(cell for cell in item.data.table_cells
+                               if not cell.column_header and cell.start_row_offset_idx < row < cell.end_row_offset_idx)]
         ordered = sorted(cells, key=lambda cell: cell.start_col_offset_idx)
         subrows = (
             recover_pdf_row(ordered, lambda: page_lines(pages[0]))
@@ -157,6 +162,17 @@ def extract_evidence(
         elif isinstance(item, TextItem):
             position, pages = _position(doc, item, kind)
             record_key = "/".join(ref for _, ref in headings.values()) or "document"
+            if kind in _VISUAL and item.meta is not None:
+                meta = item.meta.get_custom_part()
+                side = meta.get("lawverify__chat_side")
+                group = meta.get("lawverify__chat_group")
+                if side in ("left", "right") and type(group) is int and group > 0 and len(pages) == 1:
+                    label = f"聊天{'左' if side == 'left' else '右'}侧第 {group} 条消息区域"
+                    if meta.get("lawverify__identity_candidate") is True:
+                        label += "（头像位置，身份以原件为准）"
+                    position += f" · {label}"
+                    context = "\n".join((context, label))
+                    record_key = f"chat/{pages[0]}/{group}"
             for fragment in _fragments(item.text):
                 evidence = Evidence(source, position, pages, fragment, context)
                 yield (

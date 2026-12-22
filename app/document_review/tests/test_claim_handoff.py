@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import test_decomposition_association as d6
 from document_review.association import associate, get_json, put_json
-from document_review.claim_handoff import claim_binding
+from document_review.claim_handoff import claim_binding, merge_claim_evidence
 from document_review.claim_results import build_claim_review
 from document_review.decomposition import PLAN_FILE
 from document_review.desktop import LocalParagraphMarker
@@ -20,6 +20,21 @@ class Marker(d6.d5.FixedReview):
 
 
 class D7Tests(unittest.TestCase):
+    def test_adaptive_catalog_handoff_reserves_every_fragments_base_evidence_before_expansion(self):
+        rows = [{"evidence_id": f"e{n}", "document_id": "doc", "document_version": "v1",
+                 "path": "source.pdf", "text": f"原件第{n}项", "locator": {"location": {"position": f"第{n}页", "pages": [n]}}}
+                for n in range(1, 16)]
+        blocks = [{"id": "first", "initial_evidence_ids": [r["evidence_id"] for r in rows[:10]], "citations": {"evidence": rows[:10]}},
+                  {"id": "later", "initial_evidence_ids": [r["evidence_id"] for r in rows[10:]], "citations": {"evidence": rows[10:]}}]
+        plan = {"input_identity": {}, "association": {"candidate_catalog": [], "fragment_allocations": [], "initial_evidence_ids": []}}
+        with patch("document_review.association.MAX_CATALOG", 10), \
+                patch("document_review.claim_handoff.validate_association_binding"), \
+                patch("document_review.claim_handoff.ordinary_guard", return_value=(set(), {"doc": set()})):
+            initial = merge_claim_evidence(plan, blocks, {}, rows, None, {}, {}, {}, None, ordinary_base_limit=5)
+        self.assertEqual([len(block["initial_evidence_ids"]) for block in blocks], [5, 5])
+        self.assertEqual([block["initial_evidence_omitted"] for block in blocks], [5, 0])
+        self.assertEqual({row["evidence_id"] for row in initial}, {row["evidence_id"] for row in rows[:5]+rows[10:]})
+
     def make_case(self, stage="first_instance"):
         case = d6.D6AssociationTests()
         case.setUp()

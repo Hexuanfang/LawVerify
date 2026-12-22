@@ -1,6 +1,7 @@
 import hashlib
 import heapq
 import math
+import os
 from collections import Counter
 from functools import cached_property
 from pathlib import Path
@@ -82,9 +83,10 @@ class Encoder(OnnxModel):
 
 
 class Reranker(OnnxModel):
-    def __init__(self, directory, *, threads=2, batch_workers=1):
+    def __init__(self, directory, *, threads=2, batch_workers=1, batch_cache=None):
         super().__init__(directory, 384, threads=threads)
         self.batch_workers = batch_workers
+        self.batch_cache = batch_cache
 
     def score(self, query, texts):
         output, _ = self.run([(query, text) for text in texts])
@@ -169,9 +171,19 @@ def fuse(lexical, dense, limit):
 
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
 
+def model_directory():
+    configured = os.environ.get("LAWVERIFY_MODEL_ROOT")
+    return Path(configured) / "retrieval/models" if configured else MODEL_DIR
 
-def bundled_models(*, threads=2, rerank_workers=1):
+
+def bundled_models(*, threads=None, rerank_workers=1, rerank_cache=None, direct_query=False):
+    directory = model_directory()
+    # 结构化单查询的E5较短，单线程避免空转及竞争；批量关联仍使用调用方的预算。
+    encoder_threads = threads
+    if encoder_threads is None:
+        encoder_threads = 1 if direct_query else min(6, max(2, (os.cpu_count() or 4) // 2))
+    reranker_threads = 2 if threads is None else threads
     return {
-        "encoder": Encoder(MODEL_DIR / "e5", threads=threads),
-        "reranker": Reranker(MODEL_DIR / "rerank", threads=threads, batch_workers=rerank_workers),
+        "encoder": Encoder(directory / "e5", threads=encoder_threads),
+        "reranker": Reranker(directory / "rerank", threads=reranker_threads, batch_workers=rerank_workers, batch_cache=rerank_cache),
     }

@@ -5,7 +5,7 @@ from evidence_harness.core.contracts import HarnessError, get_object, require
 from .http import post_json
 
 
-_ENABLE_GATEWAY_PRE_SEND_RECONNECT = False
+_ENABLE_GATEWAY_PRE_SEND_RECONNECT = True
 
 
 STRING = {"type": "string"}

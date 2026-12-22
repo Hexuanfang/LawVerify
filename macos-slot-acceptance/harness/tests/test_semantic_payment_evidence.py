@@ -176,6 +176,29 @@ class PaymentPlanRelationTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "CONTRADICTED")
         self.assertEqual(result["references"][0]["relation"], "OPPOSE")
 
+    def test_monetary_obligation_plan_is_not_actual_fulfillment(self):
+        for statement, text in (
+            ("采购方已实际付清工程款", "采购方承诺分期履行工程款义务。"),
+            ("买方已经实际支付全部价款", "双方约定由买方分三期履行价款。"),
+            ("承租人已实际支付全部租金", "承租人计划分期履行租金债务。"),
+        ):
+            for relation, coverage in (("OPPOSE", "NONE"), ("SUPPORT", "FULL")):
+                with self.subTest(statement=statement, relation=relation):
+                    result = self.evaluate(statement, text, relation, coverage)
+                    self.assertEqual(result["verdict"], "INDETERMINATE")
+                    self.assertEqual(result["references"][0]["relation"], "CONTEXT")
+
+    def test_plan_and_completed_monetary_obligation_in_same_sentence(self):
+        statement = "买方已实际支付首期设备款"
+        rules = import_module("evidence_harness.skills.harness-verify-evidence.scripts.evidence_rules")
+        for text in ("买方承诺分期履行价款，随后履行了首期付款义务。",
+                     "买方承诺分期履行价款，随后已履行首期付款义务。",
+                     "买方承诺分期履行价款，但截至当日尚未履行付款义务。"):
+            with self.subTest(text=text):
+                source = evidence(text)
+                ref = {"evidence_id": source.evidence_id, "start": 0, "end": len(text), "quote": text}
+                self.assertFalse(rules.payment_arrangement_only(statement, ref, {source.evidence_id: source}))
+
 
 if __name__ == "__main__":
     unittest.main()

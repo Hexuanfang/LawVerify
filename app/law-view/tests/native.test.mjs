@@ -1,6 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial} from '../src/lib/native.js';
+import {fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable} from '../src/lib/native.js';
+
+test('Windows native picker preserves selected file bytes and relative paths and skips unsupported files',async()=>{
+  const calls=[];
+  const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{platform:'Win32'}});
+  globalThis.__TAURI__={core:{invoke:async(command,input)=>{
+    calls.push([command,input]);
+    if(command==='pick_import_files')return [[[1,'起诉状.docx','文件夹/起诉状.docx',3,123],[2,'证据.pdf','文件夹/证据.pdf',2,456],[3,'空文件.txt','文件夹/空文件.txt',0,789],[4,'程序.exe','文件夹/程序.exe',5,789]],true];
+    return input.id===1?new Uint8Array([1,2,3]).buffer:[4,5];
+  }}};
+  try{
+    assert.equal(nativeImportPickerAvailable(),true);
+    const {files,rejected}=await pickImportFiles('.docx,.pdf,.txt');
+    assert.deepEqual(calls,[['pick_import_files',{documentsOnly:false}],['read_import_file',{id:1}],['read_import_file',{id:2}]]);
+    assert.deepEqual(rejected,['空文件.txt','程序.exe']);
+    assert.deepEqual(files.map(file=>[file.name,file.webkitRelativePath,file.size,file.lastModified,file.type]),[
+      ['起诉状.docx','文件夹/起诉状.docx',3,123,'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+      ['证据.pdf','文件夹/证据.pdf',2,456,'application/pdf'],
+    ]);
+    assert.deepEqual([...new Uint8Array(await files[0].arrayBuffer())],[1,2,3]);
+    assert.deepEqual([...new Uint8Array(await files[1].arrayBuffer())],[4,5]);
+    Object.defineProperty(globalThis,'navigator',{configurable:true,value:{platform:'MacIntel'}});
+    assert.equal(nativeImportPickerAvailable(),false);
+  }finally{
+    Object.defineProperty(globalThis,'navigator',originalNavigator);
+    delete globalThis.__TAURI__;
+  }
+});
+
+test('native picker handles cancellation, unexpected directories, multiple files, and changed file size',async()=>{
+  let selection=[[],false],reads=0;
+  globalThis.__TAURI__={core:{invoke:async command=>{
+    if(command==='pick_import_files')return selection;
+    reads++;return [1];
+  }}};
+  try{
+    assert.deepEqual(await pickImportFiles('.pdf'),{files:[],rejected:[]});
+    const entry=[1,'证据.pdf','',2,123];
+    selection=[[entry],true];
+    await assert.rejects(pickImportFiles('.pdf',{allowDirectory:false}),/请选择材料文件/);
+    selection=[[entry,entry],false];
+    await assert.rejects(pickImportFiles('.pdf',{multiple:false}),/请选择一份材料文件/);
+    assert.equal(reads,0);
+    selection=[[entry],false];
+    await assert.rejects(pickImportFiles('.pdf'),/所选文件已发生变化/);
+    assert.equal(reads,1);
+  }finally{delete globalThis.__TAURI__;}
+});
 
 test('pending claim confirmation prevents treating a prior receipt as current',()=>{
   const hash='a'.repeat(64);

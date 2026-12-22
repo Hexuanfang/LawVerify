@@ -1,9 +1,35 @@
 import { isReviewTarget, reviewDisplayMessage } from './harness.js';
 
 export const nativeAvailable = () => typeof globalThis.__TAURI__?.core?.invoke === 'function';
+export const nativeImportPickerAvailable = () => nativeAvailable() && /^Win/i.test(globalThis.navigator?.platform || '');
 
 function invoke(command, input, options) {
   return globalThis.__TAURI__.core.invoke(command, input, options);
+}
+
+// 系统选择器只返回已选文件的授权编号及元数据，原件仍由既有入卷流程保存。
+const importMimeTypes = {
+  docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc:'application/msword',
+  pdf:'application/pdf', xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls:'application/vnd.ms-excel',
+  png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp', gif:'image/gif', bmp:'image/bmp',
+  svg:'image/svg+xml', tif:'image/tiff', tiff:'image/tiff', csv:'text/csv', txt:'text/plain', md:'text/markdown', json:'application/json', log:'text/plain',
+};
+
+export async function pickImportFiles(accept, {multiple=true, allowDirectory=true}={}) {
+  const [entries,directoryChosen] = await invoke('pick_import_files',{documentsOnly:false});
+  if(directoryChosen&&!allowDirectory) throw new Error('请选择材料文件。');
+  if(!multiple&&entries.length>1) throw new Error('请选择一份材料文件。');
+  const extensions=accept.split(','),files=[],rejected=[];
+  for(const [id,name,relativePath,size,lastModified] of entries){
+    const extension=/\.([^.]+)$/.exec(name)?.[1]?.toLowerCase();
+    if(!size||!extensions.includes('.'+extension)){rejected.push(name);continue;}
+    const bytes=new Uint8Array(await invoke('read_import_file',{id}));
+    if(bytes.byteLength!==size) throw new Error('所选文件已发生变化，请重新选择：'+name);
+    const file=new File([bytes],name,{lastModified,type:importMimeTypes[extension]||''});
+    if(relativePath) Object.defineProperty(file,'webkitRelativePath',{value:relativePath});
+    files.push(file);
+  }
+  return {files,rejected};
 }
 
 function result(raw) {

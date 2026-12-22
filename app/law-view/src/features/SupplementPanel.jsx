@@ -4,6 +4,9 @@ import { MaterialTaskProgress } from '../components/TaskProgress.jsx';
 import { formatOf, initialParsed, registerFile, parseImportedMaterial } from '../lib/files.js';
 import { withWord } from '../lib/word.js';
 import { materialText } from '../lib/review.js';
+import { nativeImportPickerAvailable, pickImportFiles } from '../lib/native.js';
+
+const materialAccept='.pdf,.doc,.docx,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff,.xlsx,.xls';
 
 function suggestedPage(material,item){
   const pattern=item.id==='due'?/收票|签收.{0,50}发票|发票.{0,50}(签收|送达|收到)/:item.id==='loss'?/付款|结算|支付|计算|余额/:null;
@@ -28,6 +31,18 @@ export function SupplementPanel({record,item,onCancel,onCommit,editingPending=fa
       if(text.length>12000||text.includes('\u0000'))text='';
     }catch{/* 原件仍可登记，缺少解析内容时保留待办。 */}
     setSelected({file,title:file.name,page:1,detail:text||''});setAdjust(false);setBusy(false);
+  }
+  async function chooseLocalFile(event){
+    if(!nativeImportPickerAvailable())return;
+    event.preventDefault();
+    if(busy)return;
+    setBusy(true);setError('');
+    try{
+      const {files,rejected}=await pickImportFiles(materialAccept,{multiple:false,allowDirectory:false});
+      if(rejected.length)setError('请选择非空且格式受支持的材料文件。');
+      else if(files.length)await chooseFile(files[0]);
+    }catch(issue){setError(issue.message||String(issue));}
+    finally{setBusy(false);}
   }
   function pickExisting(id,page){
     const material=record.materials.find(value=>value.id===id);
@@ -71,7 +86,7 @@ export function SupplementPanel({record,item,onCancel,onCommit,editingPending=fa
     {!selected&&<>
       <div className="file-drop" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();if(!busy)chooseFile(event.dataTransfer.files[0]);}}>
         <Icon name="file" size={27}/><div><b>选择新文件</b><small>{busy?'正在提取原文…':'也可拖放一个材料文件至此'}</small></div><Icon name="right"/>
-        <input ref={input} type="file" accept=".pdf,.doc,.docx,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff,.xlsx,.xls" aria-label="选择新材料文件" disabled={busy} onChange={event=>chooseFile(event.target.files[0])}/>
+        <input ref={input} type="file" accept={materialAccept} aria-label="选择新材料文件" disabled={busy} onClick={chooseLocalFile} onChange={event=>chooseFile(event.target.files[0])}/>
       </div>
       <label className="field">或从案件材料选取<select value="" onChange={event=>pickExisting(event.target.value)}><option value="">选择已有材料</option>{record.materials.filter(row=>row.type==='evidence'&&row.id!==item.supplement?.material&&(row.pages?.length||row.parsedText||Object.values(row.parsedByPage||{}).some(Boolean))).map(row=><option key={row.id} value={row.id}>{row.title}</option>)}</select></label>
     </>}

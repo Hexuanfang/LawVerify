@@ -221,5 +221,7 @@
   "app/retrieval/doclingrag/reuse.py": "366c2f97b533c7eb29cfbe9b39da1965b66dcbb709fa57032ed9163ede6e5368",
   "app/retrieval/doclingrag/source_relevance.py": "ea35015e26959d272ddd477a278a7247c1cc61a76387c4613e720247130f5129",
   "app/retrieval/doclingrag/targets.py": "6287d080ce129a91d31d690918105fbf3352ca9ab520dc6983e1997c9811a657",
-  "app/retrieval/doclingrag/transaction_facts.py": "c1286e904885409afbc1a66f9de918f1c8603b1a9b0751e000f87feb560b0cf0"
+  "app/retrieval/doclingrag/transaction_facts.py": "c1286e904885409afbc1a66f9de918f1c8603b1a9b0751e000f87feb560b0cf0",
+  "app/desktop_backend/workspace.py": "4d2e8212c313bf094b6206ffc23167d2277c6c0bd8bece57b4f9caeac6346eaf",
+  "app/desktop_backend/material_scope.py": "0b23734868dad4526e0776ee16d1f9f05cf4dbe3163abe1343eb8135bd6b20be"
 }

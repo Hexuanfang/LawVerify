@@ -1,0 +1,93 @@
+name: P0 P1 frozen system macOS acceptance
+on:
+  push:
+    branches:
+      - codex/p0-p1-system-freeze-macos-20261222
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Frozen system ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: macos-system-freeze-acceptance
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify exact frozen sources and target architecture
+        run: |
+          python -c "import platform; assert platform.machine()=={'arm64':'arm64','x64':'x86_64'}['${{ matrix.arch }}']; print(platform.platform(),platform.machine())"
+          python -c "import pathlib,json,hashlib; manifest=json.loads(pathlib.Path('source-sha256.json').read_text()); assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==d for p,d in manifest.items()); print('exact source files',len(manifest))"
+      - name: Install locked existing test dependencies
+        run: |
+          python -m pip install --require-hashes -r app/harness/requirements-service.txt
+          python -m pip install --only-binary=:all: numpy==2.5.5
+      - name: Full Harness including evidence, network, legal and recovery guards
+        working-directory: macos-system-freeze-acceptance/app/harness
+        run: |
+          export PYTHONPATH="$PWD:$PWD/.."
+          python -B -X utf8 - <<'PY'
+          import unittest
+          def flatten(suite):
+              for item in suite:
+                  if isinstance(item,unittest.TestSuite):
+                      yield from flatten(item)
+                  else:
+                      yield item
+          tests=list(flatten(unittest.defaultTestLoader.discover('tests')))
+          first=[t for t in tests if t.id().endswith('.test_cli_serves_the_documented_example')]
+          assert len(tests)==400 and len(first)==1
+          result=unittest.TextTestRunner(verbosity=1).run(unittest.TestSuite(first+[t for t in tests if t not in first]))
+          assert result.testsRun==400 and result.wasSuccessful()
+          PY
+      - name: P1 preparation concurrency and exact gateway transport
+        run: |
+          export PYTHONPATH="$PWD/app:$PWD/app/harness:$PWD/app/retrieval:$PWD/app/document_review/tests:$PWD/app/harness/tests"
+          python -B -X utf8 -m unittest -v test_gateway_network test_single_slot_network test_claim_preparation_overlap test_ordinary_retrieval_overlap test_statute_resource_reuse
+      - name: Direct structured query recovery
+        working-directory: macos-system-freeze-acceptance/app/retrieval
+        run: python -B -X utf8 -m unittest discover -s tests -p test_direct_query_threads.py -v
+      - name: Compile release Python source and verify activated default flags
+        run: |
+          python -I -B scripts/desktop/compile-python-release.py app packaged-python --harness-python "$(command -v python)"
+          python -I -B - <<'PY'
+          import sys,pathlib
+          p=pathlib.Path('packaged-python').resolve()
+          sys.path[:0]=[str(p),str(p/'harness')]
+          from document_review import association,claim_preparation,paragraph_marker
+          from evidence_harness.adapters import qwen
+          from evidence_harness.legal import legal_mcp
+          checks=[(association,'_ENABLE_ORDINARY_RETRIEVAL_OVERLAP'),(claim_preparation,'_ENABLE_INDEPENDENT_CLAIM_OVERLAP'),(paragraph_marker,'_ENABLE_GATEWAY_PRE_SEND_RECONNECT'),(qwen,'_ENABLE_GATEWAY_PRE_SEND_RECONNECT'),(legal_mcp,'_ENABLE_STATUTE_RESOURCE_REUSE')]
+          assert all(module.__file__.endswith('.pyc') and getattr(module,flag) is True for module,flag in checks)
+          print('5 default-activated compiled flags verified')
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Frontend full module tests and production build
+        working-directory: macos-system-freeze-acceptance/app/law-view
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Native macOS locked tests and release build
+        working-directory: macos-system-freeze-acceptance/app/src-tauri
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked
+          cargo +stable build --release --locked --features tauri/custom-protocol
+          file target/release/lawverify-desktop

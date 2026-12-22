@@ -1,0 +1,111 @@
+.model-preparation {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  overflow: auto;
+  padding: clamp(16px, 5vw, 48px);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.model-preparation-panel {
+  width: min(100%, 500px);
+  margin: auto;
+  padding: clamp(22px, 5vw, 36px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.model-preparation h1 {
+  margin: 28px 0 10px;
+  color: var(--deep);
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.model-preparation-description {
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.model-preparation-progress {
+  margin-top: 30px;
+}
+
+.model-preparation-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--deep);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-preparation-stage {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.model-preparation-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--brand-line);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: model-preparation-spin .9s linear infinite;
+}
+
+@keyframes model-preparation-spin {
+  to { transform: rotate(360deg); }
+}
+
+.model-preparation progress {
+  height: 8px;
+  accent-color: var(--brand);
+}
+
+.model-preparation progress::-webkit-progress-value {
+  transition: width .2s ease-out;
+}
+
+.model-preparation progress:indeterminate {
+  background: linear-gradient(90deg, var(--line) 0 30%, var(--brand) 50%, var(--line) 70%);
+  background-size: 200% 100%;
+  animation: task-progress-motion 1.5s linear infinite;
+}
+
+.model-preparation-bytes {
+  margin-top: 8px;
+  color: var(--muted);
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-preparation-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 24px 0 20px;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.model-preparation-error .icon { flex: none; margin-top: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .model-preparation-spinner,
+  .model-preparation progress:indeterminate { animation: none; }
+  .model-preparation progress::-webkit-progress-value { transition: none; }
+}

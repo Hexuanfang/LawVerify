@@ -1,0 +1,67 @@
+.chat-parsed-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 19px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.7;
+  background: white;
+}
+.chat-parsed-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0;
+}
+.chat-parsed-right { flex-direction: row-reverse; }
+.chat-parsed-avatars { display: grid; gap: 5px; flex: 0 0 auto; }
+.chat-parsed-avatars:empty { display: none; }
+.chat-avatar-source {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  min-height: 44px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: white;
+}
+.chat-avatar-source canvas { display: block; max-width: 100%; max-height: 64px; width: auto; height: auto; }
+.chat-avatar-fallback { padding: 3px; font-size: 11px; color: var(--muted); }
+.chat-parsed-message-text {
+  display: grid;
+  min-width: 0;
+  max-width: 78%;
+  gap: 2px;
+  padding: 6px 9px;
+  background: #f3f6fb;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.chat-parsed-right .chat-parsed-message-text { background: #e7effc; }
+.chat-parsed-region {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 4px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 3px;
+}
+.chat-parsed-context { margin: 9px 0; text-align: center; color: var(--muted); }
+.chat-parsed-context .chat-parsed-region { display: inline-block; width: auto; text-align: center; }
+.chat-avatar-source:hover,.chat-parsed-region:hover { background: #deebff; }
+.chat-avatar-source[data-selected],.chat-parsed-region[data-selected] { outline: 2px solid var(--brand); outline-offset: 1px; }
+.chat-avatar-source:focus-visible,.chat-parsed-region:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.chat-preview-mode { white-space: nowrap; }
+@media (max-width: 720px) {
+  .material-parsed.material-parsed-chat { flex: 0 0 440px; min-height: 440px; }
+  .material-parsed-chat .parsed-tabs { height: 100%; }
+  .chat-parsed-preview { padding: 14px; }
+  .chat-avatar-source { width: 56px; }
+  .chat-parsed-message-text { max-width: calc(100% - 66px); }
+}

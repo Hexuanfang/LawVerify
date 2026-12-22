@@ -1,0 +1,326 @@
+// 只消费本地 document_review 回执，保留实际核验范围、证据原文与服务端限制。
+const stateLabel={COMPLETE:'已执行',REVIEW_REQUIRED:'需复核',INCOMPLETE:'未完成',INVALID_INPUT:'输入无效',INVALID:'无效',PARTIAL:'部分完成',NOT_REQUESTED:'未执行专项',NOT_CONFIGURED:'未配置',SOURCE_LINKED:'已定位',SUPPORTED:'支持',CONTRADICTED:'存在矛盾'};
+const label=value=>businessLabel(value,'未返回');
+const array=value=>Array.isArray(value)?value:[];
+const incompleteResult=result=>['INCOMPLETE','INVALID_INPUT'].includes(result?.conclusion?.status);
+const executionLabels={TIMEOUT:'模型调用超时',DOCUMENT_REVIEW_DEADLINE:'整篇核验时限耗尽',HARNESS_UNAVAILABLE:'智能深度核验请求失败',
+  DOCUMENT_REVIEW_INTERRUPTED:'核验中断',INVALID_SPLIT:'事实拆解校验失败',MODEL_TRANSFER_NOT_ALLOWED:'未获在线模型授权',
+  MCP_EGRESS_NOT_AUTHORIZED:'未获法源查询授权',SOURCE_UNAVAILABLE:'法源暂不可用'};
+
+const businessLabels={...stateLabel,...executionLabels,
+  'E-SUBJ':'主体','E-CLAIM':'诉讼请求','E-REQUEST':'诉讼请求','E-FACT':'事实陈述','E-CALC':'金额与计算','E-EVID':'证据提及','E-PURP':'证明目的','E-LAW':'法律依据','E-LEGAL':'法律依据','E-CASE':'案例提及','E-FOCUS':'争点','E-PROC':'程序事项','E-CROSS':'专项文书对照','E-ERR':'原审判项及请求',
+  DOCUMENT:'文书原文',CASE_EVIDENCE:'案内证据',PROCEDURE_SOURCE:'程序文书',STATUTE:'法条',PRECEDENT:'类案',
+  VERIFIED:'已复核',UNRESOLVED:'待复核',UNAVAILABLE:'暂不可用',MISSING_EVIDENCE:'缺少证据',PENDING:'待核验',UNKNOWN:'待确认',NOT_SUPPORTED:'依据不足',BOUND:'已确认',NOT_APPLICABLE:'不适用',ALL_CHECKED_SUPPORTED:'系统核验支持',NO_VERIFIABLE_CONTENT:'无可核验事项',
+  PLAINTIFF:'原告',DEFENDANT:'被告',APPLICANT:'申请人',RESPONDENT:'被申请人',APPELLANT:'上诉人',APPELLEE:'被上诉人',OTHER:'其他',
+  DEPENDENCY_NOT_RESOLVED:'关联主张尚未核实。',REQUIRED_SOURCE_OR_DEPENDENCY_UNRESOLVED:'必要依据或关联主张尚未核实。',
+  RATE_LIMITED:'法源服务暂时受限，请稍后重试。',VERSION_CONFLICT:'案卷版本已变化，请重新打开已保存的最新版本。',
+  amount:'金额',date:'日期',subject:'主体',counterparty:'相对方',identifier:'交易或合同编号',currency:'币种',matter:'事实事项',case_number:'案号',rate:'利率',
+  SUPPORTS:'支持关系',CONTRADICTS:'存在矛盾',CONFLICTS_WITH:'存在矛盾',DEPENDS_ON:'事实或法律前提',QUALIFIES:'条件关系',DUPLICATE:'重复主张',SAME_EVENT:'同一事件',
+  RESPONDS_TO:'回应关系',REFERS_TO:'引用关系',CALC_INPUT:'计算依据',ALTERNATIVE_TO:'备位请求',REQUIRES:'必要前提',
+  RESPONSE:'抗辩与回应',EVIDENCE:'证据与证明目的',REQUEST:'诉讼请求',SUBJECT:'主体信息',ISSUE:'争议焦点',PRIOR_ERROR:'原审裁判事项',
+  PRESENT:'已识别',ABSENT:'暂未识别',UNCERTAIN:'待确认',RECORDED:'已记录',CANDIDATE:'待确认候选'};
+
+// 仅用于展示业务枚举和系统诊断信息，不改变案卷原文或核验回执。
+export function businessLabel(value,fallback='待核实'){
+  if(typeof value!=='string'||!value.trim())return fallback;
+  if(Object.hasOwn(businessLabels,value))return businessLabels[value];
+  if(/^[A-Z][A-Z0-9_-]+$|^[a-z][a-z0-9]*_[a-z0-9_]+$|^(?:check|claim|source|block|fragment|region|rule|case|doc|material|fact|issue|group|rel)[-_:][a-z0-9_:-]+$/.test(value)||/^[a-f0-9]{16,}$|^[a-f0-9]{8}(?:-[a-f0-9]+){4}$/i.test(value))return fallback;
+  return value;
+}
+
+export function reviewDisplayMessage(message){
+  if(typeof message!=='string')return message;
+  if(Object.hasOwn(businessLabels,message))return businessLabels[message];
+  if(/^[A-Z][A-Z0-9_-]+$/.test(message))return '当前核验尚未完成，请查看待核事项或重试。';
+  return message
+    .replaceAll('本机 Harness Python 不可用。','本机智能深度核验服务不可用。')
+    .replaceAll('Harness 案卷上限','智能深度核验案卷上限')
+    .replaceAll('Harness 快照正文','智能深度核验快照正文')
+    .replaceAll('Harness 请求失败','智能深度核验请求失败')
+    .replaceAll('Harness 核验未完成，请确认缺口。','智能深度核验未完成，请确认缺口。');
+}
+
+function executionProblems(result){
+  if(!incompleteResult(result))return [];
+  const codes=[result.error,...array(result.evidence?.issues).map(issue=>issue.code),
+    ...array(result.legal_references?.issues).map(issue=>issue.code),
+    ...array(result.legal_references?.items).filter(row=>row.status==='INCOMPLETE'||row.verification?.source_status==='SOURCE_UNAVAILABLE')
+      .map(row=>row.verification?.source_status||row.reason)].filter(Boolean);
+  return [...new Set(codes.map(code=>businessLabel(code,'核验服务未返回有效结果')))];
+}
+
+export function canResumeReview(record,document){
+  const receipt=record.harnessReceipts?.[document?.id];
+  const hash=document?.workingFile?.hash||document?.workingFileId||document?.file?.hash||document?.sha256;
+  return Boolean(receipt?.historyRunId&&hash&&receipt.document?.sha256===hash&&
+    record.items.some(item=>item.docId===document.id&&incompleteResult(item.harnessResult)));
+}
+
+export function isReviewTarget(document){
+  return document?.reviewContext?.confirmed!==true||!['historical','opponent'].includes(document.reviewContext.caseDetails?.documentPurpose);
+}
+
+export function claimDecisionCurrent(receipt,claim){
+  const decision=receipt?.claimDecisions?.[claim.check_id];
+  return Boolean(decision&&decision.decision==='CONFIRMED'&&decision.runId===receipt.historyRunId&&decision.claimBinding===claim.binding&&decision.decisionId);
+}
+
+export function claimReviewReady(record,documentId){
+  if(record.documents?.find(doc=>doc.id===documentId)?.reviewContext?.claimConfirmationPending===true)return false;
+  const receipt=record.harnessReceipts?.[documentId],review=receipt?.claimReview;
+  const ledger=record.documents?.find(doc=>doc.id===documentId)?.claimEdits;
+  if(ledger&&(review?.binding?.edit_revision!==ledger.revision||review.binding?.edit_digest!==ledger.digest))return false;
+  if(!review)return true;
+  return review.schema_version===1&&review.status==='COMPLETE'&&receipt.coverage?.status==='COMPLETE'&&review.binding?.document_version===receipt.document?.sha256&&
+    review.binding?.index_generation===receipt.scope?.index_generation&&Array.isArray(review.checks)&&
+    review.checks.every(claim=>claim.status==='SUPPORTED'&&claimDecisionCurrent(receipt,claim)&&
+      record.items.some(item=>item.docId===documentId&&item.fragmentId===claim.fragment_id&&array(claim.anchors).some(anchor=>item.text.includes(anchor.quote))));
+}
+
+export function claimReviewFragmentReady(record,item){
+  if(record.documents?.find(doc=>doc.id===item?.docId)?.reviewContext?.claimConfirmationPending===true)return false;
+  const receipt=record.harnessReceipts?.[item?.docId];
+  const ledger=record.documents?.find(doc=>doc.id===item?.docId)?.claimEdits;
+  if(ledger&&(receipt?.claimReview?.binding?.edit_revision!==ledger.revision||receipt?.claimReview?.binding?.edit_digest!==ledger.digest))return false;
+  return array(receipt?.claimReview?.checks).filter(claim=>claim.fragment_id===item.fragmentId)
+    .every(claim=>claim.status==='SUPPORTED'&&claimDecisionCurrent(receipt,claim));
+}
+
+export function recordClaimDecision(record,documentId,claim,decision){
+  const receipt=record.harnessReceipts?.[documentId];
+  const ledger=record.documents?.find(doc=>doc.id===documentId)?.claimEdits;
+  if(ledger&&(receipt?.claimReview?.binding?.edit_revision!==ledger.revision||receipt?.claimReview?.binding?.edit_digest!==ledger.digest))throw new Error('主张编辑版本已变化，请重新核验。');
+  if(!receipt?.claimReview||decision.run_id!==receipt.historyRunId||decision.checkId!==claim.check_id||
+    decision.claimBinding!==claim.binding||decision.targetType!=='CLAIM'||!decision.decision_id)throw new Error('人工复核回执与当前主张不符。');
+  const claimDecisions={...receipt.claimDecisions,[claim.check_id]:{decisionId:decision.decision_id,runId:decision.run_id,
+    claimBinding:decision.claimBinding,decision:decision.decision,reason:decision.reason}};
+  return {...record,harnessReceipts:{...record.harnessReceipts,[documentId]:{...receipt,claimDecisions}}};
+}
+
+export function claimReviewNote(record,item){
+  const receipt=record.harnessReceipts?.[item.docId];
+  return array(receipt?.claimReview?.checks).filter(claim=>claim.fragment_id===item.fragmentId).map(claim=>{
+    const decision=receipt.claimDecisions?.[claim.check_id];
+    const state=claim.status==='SUPPORTED'?'证据支持':claim.status==='CONTRADICTED'?'存在冲突':claim.status==='MISSING_EVIDENCE'?'缺少证据':'待核';
+    return `独立主张 ${claim.statement} · ${state} · ${claimDecisionCurrent(receipt,claim)?'律师已确认 '+decision.reason:'待复核'}`;
+  }).join('；');
+}
+
+export function reviewCaseCause(record){
+  const values=[...new Set(record.documents.filter(doc=>isReviewTarget(doc)&&doc.reviewContext?.confirmed).map(doc=>doc.reviewContext.case?.type).filter(value=>value&&value!=='待识别'))];
+  return values.length===1?values[0]:record.type;
+}
+
+export function pendingReviewDocuments(record){
+  return record.documents.filter(isReviewTarget).filter(document=>{
+    const hash=document.workingFile?.hash||document.workingFileId||document.file?.hash||document.sha256;
+    const receipt=record.harnessReceipts?.[document.id];
+    return document.phase==='awaiting'||!hash||receipt?.document?.sha256!==hash||!record.items.some(item=>item.docId===document.id)||
+      Boolean(document.claimEdits&&(receipt?.claimReview?.binding?.edit_revision!==document.claimEdits.revision||receipt.claimReview?.binding?.edit_digest!==document.claimEdits.digest));
+  });
+}
+
+export function needsRevisionReview(record,document){
+  const receipt=record.harnessReceipts?.[document?.id];
+  if(document?.claimEdits&&(receipt?.claimReview?.binding?.edit_revision!==document.claimEdits.revision||receipt?.claimReview?.binding?.edit_digest!==document.claimEdits.digest))return true;
+  const hash=document?.workingFile?.hash||document?.workingFileId;
+  const invalidated=document?.phase==='awaiting'&&record.items.some(item=>item.docId===document.id&&item.status==='pending'&&item.harnessResult===null);
+  return Boolean(hash&&(invalidated||receipt?.document?.sha256&&receipt.document.sha256!==hash));
+}
+
+export function revisionReviewRequestMatches(request,record,online,inputKey){
+  const document=record.documents.find(row=>row.id===request?.documentId);
+  return Boolean(request&&document&&record.id===request.caseId&&request.online===online&&typeof inputKey==='string'&&request.inputKey===inputKey&&
+    (document.workingFile?.hash||document.workingFileId)===request.hash&&needsRevisionReview(record,document));
+}
+
+export function revisedReviewItem(item){
+  return {...item,status:'pending',refs:[],marks:{},confirmedRefs:[],level:null,harnessResult:null,coverage:[],
+    reason:'正文已修订，等待重新核验。'};
+}
+
+const sameValue=(left,right)=>JSON.stringify(left)===JSON.stringify(right);
+
+export function rebindRevisionContext(document,previous,result,changes){
+  const context=document.reviewContext,old=previous?.document?.upstream,current=result?.document?.upstream;
+  if(!context?.confirmed||!old||!current?.sourceKey||context.sourceKey!==old.sourceKey||context.sourceKey===current.sourceKey||
+     !previous.indexGeneration||previous.indexGeneration!==result.indexGeneration)return null;
+  const independent=Boolean(old.decomposition&&current.decomposition);
+  const specialtySelected=Object.values(context.specialties||{}).some(row=>row.approved||row.requested);
+  const stableFields=['documentType','suggestedStage','stage','suggestedCase','materials','caseNumbers','procedureSources','caseDetailsCandidates','suggestedTemplate',
+    ...(!independent||specialtySelected?['specialtyCandidates']:[])];
+  if(stableFields.some(key=>!sameValue(old[key],current[key])))return null;
+  if(context.eventDate&&!sameValue(old.dates,current.dates))return null;
+  // 法源标识发生变化时，由核验信息页重新确认查询许可。
+  const numeral='[零〇一二三四五六七八九十百千万两0-9０-９]+';
+  const article=`第${numeral}条(?:之${numeral})?(?:[ \\t]*第${numeral}款)?(?:[ \\t]*第${numeral}项)?`;
+  const referencePattern=new RegExp(['《[^》\\n]+》','民法典|民事诉讼法|仲裁法|劳动合同法|合同法|著作权法|民法分则',article,
+    '指导(?:性)?案例\\s*第?[0-9０-９]+\\s*号','[（(][0-9０-９]{4}[）)][^\\s，。；：、()（）《》“”]{1,40}?[0-9０-９]号'].join('|'),'gu');
+  const referenceSigns=text=>text.match(referencePattern)||[];
+  if(changes.some(({before,after})=>!sameValue(referenceSigns(before),referenceSigns(after))))return null;
+  const checks=Object.entries(context.checks||{}).filter(([,check])=>check.approved===true);
+  const rebound={...context.checks};
+  const relativeAnchors=anchors=>anchors.map(anchor=>[anchor.start-anchors[0].start,anchor.end-anchors[0].start,anchor.quote]);
+  for(const [id,check] of checks){
+    const prior=array(old.checks).find(row=>row.candidate_id===id);
+    const next=array(current.checks).find(row=>row.candidate_id===id);
+    if(independent&&prior?.claim){
+      if(specialtySelected||check.claimBinding!==prior.claim.binding||!sameValue(check.anchors,prior.anchors))return null;
+      delete rebound[id];
+      const matches=array(current.checks).filter(row=>row.claim&&row.fragment_id===prior.fragment_id&&row.statement===prior.statement&&
+        !prior.claim.group_ids?.length&&!row.claim.group_ids?.length&&['element_type','speaker','polarity','modality'].every(key=>row.claim[key]===prior.claim[key])&&
+        sameValue(relativeAnchors(row.anchors),relativeAnchors(prior.anchors))&&sameValue(row.sources,prior.sources));
+      if(matches.length===1){const match=matches[0];rebound[match.candidate_id]={...check,anchors:match.anchors,claimBinding:match.claim.binding};}
+      continue;
+    }
+    if(!prior||!next||!sameValue(check.anchors,next.anchors)||!sameValue(prior,next))return null;
+  }
+  return {...context,sourceKey:current.sourceKey,...(independent?{checks:rebound}:{})};
+}
+
+export function reviewReceiptMessage(receipt,{resuming=false}={}){
+  const reused=array(receipt.reuse?.reused_fragment_ids).length;
+  const rerun=receipt.reuse?.rerun_fragment_ids;
+  const selection=receipt.reuse?.claimSelection;
+  const scopeMessage=selection?`指定 ${selection.requested_check_ids.length} 项主张，实际收到 ${array(selection.executed_fragment_ids).length} 个重核片段回执，${array(selection.pending_fragment_ids).length} 个未返回。`:'';
+  const reuseMessage=scopeMessage+(reused?`已复用 ${reused} 项。`:resuming?'本轮未复用历史片段。':'')+
+    (resuming&&Array.isArray(rerun)?`本轮${receipt.summary?.complete?'':'需'}重核 ${rerun.length} 项。`:'');
+  const conflicts=array(receipt.case_review?.conflicts).length;
+  const impactMessage=conflicts?`全案发现 ${conflicts} 项冲突。`:'';
+  if(receipt.summary?.complete)return `核验已完成，${reuseMessage}${impactMessage}请逐项复核。`;
+  const items=array(receipt.items),missing=items.filter(row=>incompleteResult(row.result));
+  const reasons=new Map();
+  for(const row of missing)for(const reason of executionProblems(row.result))reasons.set(reason,(reasons.get(reason)||0)+1);
+  const detail=[...reasons].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([reason,count])=>`${reason} ${count} 项`).join('、');
+  return `本轮 ${items.length} 项，${missing.length} 项未完成。${reuseMessage}${impactMessage}${detail?detail+'。':''}已保存回执，可继续核验。`;
+}
+
+function identifyMaterial(record,reference){
+  const identity=reference.document_id??reference.documentId??reference.material_id;
+  const name=reference.path??reference.title??reference.name??reference.locator?.title;
+  const matches=record.materials.filter(source=>identity&&(source.id===identity||source.documentId===identity));
+  if(matches.length===1)return matches[0].id;
+  const named=record.materials.filter(source=>name&&(source.path===name||source.name===name||source.title===name||name.split(/[\\/]/).at(-1)===source.name));
+  return named.length===1?named[0].id:null;
+}
+
+function sourcesFor(result,record,candidates=[]){
+  const refs=[],seen=new Set();
+  function add(ref,kind,reason){
+    const source=ref.verification?.source||ref;
+    const locator=source.locator||ref.locator||{};
+    const location=locator.location||{};
+    const quote=source.quote||source.text||ref.quote||'';
+    const title=ref.identity?.name||ref.identity?.public_case_label||source.title||source.path||source.document_id||ref.title||'未匹配材料';
+    const material=identifyMaterial(record,source)||identifyMaterial(record,ref);
+    const page=Number(locator.page||locator.page_start||locator.pages?.[0]||location.pages?.[0]||source.page||1);
+    const position=location.position||(typeof locator.location==='string'?locator.location:null)||locator.text||source.location||ref.identity?.provision||'回执出处';
+    const key=JSON.stringify([kind,material||title,page,position,quote]);
+    if(seen.has(key))return;seen.add(key);
+    refs.push({id:ref.citation_id||`${kind}-${refs.length+1}`,kind,material,title,page:Number.isFinite(page)&&page>0?page:1,position:String(position),quote:String(quote),reason:[reason||ref.reason,!quote&&ref.anchor?.quote?'文书所引内容：'+ref.anchor.quote:''].filter(Boolean).join(' · '),risk:ref.relation?ref.relation!=='SUPPORT':ref.status==='CANDIDATE_ONLY'||kind!=='evidence'&&ref.status!=='SOURCE_LINKED',source:ref});
+  }
+  for(const claim of array(result.evidence?.claims))for(const ref of array(claim.references))add(ref,'evidence',claim.reason);
+  for(const check of array(result.review?.checks))for(const source of array(check.sources))for(const ref of array(source.references))add(ref,'evidence',source.reason||check.reason||source.verdict);
+  for(const ref of array(result.legal_references?.items))add(ref,ref.kind==='case'?'case':'law',label(ref.verification?.source_status||ref.status));
+  for(const ref of candidates)add({...ref,status:'CANDIDATE_ONLY'},'evidence','首轮召回候选，需核对原文。');
+  return refs;
+}
+
+function coverageFor(item,caseReview){
+  const result=item.harnessResult||{},coverage=result.review?.coverage||{},claims=array(result.evidence?.claims),explicit=array(result.legal_references?.items);
+  const facts=coverage.facts?.status||result.evidence?.summary?.status||result.evidence?.run_status;
+  const conflicts=array(caseReview?.conflicts),calculations=array(caseReview?.calculations);
+  const procedural=result.review?.first_instance||result.review?.appeal_comparison||result.review?.arbitration;
+  return [
+    ['事实与证据',label(facts),`${claims.length} 项事实核对`],
+    ['跨材料一致性',label(procedural?.status||caseReview?.status),procedural?`${array(procedural.checks).length} 项专项文书对照`:`${conflicts.length} 项全案冲突`],
+    ['期限复算',label(calculations.find(row=>/deadline|期限/i.test(JSON.stringify(row)))?.status||'NOT_REQUESTED'),'以实际回执中的专项计算为准'],
+    ['金额复算',label(calculations.find(row=>['sale_balance','loan_balance','loan_interest'].includes(row.kind)||/amount|interest|金额|利息/i.test(JSON.stringify(row)))?.status||'NOT_REQUESTED'),'以实际回执中的专项计算为准'],
+    ['法条引证与适用',label(coverage.statutes?.status||result.legal_references?.status),`${explicit.filter(ref=>ref.kind!=='case').length} 处明确法条引证`],
+    ['要件涵摄与攻防',label(coverage.reasoning?.status||'NOT_REQUESTED'),'当前片段要件专项'],
+    ['明确案例引证',label(coverage.cases?.explicit_reference_status||'NOT_REQUESTED'),`${explicit.filter(ref=>ref.kind==='case').length} 处明确案例引证`],
+    ['争点类案比较',label(coverage.cases?.status||'NOT_REQUESTED'),'独立类案比较执行状态'],
+  ];
+}
+
+function relatedCaseFindings(report,checkIds,fragmentId){
+  const matches=ids=>array(ids).some(id=>checkIds.has(id));
+  const events=array(report?.events).filter(row=>matches(row.check_ids));
+  const eventIds=new Set(events.map(row=>row.event_id));
+  const conflicts=array(report?.conflicts).filter(row=>matches(row.check_ids)||eventIds.has(row.event_id)||
+    array(row.event_ids).some(id=>eventIds.has(id)));
+  const calculations=array(report?.calculations).filter(row=>checkIds.has(row.target_check_id)||matches(row.check_ids));
+  const issues=array(report?.issues).filter(row=>matches(row.check_ids));
+  const facts=array(report?.facts).filter(row=>checkIds.has(row.check_id));
+  const limitations=array(report?.limitations).filter(row=>checkIds.has(row.check_id)||row.fragment_id===fragmentId||array(row.fragment_ids).includes(fragmentId));
+  return {events,conflicts,calculations,issues,facts,limitations};
+}
+
+function unchangedCaseFindings(previous,current,result,fragmentId){
+  if(!previous||!current||current.status==='INVALID')return false;
+  const checkIds=new Set(array(result.review?.checks).map(row=>row.check_id).filter(Boolean));
+  const findings=relatedCaseFindings(current,checkIds,fragmentId);
+  return !findings.conflicts.length&&!findings.limitations.length&&findings.events.every(row=>row.status==='VERIFIED')&&
+    findings.facts.every(row=>row.status==='VERIFIED')&&findings.issues.every(row=>row.status==='COMPLETE')&&
+    findings.calculations.every(row=>row.status==='SUPPORTED')&&sameValue(relatedCaseFindings(previous,checkIds,fragmentId),findings);
+}
+
+export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inheritAudits=false}={}){
+  if(!Array.isArray(receipt?.items)||!receipt.items.length)throw new Error('请选择 document_review 生成的 final.json 核验回执。');
+  const document=record.documents?.find(row=>row.id===documentId);
+  const hash=expectedHash||document?.sha256;
+  if(hash&&receipt.document?.sha256!==hash)throw new Error('核验回执与当前待核文书的 SHA-256 不一致，请选择正确的核验结果。');
+  const claimReview=receipt.claim_review;
+  if((document?.claimEdits||claimReview?.binding?.edit_digest)&&(claimReview?.binding?.edit_revision!==document?.claimEdits?.revision||claimReview?.binding?.edit_digest!==document?.claimEdits?.digest))
+    throw new Error('核验回执未绑定当前人工主张编辑，请重新准备并核验。');
+  if(claimReview&&(claimReview.schema_version!==1||claimReview.binding?.document_version!==receipt.document?.sha256||
+    claimReview.binding?.index_generation!==receipt.scope?.index_generation||!Array.isArray(claimReview.checks)||
+    new Set(claimReview.checks.map(row=>row.check_id)).size!==claimReview.checks.length||
+    claimReview.checks.some(row=>!row.check_id||typeof row.binding!=='string'||!Array.isArray(row.anchors)||!Array.isArray(row.source_results))))
+    throw new Error('主张级核验回执的身份或结构无效。');
+  const ids=new Set();
+  let nextReviewNumber=document?.nextReviewNumber;
+  const rows=receipt.items.map((row,index)=>{
+    const result=row.result||{},fragment=String(row.fragment_id||`fragment-${index}`),text=String(row.text||'').trim();
+    if(!text||!result.conclusion?.status)throw new Error(`第 ${index+1} 项缺少正文或核验结论。`);
+    if(ids.has(fragment))throw new Error('核验回执存在重复主张标识。');ids.add(fragment);
+    const claims=array(result.evidence?.claims),incomplete=incompleteResult(result);
+    const reasons=[...executionProblems(result),...claims.flatMap(claim=>[claim.reason,...array(claim.missing).map(value=>typeof value==='string'?value:(value.reason||value.statement||''))])].filter(Boolean);
+    const position=row.position;
+    const itemId=`${documentId}:${fragment}`;
+    const previous=record.items.find(item=>item.id===itemId&&item.text===text);
+    const reviewNumber=nextReviewNumber!=null?(previous?.reviewNumber||nextReviewNumber++):undefined;
+    const item={id:itemId,fragmentId:fragment,docId:documentId,title:claims[0]?.statement||`第 ${index+1} 项核验`,section:position?.heading||'文书核验项',text,originalText:previous?.originalText||text,status:incomplete?'missing':'review',refs:sourcesFor(result,record,array(receipt.initial_candidates?.[fragment])),reason:reasons.join('；')||(incomplete?'智能深度核验未完成，请确认缺口。':label(result.conclusion.status)),harnessResult:result,locator:position,...(reviewNumber?{reviewNumber}:{}),...(previous?.note?{note:previous.note}:{})};
+    const reuseReason=receipt.reuse?.reasons?.[fragment];
+    const refIdentity=ref=>[ref.id,ref.kind,ref.material,ref.title,ref.page,ref.position,ref.quote,ref.risk];
+    const historical=previous?.harnessResult?.run_id&&previous.harnessResult.run_id===result.run_id&&
+      receipt.reuse?.source_run_id===record.harnessReceipts?.[documentId]?.historyRunId;
+    const closedReuse=historical&&reuseReason==='CURRENT_CLOSED_DEPENDENCIES_AND_REFERENCES_MATCH';
+    const resumed=historical&&reuseReason==='SAME_INPUT_COMPLETED_FRAGMENT'||closedReuse&&
+      sameValue(array(previous.refs).map(refIdentity),item.refs.map(refIdentity))&&
+      unchangedCaseFindings(record.harnessReceipts?.[documentId]?.caseReview,receipt.case_review,result,fragment);
+    if(closedReuse&&!resumed)item.reason='本轮关联依据或全案核验结果已变化，请重新确认。';
+    const updated=resumed?{...previous,...item,status:previous.status,reason:previous.reason||item.reason}:item;
+    return {...updated,coverage:coverageFor(updated,receipt.case_review)};
+  });
+  const allItems=record.items.filter(item=>item.docId!==documentId).concat(rows);
+  const coverage=rows[0].coverage.map(([name],index)=>{
+    const states=allItems.filter(item=>item.coverage).map(item=>item.coverage[index]?.[1]).filter(Boolean);
+    const counts=states.reduce((summary,status)=>({...summary,[status]:(summary[status]||0)+1}),{});
+    return [name,Object.entries(counts).map(([status,count])=>`${count} 项${status}`).join(' · ')];
+  });
+  const priorReceipt=record.harnessReceipts?.[documentId];
+  const claimDecisions=claimReview&&receipt.history_run_id===priorReceipt?.historyRunId&&sameValue(claimReview,priorReceipt?.claimReview)?{...priorReceipt.claimDecisions}:{};
+  for(const decision of inheritAudits?array(receipt.inherited_claim_decisions):[]){
+    const claim=claimReview?.checks.find(row=>row.check_id===decision.checkId);
+    if(claim?.status==='SUPPORTED'&&claim.binding===decision.claimBinding&&decision.run_id===receipt.history_run_id&&decision.decision==='CONFIRMED'&&decision.targetType==='CLAIM'&&decision.decision_id&&decision.inheritedFrom){
+      claimDecisions[claim.check_id]={decisionId:decision.decision_id,runId:decision.run_id,claimBinding:decision.claimBinding,decision:decision.decision,reason:decision.reason};
+    }
+  }
+  const summary={document:receipt.document,scope:receipt.scope,snapshot:receipt.snapshot,coverage:receipt.coverage,caseReview:receipt.case_review,reviewPlan:receipt.review_plan,specialtyConfiguration:receipt.specialty_configuration||[],limitations:receipt.limitations||[],historyRunId:receipt.history_run_id,
+    ...(receipt.reuse?.claimSelection?{reuse:receipt.reuse}:{}),
+    ...(claimReview?{claimReview,claimDecisions}:{})};
+  return {...record,items:allItems,...(record.documents?{documents:record.documents.map(doc=>doc.id===documentId?{
+    ...doc,...(nextReviewNumber!=null?{nextReviewNumber}:{}),phase:receipt.summary?.complete===false?'awaiting':'complete',evidenceScopeStale:false,
+  }:doc)}:{}),harnessCoverage:coverage,harnessReceipts:{...record.harnessReceipts,[documentId]:summary}};
+}

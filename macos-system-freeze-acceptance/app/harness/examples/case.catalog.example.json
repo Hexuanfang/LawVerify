@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "case_id": "synthetic-payment",
+  "documents": [
+    {"document_id": "bank-001", "document_version": "v1", "path": "银行回单.txt"},
+    {"document_id": "ledger-001", "document_version": "v1", "path": "合同对账单.txt"}
+  ],
+  "initial_evidence": [
+    {
+      "evidence_id": "receipt-1",
+      "document_id": "bank-001",
+      "document_version": "v1",
+      "locator": {"line_start": 1, "line_end": 1},
+      "text": "银行回单记载：甲于5月10日向乙支付50万元。"
+    }
+  ]
+}

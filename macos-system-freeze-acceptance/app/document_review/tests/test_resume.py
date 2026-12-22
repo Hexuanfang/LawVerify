@@ -1,0 +1,126 @@
+import copy
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from document_review.association import get_json
+from document_review.coverage import validate_anchors
+from document_review.run_local import prepare, verify
+from document_review.incremental import fragment_dependencies, plan_resume
+from document_review.review import desktop_document_timeout, finish, make_receipt, review_batches
+from document_review.review_plan import build_mapping
+from evidence_harness.verification.case_review import fingerprint
+from test_case_review import CaseFixture
+from test_review_plan import unused_search
+from test_screening import TOKEN
+
+
+class ResumeTests(unittest.TestCase):
+    def test_complex_fragment_gets_own_request_budget_in_document_order(self):
+        blocks = [{"id": str(index), "text": "事实" * size} for index, size in enumerate((10, 15, 120, 10, 10, 110))]
+        self.assertEqual([[row["id"] for row in group] for group in review_batches(blocks)],
+                         [["0", "1"], ["2"], ["3", "4"], ["5"]])
+        self.assertEqual(desktop_document_timeout(blocks), 540)
+
+    def test_long_document_has_budget_for_all_batches(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        fixture = CaseFixture(root, [(f"S{i}", f"ID-{i}", "100", "银行回单") for i in range(59)])
+        clock, batches = [0], []
+
+        def transport(port, token, timeout, payload):
+            self.assertEqual(timeout, 120)
+            batches.append(len(payload["items"]))
+            clock[0] += 30
+            return {"schema_version": 2, "snapshot": payload["snapshot"], "run_id": "test", "items": [
+                {"fragment_id": row["fragment_id"], "conclusion": {"status": "REVIEW_REQUIRED"}}
+                for row in payload["items"]]}
+
+        self.assertEqual(desktop_document_timeout(1), 275)
+        self.assertEqual(desktop_document_timeout(59), 1860)
+        with patch("document_review.review.monotonic", side_effect=lambda: clock[0]):
+            summary, _, incomplete = finish(fixture.work, 0, TOKEN, 120, transport=transport,
+                                            document_timeout=desktop_document_timeout(59))
+        self.assertFalse(incomplete)
+        self.assertEqual(summary["total"], 59)
+        self.assertEqual(batches, [4] * 14 + [3])
+        self.assertGreater(clock[0], 275)
+
+    def test_partial_resume_revalidates_ordinary_claims_and_dispatches_only_remaining(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        fixture = CaseFixture(root, [(f"S{i}", f"ID-{i}", "100", "银行回单") for i in range(5)])
+        work, connections = fixture.work, fixture.connections
+        settings, authority, _, profile, legal, _ = prepare(work, None)
+        anchors = validate_anchors(fixture.inventory, connections["snapshot"], authority.text, connections["blocks"])
+        mapping = build_mapping(connections, authority, settings.catalog, profile, anchors)
+        dependencies = fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors)
+        results = {}
+        for block in connections["blocks"]:
+            key, text = block["id"], block["text"]
+            source = settings.catalog.initial[block["initial_evidence_ids"][0]]
+            reference = source.public()
+            del reference["text"]
+            reference.update(start=0, end=len(source.text), quote=source.text, relation="SUPPORT", reason="合成出处")
+            results[key] = {"fragment_id": key, "run_id": "old-run", "conclusion": {"status": "ALL_CHECKED_SUPPORTED"},
+                            "evidence": {"run_status": "COMPLETE", "summary": {"status": "ALL_SUPPORTED", "incomplete": 0},
+                                         "claims": [{"start": 0, "end": len(text), "quote": text, "assessment_complete": True,
+                                                     "references": [reference]}]},
+                            "legal_references": {"status": "COMPLETE", "items": []}}
+        results["b2"]["conclusion"]["status"] = "INCOMPLETE"
+        results["b3"]["legal_references"]["items"] = [{"kind": "statute"}]
+        results["b4"]["evidence"]["claims"][0]["references"][0]["quote"] = "错误引文"
+        results["b5"]["evidence"]["claims"] = []
+        results["b5"]["evidence"]["summary"] = {"status": "NO_CLAIMS", "incomplete": 0}
+        results["b5"]["conclusion"]["status"] = "NO_VERIFIABLE_CONTENT"
+        receipt, _ = make_receipt(connections, connections["scope"], results, [], None, "", None, None)
+        receipt["initial_candidates"] = {block["id"]: block["citations"]["evidence"] for block in connections["blocks"]}
+        history_dependencies = copy.deepcopy(dependencies)
+        for value in (receipt, history_dependencies):
+            value["scope"] = {**value["scope"], "snapshot_id": "old-revision"}
+            value["snapshot"] = {**value["snapshot"], "snapshot_id": "old-revision"}
+        previous = {"run_id": "previous-run", "status": "PARTIAL", "receipt": receipt, "receipt_sha256": fingerprint(receipt),
+                    "procedure": receipt["procedure"], "dependencies": history_dependencies}
+
+        reused, report = plan_resume(work, authority, settings, dependencies, connections, previous)
+        self.assertEqual(set(reused), {"b1", "b5"})
+        self.assertEqual(set(report["rerun_fragment_ids"]), {"b2", "b3", "b4"})
+        dispatched = []
+
+        def transport(port, token, timeout, payload):
+            dispatched.extend(row["fragment_id"] for row in payload["items"])
+            return {"schema_version": 2, "snapshot": payload["snapshot"], "run_id": "new-run", "items": [
+                {"fragment_id": row["fragment_id"], "conclusion": {"status": "REVIEW_REQUIRED"}}
+                for row in payload["items"]]}
+
+        summary, output, incomplete = finish(work, 0, TOKEN, 5, transport=transport, reused_results=reused, reuse_report=report)
+        self.assertEqual(dispatched, ["b2", "b3", "b4"])
+        self.assertFalse(incomplete)
+        self.assertEqual(summary["total"], 5)
+        self.assertEqual(get_json(output)["items"][0]["result"]["run_id"], "old-run")
+        for key, value in (("runtime_sha256", "changed"), ("projection_sha256", "changed"), ("materials", {}),
+                           ("profile_sha256", "changed"), ("event_date", "2026-01-02")):
+            changed = {**dependencies, key: value}
+            self.assertEqual(plan_resume(work, authority, settings, changed, connections, previous)[0], {})
+
+        # 托管入口必须实际选中续跑分支，并在本轮回执重新收拢当前结果。
+        with patch("document_review.run_local.search_server", unused_search):
+            _, output, _ = verify(work, None, 5, work / "managed-resume.json", previous=previous,
+                                  dependency_output=work / "managed-dependencies.json")
+        managed = get_json(output)
+        self.assertEqual(set(managed["reuse"]["reused_fragment_ids"]), {"b1", "b5"})
+        self.assertEqual(managed["items"][0]["result"]["run_id"], "old-run")
+        self.assertEqual(get_json(work / "managed-dependencies.json")["scope"], connections["scope"])
+
+        # 对同一完整执行输入也复用已经通过原文及证据版本核验的普通片段。
+        completed = copy.deepcopy(previous)
+        completed["status"] = "COMPLETE"
+        completed["receipt"]["summary"]["complete"] = True
+        next(row for row in completed["receipt"]["items"] if row["fragment_id"] == "b2")["result"]["conclusion"]["status"] = "ALL_CHECKED_SUPPORTED"
+        completed["receipt_sha256"] = fingerprint(completed["receipt"])
+        same, _ = plan_resume(work, authority, settings, dependencies, connections, completed)
+        self.assertEqual(set(same), {"b1", "b2", "b5"})
+        with patch("document_review.run_local.search_server", unused_search):
+            _, output, _ = verify(work, None, 5, work / "managed-repeat.json", previous=completed,
+                                  dependency_output=work / "managed-repeat-dependencies.json")
+        repeated = get_json(output)
+        self.assertEqual(set(repeated["reuse"]["reused_fragment_ids"]), {"b1", "b2", "b5"})

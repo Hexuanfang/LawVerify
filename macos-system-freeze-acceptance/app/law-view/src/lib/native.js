@@ -1,0 +1,210 @@
+import { isReviewTarget, reviewDisplayMessage } from './harness.js';
+
+export const nativeAvailable = () => typeof globalThis.__TAURI__?.core?.invoke === 'function';
+
+function invoke(command, input, options) {
+  return globalThis.__TAURI__.core.invoke(command, input, options);
+}
+
+function result(raw) {
+  const response = JSON.parse(raw);
+  if (response.error === 'VERSION_CONFLICT') throw new Error('案卷版本已变化，请重新打开已保存的最新版本。');
+  if (response.error === 'DUPLICATE_CASE_NAME') throw new Error('已经存在同名案卷。');
+  if (response.error) throw new Error(reviewDisplayMessage(response.error));
+  return response.result;
+}
+
+export async function workspace(op, fields = {}) {
+  return result(await invoke('workspace_snapshot', {
+    payload: JSON.stringify({protocolVersion:1, op, ...fields}),
+  }));
+}
+
+export async function storeBlob(file, caseId) {
+  const hash = result(await invoke('store_workspace_blob', new Uint8Array(await file.arrayBuffer()),
+    {headers:{'x-lawverify-case':caseId}}));
+  return {hash, name:file.name, type:file.type, size:file.size, lastModified:file.lastModified,
+    relativePath:file.webkitRelativePath || ''};
+}
+
+export async function readBlob(ref) {
+  const data = await invoke('read_workspace_blob', {hash:ref.hash});
+  return new File([Array.isArray(data) ? new Uint8Array(data) : data], ref.name,
+    {type:ref.type, lastModified:ref.lastModified});
+}
+
+export async function accountRequest(action, body, token) {
+  const {status,envelope}=JSON.parse(await invoke('account_request', {
+    payload:JSON.stringify({action,body,token}),
+  }));
+  if(status>=200&&status<300&&envelope?.success===true) return envelope.data;
+  throw Object.assign(new Error(envelope?.error?.message||'账号请求失败。'),{status});
+}
+
+export const openAccountWebsite = page => invoke('open_account_website',{page});
+export const currentAppVersion = () => invoke('current_app_version');
+export const checkSystemUpdate = () => invoke('check_system_update');
+export const prepareModelAssets = () => invoke('prepare_model_assets');
+
+export async function parseMaterial(file, entry, caseId, supplement = false, update = () => {}, cloudAuthorized = false) {
+  const extension = /\.([a-z0-9]{1,12})$/i.exec(file.name)?.[1]?.toLowerCase();
+  if (!extension) throw new Error('无法确定材料格式。');
+  const revision = (entry.parseRevision || 0) + 1;
+  const listener = event => {
+    if (!Array.isArray(event.detail)) return;
+    const [material,version,done,total,phase='local'] = event.detail;
+    if (material===entry.id && version===revision && Number.isInteger(done) && Number.isInteger(total)
+        && done>=0 && done<=total && total<=500 && ['local','regions','cache','finalize'].includes(phase)) {
+      update({done,total,phase});
+    }
+  };
+  globalThis.addEventListener?.('lawverify:parse-progress', listener);
+  let parsed;
+  try { update({done:0,total:0,phase:'local'}); parsed = result(await invoke('process_docling_file', new Uint8Array(await file.arrayBuffer()), {
+    headers:{
+      'x-lawverify-extension':extension, 'x-lawverify-mode':supplement?'supplement':'parse',
+      'x-lawverify-material':entry.id, 'x-lawverify-revision':String(revision), 'x-lawverify-parse-case':caseId,
+      'x-lawverify-ocr-authorized':String(cloudAuthorized),
+    },
+  })); }
+  finally { globalThis.removeEventListener?.('lawverify:parse-progress', listener); }
+  const regions = parsed.segments || [];
+  const pages = {};
+  for (const region of regions) {
+    const page=region.locator?.page || 1;
+    (pages[page] ||= []).push(region.text);
+  }
+  return {...entry, parseRevision:revision, regions, coverage:parsed.coverage, warnings:parsed.warnings,
+    parserVersion:parsed.parserVersion, parserSupplement:parsed.parserSupplement,
+    unparsedRegions:parsed.unparsedRegions, requiresManualInput:parsed.requiresManualInput,
+    parsedText:regions.map(row=>row.text).join('\n'),
+    parsedByPage:Object.fromEntries(Object.entries(pages).map(([page,lines])=>[page,lines.join('\n')])),
+    pages:Array.from({length:parsed.coverage?.pageCount||1},(_,index)=>pages[index+1]||[]),
+    status:regions.length?'ready':'error', error:regions.length?null:'材料需要补充识别或补录。'};
+}
+
+// 旧案卷的显示字段在读取时补齐，未实际修改材料时保留原始投影及其核验绑定。
+const materialProjections=new WeakMap();
+
+export function toSnapshot(record) {
+  const {items, ...rest}=record;
+  return {...rest, name:record.title, schemaVersion:1, materials:record.materials.map(material=>materialProjections.get(material)||material),documents:record.documents.map(doc=>({
+    ...doc,items:items.filter(item=>item.docId===doc.id),
+  }))};
+}
+
+function normalizeEntry(entry) {
+  const name=entry.name||entry.file?.name||entry.title;
+  const ext=name?.split('.').at(-1)?.toLowerCase();
+  const kind=entry.kind||(['pdf','docx'].includes(ext)?ext:['png','jpeg','jpg','webp','bmp'].includes(ext)?'image':['txt','md','csv','tsv'].includes(ext)?'text':'file');
+  return {...entry, name, kind, title:entry.title||name,
+    fileId:entry.file?.hash||entry.fileId, workingFileId:entry.workingFile?.hash||entry.workingFileId,
+    mime:entry.mime||entry.file?.type, bytes:entry.bytes||entry.file?.size, sha256:entry.file?.hash||entry.sha256};
+}
+
+export function fromSnapshot(snapshot) {
+  const documents=snapshot.documents.map(normalizeEntry);
+  const materials=snapshot.materials.map(material=>{
+    const entry=normalizeEntry(material);
+    const regions=entry.regions||[];
+    const projected={...entry, type:entry.type||'evidence', group:entry.group||'案件证据',
+      parsedText:entry.parsedText??regions.map(row=>row.text).join('\n'),
+      pages:entry.pages||[], status:['queued','running'].includes(entry.status)?'error':entry.status};
+    materialProjections.set(projected,material);
+    return projected;
+  });
+  const items=(snapshot.items||documents.flatMap(doc=>(doc.items||[]).map(item=>({...item,docId:doc.id}))))
+    .map(item=>({...item,title:item.title||item.type||'待复核事项',refs:item.refs||[],text:item.text||'',status:item.status||'pending'}));
+  return {...snapshot, title:snapshot.title||snapshot.name, documents, materials, items, history:snapshot.history||[]};
+}
+
+export async function loadCases() {
+  const ids=await workspace('listWorkspaceCases');
+  const rows=await Promise.all(ids.map(async caseId=>{
+    const saved=await workspace('loadWorkspaceCase',{caseId});
+    if(!saved) return null;
+    if(saved.snapshot.schemaVersion!==1||saved.snapshot.id!==caseId) throw new Error('案卷快照版本或归属无效。');
+    return {revision:saved.revision,record:fromSnapshot(saved.snapshot)};
+  }));
+  return rows.filter(Boolean);
+}
+
+function reviewInput(document,stage,allowOnline){
+  return {documentId:document?.id||null,hash:document?.workingFile?.hash||document?.workingFileId||document?.file?.hash||null,
+    stage,forceFull:true,allowOnline};
+}
+
+export function preparationStatus(caseId,revision,document,stage,allowOnline){
+  return workspace('getEvidencePreparation',{caseId,revision,review:reviewInput(document,stage,allowOnline)});
+}
+
+export function sameTaskIdentity(actual,expected){
+  return actual&&expected&&['caseId','revision','documentId','hash','kind','stage','allowOnline','runId','forceFull','retryDecomposition'].every(key=>actual[key]===expected[key])&&JSON.stringify(actual.claimSelection??null)===JSON.stringify(expected.claimSelection??null);
+}
+
+async function runEvidenceTask(op,caseId,revision,review,{update=()=>{},active=()=>true,onJob=()=>{},resumeJob=null}={}){
+  const expected={caseId,revision,documentId:review.documentId,hash:review.hash,kind:op==='startEvidenceReview'?'review':'preparation',stage:review.stage,allowOnline:review.allowOnline,forceFull:review.forceFull,claimSelection:review.claimSelection??null,retryDecomposition:review.retryDecomposition??false};
+  let started;
+  if(resumeJob&&sameTaskIdentity(resumeJob.identity,{...expected,runId:resumeJob.identity?.runId})){
+    try{
+      const prior=await workspace('readEvidenceReview',{review:{jobId:resumeJob.jobId,after:0}});
+      if(!sameTaskIdentity(prior.identity,resumeJob.identity))throw new Error('后台任务的案卷或输入版本不符，请重新打开任务。');
+      started=resumeJob;
+    }catch(issue){if(!String(issue.message).includes('已失效'))throw issue;if(review.claimSelection)throw new Error('后台定向重核任务已失效，请重新确认重核范围。');if(op==='startEvidenceReview')review.forceFull=false;}
+  }
+  if(!started)started=await workspace(op,{caseId,revision,review});
+  if(started.identity&&!sameTaskIdentity(started.identity,{...expected,forceFull:review.forceFull,runId:started.identity.runId}))throw new Error('本机任务的案卷或输入身份不符。');
+  onJob({...started,identity:started.identity||expected});
+  let after=0;
+  try {
+    while(active()){
+      const reply=await workspace('readEvidenceReview',{review:{jobId:started.jobId,after}});
+      if(!active())break;
+      if(reply.progress){after=reply.progress.version;update(reply.progress);}
+      if(reply.done){
+        if(reply.error) throw new Error(reviewDisplayMessage(reply.error));
+        return reply.result;
+      }
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    throw new Error('当前任务已取消。');
+  } finally {
+    await workspace('cancelEvidenceReview',{review:{jobId:started.jobId}}).catch(()=>{});
+  }
+}
+
+export async function runPreparation(caseId,revision,document,stage,{allowOnline=false,retryDecomposition=false,...options}={}){
+  const review={...reviewInput(document,stage,allowOnline),...(retryDecomposition?{retryDecomposition:true}:{})};
+  const prepared=await runEvidenceTask('startEvidencePreparation',caseId,revision,review,options);
+  if(!prepared?.ready||prepared.revision!==revision||prepared.documentId!==(document?.id||null))
+    throw new Error('准备产物已过期或与当前文书不符。');
+  return prepared;
+}
+
+export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,...options}={}){
+  const review={...reviewInput(document,stage,allowOnline),forceFull,...(claimSelection?{claimSelection}:{})};
+  const receipt=await runEvidenceTask('startEvidenceReview',caseId,revision,review,options);
+  if(receipt?.scope?.case_id!==caseId||receipt.scope.snapshot_id!==`app-${revision}`||receipt.document?.sha256!==review.hash)
+    throw new Error('核验回执已过期或与当前案卷不符。');
+  return receipt;
+}
+
+export function claimDecompositionPage(caseId,revision,document,stage,allowOnline,claimPage){
+  return workspace('getClaimDecompositionPage',{caseId,revision,review:reviewInput(document,stage,allowOnline),claimPage});
+}
+
+export function editClaim(caseId,revision,document,stage,allowOnline,claimEdit,commit=false){
+  return workspace(commit?'commitClaimEdit':'previewClaimEdit',{caseId,revision,review:reviewInput(document,stage,allowOnline),claimEdit});
+}
+
+export async function saveWord(file, name) {
+  return invoke('save_word',{fileName:name,buffer:Array.from(new Uint8Array(await file.arrayBuffer()))});
+}
+
+export function currentReview(record) {
+  if(record.documents.some(doc=>doc.reviewContext?.claimConfirmationPending===true))return false;
+  return record.documents.filter(isReviewTarget).every(doc=>{
+    const hash=doc.workingFile?.hash||doc.file?.hash;
+    return Boolean(hash)&&doc.phase!=='awaiting'&&record.harnessReceipts?.[doc.id]?.document?.sha256===hash;
+  });
+}

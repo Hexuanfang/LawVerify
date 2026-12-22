@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "track": "litigation",
+  "stage": "first_instance",
+  "fragment": "字段0：2020-12-30\n字段1：值1\n字段2：值2\n字段3：值3",
+  "review_check_ids": [
+    "agreement",
+    "delivery",
+    "payment_due",
+    "settlement"
+  ],
+  "initial_evidence": [
+    {
+      "evidence_id": "agreement"
+    },
+    {
+      "evidence_id": "delivery"
+    },
+    {
+      "evidence_id": "payment_due"
+    },
+    {
+      "evidence_id": "settlement"
+    }
+  ]
+}

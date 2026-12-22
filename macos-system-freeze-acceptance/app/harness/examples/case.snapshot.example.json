@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "text": "甲于5月10日向乙支付50万元。合同A货款已付清。\n甲于5月10日向乙支付50万元，并引用《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。合同A货款已付清，并引用（2024）京01民终123号裁判主文：“驳回甲的请求。”。\n甲于5月10日向乙支付50万元《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。\n合同A货款已付清《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。",
+  "materials": [
+    {"document_id": "bank-001", "document_version": "v1", "kind": "银行回单", "subject": "甲"},
+    {"document_id": "ledger-001", "document_version": "v1", "kind": "合同对账单", "subject": "甲", "matter": "合同A"}
+  ]
+}

@@ -8,25 +8,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  prepare-models:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: python3 scripts/desktop/fetch-macos-models.py .work/app/model-assets
-      - uses: actions/upload-artifact@v4
-        with:
-          name: exact-model-assets-0.4.1
-          path: .work/app/model-assets/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
   package:
-    needs: prepare-models
     name: macOS ${{ matrix.arch }}
     timeout-minutes: 90
     env:
@@ -70,6 +55,8 @@ jobs:
         with:
           name: exact-model-assets-0.4.1
           path: .work/app/macos-release/model-assets
+          github-token: ${{ github.token }}
+          run-id: '51008043619'
       - name: Assemble and verify DMG
         shell: bash
         run: bash scripts/desktop/package-macos.sh ${{ matrix.arch }}

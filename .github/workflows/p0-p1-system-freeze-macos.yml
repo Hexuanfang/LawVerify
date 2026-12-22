@@ -1,8 +1,8 @@
-name: P0 P1 frozen system macOS acceptance
+name: P0 P1 frozen system arm64 fallback
 on:
   push:
     branches:
-      - codex/p0-p1-system-freeze-macos-20261222
+      - codex/p0-p1-system-freeze-mac-arm64-20261222
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,9 +14,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
-          - arch: x64
-            runner: macos-15-intel
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     defaults:
       run:

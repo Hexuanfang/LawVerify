@@ -169,6 +169,13 @@ class PaymentPlanRelationTests(unittest.TestCase):
         result = self.evaluate(statement, self.PLAN, "SUPPORT", "FULL")
         self.assertEqual(result["verdict"], "SUPPORTED")
 
+    def test_award_interest_cutoff_is_not_actual_payment_assertion(self):
+        statement = "仲裁裁决要求受让人支付本金和利息，利息计算至实际清偿之日"
+        text = "合同约定受让人支付本金及利息，仲裁庭明确利息计算至2024年6月1日止。"
+        result = self.evaluate(statement, text, "OPPOSE", "NONE")
+        self.assertEqual(result["verdict"], "CONTRADICTED")
+        self.assertEqual(result["references"][0]["relation"], "OPPOSE")
+
 
 if __name__ == "__main__":
     unittest.main()

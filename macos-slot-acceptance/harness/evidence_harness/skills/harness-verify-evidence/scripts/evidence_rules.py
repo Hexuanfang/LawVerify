@@ -546,7 +546,10 @@ def historical_payment_opposition(statement, quote):
 
 def payment_arrangement_only(statement, ref, evidence):
     """给付方式或计划本身不证明实际付款或相反事实。"""
-    if (not ACTUAL_PAYMENT_ASSERTION.search(statement) or ATTRIBUTED.search(statement)
+    payment = ACTUAL_PAYMENT_ASSERTION.search(statement)
+    # 清偿之日等计息截止条件描述付款时间的参照点，并不陈述该次付款已经发生。
+    if (payment is None or re.match(r"(?:之|的)?(?:日(?:期)?|时(?:间|点|候)?)", statement[payment.end():])
+            or ATTRIBUTED.search(statement)
             or re.search(r"未(?:曾|实际|能)?|没有|尚未|从未|不曾", statement)):
         return False
     source = evidence.get(ref["evidence_id"])

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PDF, SuperDoc } from 'superdoc';
 import { editorOptions } from '../lib/word.js';
 import { localPdfLib } from '../lib/pdf.js';
-import { matchingItems, pageRegions, regionAtPoint, regionBoxes, regionForSelection } from '../lib/material-location.js';
+import { matchingItems, pageRegions, regionAtPoint, regionBoxes, previewRegion } from '../lib/material-location.js';
 
 function spanKey(span){
   return span?.style.left&&span.style.top?`${span.style.left}:${span.style.top}:${span.textContent}`:span;
@@ -55,7 +55,7 @@ export function PdfCanvas({file,material,page=1,selection,onPageCount,onTextPick
     setMeasured(null);
     if(!ready||!selection)return;
     const root=host.current;
-    const region=regionForSelection(pageRegions(material,page),selection);
+    const region=previewRegion(material,page,selection);
     let task;
     function measure(){
       const target=root.querySelector(`[data-page-number="${page}"]`);

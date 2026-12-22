@@ -74,4 +74,4 @@ curl -fsS http://127.0.0.1:8090/api/web/site/config  # web 与 cloud-server 均�
 - web 和 cloud-server 可读取旧 `deploy/.env` 与发布端的 `deploy/.env.build`。
 - 现有安装包目录和 PostgreSQL 卷可继续使用。
 
-详细的 HTTPS、管理员和备份步骤见 [官网与云端平台部署](../docs/deployment/deployment-docker.md)。
+详细的 HTTPS、管理员和备份步骤见 [官网与云端平台部署](../docs/deployment/官网与云端平台Docker部署.md)。

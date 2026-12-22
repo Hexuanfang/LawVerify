@@ -10,18 +10,13 @@ from unittest.mock import Mock
 import pytest
 from pydantic import ValidationError
 
-from docling.backend.docling_parse_backend import (
-    DoclingParseDocumentBackend,
-    ThreadedDoclingParseDocumentBackend,
-)
 from docling.backend.html_backend import HTMLDocumentBackend
-from docling.backend.image_backend import ImageDocumentBackend
+from docling.backend.msword_backend import MsWordDocumentBackend
 from docling.backend.opendocument_backend import (
     OdpDocumentBackend,
     OdsDocumentBackend,
     OdtDocumentBackend,
 )
-from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
 from docling.datamodel.backend_options import (
     BaseBackendOptions,
     DeclarativeBackendOptions,
@@ -31,12 +26,10 @@ from docling.datamodel.base_models import (
     ConversionStatus,
     DocumentStream,
     InputFormat,
-    Page,
 )
 from docling.datamodel.document import (
     _CONTENT_SNIFF_BYTES,
     _ODF_MIMETYPE_MAX_BYTES,
-    ConversionResult,
     InputDocument,
     _DocumentConversionInput,
 )
@@ -44,86 +37,18 @@ from docling.datamodel.settings import DocumentLimits
 from docling.document_converter import (
     DocumentConverter,
     HTMLFormatOption,
-    ImageFormatOption,
     OdpFormatOption,
     OdsFormatOption,
     OdtFormatOption,
-    PdfFormatOption,
-    XBRLFormatOption,
+    WordFormatOption,
 )
-from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
 
 
 def test_in_doc_from_valid_path():
-    test_doc_path = Path("./tests/data/pdf/sources/2206.01062.pdf")
+    test_doc_path = Path("./tests/data/docx/sources/content_control_with_picture.docx")
     doc = _make_input_doc(test_doc_path)
     assert doc.valid is True
     assert doc.backend_options is None
-
-
-@pytest.mark.parametrize(
-    "backend_type",
-    [
-        PyPdfiumDocumentBackend,
-        DoclingParseDocumentBackend,
-        ThreadedDoclingParseDocumentBackend,
-    ],
-)
-@pytest.mark.parametrize("from_stream", [False, True])
-@pytest.mark.parametrize("already_unloaded", [False, True])
-def test_in_doc_release_pdf(backend_type, from_stream, already_unloaded):
-    test_doc_path = Path("./tests/data/pdf/sources/2206.01062.pdf")
-    source = BytesIO(test_doc_path.read_bytes()) if from_stream else test_doc_path
-    doc = InputDocument(
-        path_or_stream=source,
-        format=InputFormat.PDF,
-        filename=test_doc_path.name,
-        backend=backend_type,
-    )
-    backend = doc._backend
-    metadata = doc.model_dump()
-    assert backend.is_valid()
-    if already_unloaded:
-        backend.unload()
-
-    doc.release()
-    doc.release()
-
-    assert doc._backend is None
-    assert backend.path_or_stream is None
-    assert backend._closed
-    assert doc.model_dump() == metadata
-    if from_stream:
-        assert source.closed
-    else:
-        assert test_doc_path.is_file()
-
-
-def test_in_doc_release_after_pipeline_cleanup():
-    stream = BytesIO(Path("./tests/data/pdf/sources/2206.01062.pdf").read_bytes())
-    doc = InputDocument(
-        path_or_stream=stream,
-        filename="test.pdf",
-        format=InputFormat.PDF,
-        backend=PyPdfiumDocumentBackend,
-    )
-    backend = doc._backend
-    page = Page(page_no=1)
-    page_backend = backend.load_page(0)
-    page._backend = page_backend
-    result = ConversionResult(input=doc, pages=[page])
-    # Exercise the real cleanup paths without initializing ML models.
-    pipeline = StandardPdfPipeline.__new__(StandardPdfPipeline)
-    pipeline._unload(result)
-
-    result.input.release()
-    result.input.release()
-
-    assert stream.closed
-    assert backend._closed
-    assert page_backend._closed
-    assert page._backend is None
-    assert result.input._backend is None
 
 
 def test_in_doc_release_after_html_conversion():
@@ -147,69 +72,32 @@ def test_in_doc_release_after_html_conversion():
     assert result.status == ConversionStatus.SUCCESS
 
 
-def test_in_doc_release_image():
-    stream = BytesIO(Path("./tests/data/tiff/sources/2206.01062.tif").read_bytes())
-    doc = InputDocument(
-        path_or_stream=stream,
-        filename="test.tif",
-        format=InputFormat.IMAGE,
-        backend=ImageDocumentBackend,
-    )
-    backend = doc._backend
-    assert isinstance(backend, ImageDocumentBackend)
-    assert backend.page_count() == 2
-
-    doc.release()
-    doc.release()
-
-    assert doc._backend is None
-    assert stream.closed
-    assert backend._source is None
-    assert backend.page_count() == 0
-
-
 @pytest.mark.parametrize("reason", ["missing", "empty", "too_large", "download_limit"])
 def test_in_doc_release_without_backend(reason):
     if reason == "missing":
-        doc = _make_input_doc(Path("./tests/does/not/exist.pdf"))
+        doc = _make_input_doc(Path("./tests/does/not/exist.docx"))
     elif reason == "empty":
         doc = _make_input_doc_from_stream(
-            DocumentStream(name="test.pdf", stream=BytesIO())
+            DocumentStream(name="test.docx", stream=BytesIO())
         )
     elif reason == "too_large":
         doc = InputDocument(
-            path_or_stream=Path("./tests/data/pdf/sources/2206.01062.pdf"),
-            format=InputFormat.PDF,
-            backend=PyPdfiumDocumentBackend,
+            path_or_stream=Path(
+                "./tests/data/docx/sources/content_control_with_picture.docx"
+            ),
+            format=InputFormat.DOCX,
+            backend=MsWordDocumentBackend,
             limits=DocumentLimits(max_file_size=1),
         )
     else:
         doc = InputDocument.create_invalid(
-            filename="test.pdf", format=InputFormat.PDF, filesize=100
+            filename="test.docx", format=InputFormat.DOCX, filesize=100
         )
     assert not doc.valid
 
     doc.release()
     doc.release()
 
-    assert doc._backend is None
-
-
-def test_in_doc_release_rejected_page_count():
-    stream = BytesIO(Path("./tests/data/pdf/sources/2206.01062.pdf").read_bytes())
-    doc = InputDocument(
-        path_or_stream=stream,
-        filename="test.pdf",
-        format=InputFormat.PDF,
-        backend=PyPdfiumDocumentBackend,
-        limits=DocumentLimits(max_num_pages=1),
-    )
-    assert not doc.valid
-    assert not stream.closed
-
-    doc.release()
-
-    assert stream.closed
     assert doc._backend is None
 
 
@@ -241,7 +129,7 @@ def test_in_doc_release_can_retry_failed_cleanup(monkeypatch):
 
 
 def test_in_doc_from_invalid_path():
-    test_doc_path = Path("./tests/does/not/exist.pdf")
+    test_doc_path = Path("./tests/does/not/exist.docx")
 
     doc = _make_input_doc(test_doc_path)
 
@@ -249,8 +137,12 @@ def test_in_doc_from_invalid_path():
 
 
 def test_in_doc_from_valid_buf():
-    buf = BytesIO(Path("./tests/data/pdf/sources/2206.01062.pdf").open("rb").read())
-    stream = DocumentStream(name="my_doc.pdf", stream=buf)
+    buf = BytesIO(
+        Path("./tests/data/docx/sources/content_control_with_picture.docx")
+        .open("rb")
+        .read()
+    )
+    stream = DocumentStream(name="my_doc.docx", stream=buf)
 
     doc = _make_input_doc_from_stream(stream)
     assert doc.valid is True
@@ -258,43 +150,9 @@ def test_in_doc_from_valid_buf():
 
 def test_in_doc_from_invalid_buf():
     buf = BytesIO(b"")
-    stream = DocumentStream(name="my_doc.pdf", stream=buf)
+    stream = DocumentStream(name="my_doc.docx", stream=buf)
 
     doc = _make_input_doc_from_stream(stream)
-    assert doc.valid is False
-
-
-def test_in_doc_with_page_range():
-    test_doc_path = Path("./tests/data/pdf/sources/2206.01062.pdf")
-    limits = DocumentLimits()
-    limits.page_range = (1, 10)
-
-    doc = InputDocument(
-        path_or_stream=test_doc_path,
-        format=InputFormat.PDF,
-        backend=PyPdfiumDocumentBackend,
-        limits=limits,
-    )
-    assert doc.valid is True
-
-    limits.page_range = (9, 9)
-
-    doc = InputDocument(
-        path_or_stream=test_doc_path,
-        format=InputFormat.PDF,
-        backend=PyPdfiumDocumentBackend,
-        limits=limits,
-    )
-    assert doc.valid is True
-
-    limits.page_range = (11, 12)
-
-    doc = InputDocument(
-        path_or_stream=test_doc_path,
-        format=InputFormat.PDF,
-        backend=PyPdfiumDocumentBackend,
-        limits=limits,
-    )
     assert doc.valid is False
 
 
@@ -1064,8 +922,8 @@ def test_guess_format_xml_with_undecodable_head(tmp_path):
 def _make_input_doc(path):
     in_doc = InputDocument(
         path_or_stream=path,
-        format=InputFormat.PDF,
-        backend=PdfFormatOption().backend,  # use default
+        format=InputFormat.DOCX,
+        backend=WordFormatOption().backend,  # use default
     )
     return in_doc
 
@@ -1073,31 +931,8 @@ def _make_input_doc(path):
 def _make_input_doc_from_stream(doc_stream):
     in_doc = InputDocument(
         path_or_stream=doc_stream.stream,
-        format=InputFormat.PDF,
+        format=InputFormat.DOCX,
         filename=doc_stream.name,
-        backend=PdfFormatOption().backend,  # use default
+        backend=WordFormatOption().backend,  # use default
     )
     return in_doc
-
-
-def test_tiff_two_pages():
-    tiff_path = Path("./tests/data/tiff/sources/2206.01062.tif")
-    doc = InputDocument(
-        path_or_stream=tiff_path,
-        format=InputFormat.IMAGE,
-        backend=ImageFormatOption().backend,  # use default backend
-    )
-    assert doc.valid is True
-    assert doc.page_count == 2
-
-    # Expect two full-page rectangles
-    rects_page1 = doc._backend.load_page(0).get_bitmap_rects()
-    rects_page2 = doc._backend.load_page(1).get_bitmap_rects()
-
-    page1_rect = next(rects_page1)
-    page2_rect = next(rects_page2)
-
-    assert page1_rect.t == page2_rect.t == 0
-    assert page1_rect.l == page2_rect.l == 0
-    assert page1_rect.r == page2_rect.r == 612.0
-    assert page1_rect.b == page2_rect.b == 792.0

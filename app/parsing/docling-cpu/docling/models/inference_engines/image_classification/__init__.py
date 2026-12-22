@@ -10,9 +10,6 @@ from docling.models.inference_engines.image_classification.base import (
     ImageClassificationEngineOutput,
     ImageClassificationEngineType,
 )
-from docling.models.inference_engines.image_classification.factory import (
-    create_image_classification_engine,
-)
 
 __all__ = [
     "BaseImageClassificationEngine",
@@ -20,5 +17,4 @@ __all__ = [
     "ImageClassificationEngineInput",
     "ImageClassificationEngineOutput",
     "ImageClassificationEngineType",
-    "create_image_classification_engine",
 ]

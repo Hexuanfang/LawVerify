@@ -19,6 +19,9 @@ const originalFetch = globalThis.fetch
 let failed = false
 let primaryUnavailable = false
 let upstreamCalls = 0
+let mcpReply: ((id: number | string) => Response) | undefined
+let streamMode: 'normal' | 'split' | 'interrupted' = 'normal'
+let chatGate: Promise<void> | undefined
 const caseEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case-search-service'
 const statuteEndpoint = 'https://apim-gateway.pkulaw.com/mcp-law-search-service'
 const historyEndpoint = 'https://apim-gateway.pkulaw.com/pkulaw-statute-history/mcp'
@@ -36,6 +39,7 @@ Object.assign(config, {
   LLM_VISION_BASE_URL: 'https://secondary.test.invalid/v1', LLM_VISION_API_KEY: 'secondary-test-secret', LLM_VISION_MODEL: 'fallback-model',
   EMBEDDING_BASE_URL: 'https://model.test.invalid/v1', EMBEDDING_API_KEY: 'test-secret', EMBEDDING_MODEL: 'test-embedding',
   YUANDIAN_MCP_URL: 'https://model.test.invalid/mcp', YUANDIAN_API_KEY: 'test-secret',
+  WK_MCP_URL: 'https://model.test.invalid/wk/mcp', WK_API_KEY: 'test-secret',
   PKULAW_MCP_URL: caseEndpoint, PKULAW_API_KEY: 'test-secret',
   GLM_OCR_URL: ocrEndpoint, GLM_OCR_API_KEY: 'test-secret',
 })
@@ -56,37 +60,60 @@ globalThis.fetch = async (input, init) => {
   const body = JSON.parse(String(init?.body))
   if (body.model === 'fallback-model') assert.ok(secondary)
   if (failed) return new Response('upstream failed', { status: 503 })
+  if (mcpReply && body.jsonrpc === '2.0') return mcpReply(body.id)
+  const protocolResult = body.method === 'initialize' ? { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'test', version: '1' } }
+    : body.method === 'tools/list' ? { tools: [] } : undefined
+  const toolResult = { structuredContent: body.params?.name?.includes('detail')
+    ? { data: { gid: 'test-detail', content: '测试详情' } } : { result: [] } }
   if (url === ocrEndpoint) {
     assert.equal(body.model, 'glm-ocr')
-    assert.match(body.file, /^data:image\/png;base64,/)
+    assert.match(body.file, /^data:(?:image\/png|application\/pdf);base64,/)
     assert.equal(body.return_crop_images, false)
     assert.equal(body.need_layout_visualization, false)
-    return Response.json({ layout_details: [[]], data_info: { num_pages: 1, pages: [{}] } })
+    const count = body.file.startsWith('data:application/pdf;') ? 2 : 1
+    return Response.json({ layout_details: Array.from({length:count},()=>[]), data_info: { num_pages: count, pages: Array.from({length:count},()=>({})) } })
   }
   if (yuan) {
     yuanCalls.push(url)
     assert.equal(body.params?._meta?.['lawverify/source'], undefined)
-    return Response.json({ jsonrpc: '2.0', id: body.id, result: {} })
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: protocolResult ?? toolResult })
   }
   if (primaryUnavailable && body.model === 'test-model') return new Response('primary busy', { status: 503 })
   if (pkulaw) {
     const statute = url === statuteEndpoint
     pkulawCalls.push({ url, session: headers.get('mcp-session-id'), body })
     if (body.method === 'initialize') {
-      return Response.json({ jsonrpc: '2.0', id: body.id, result: {} },
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: protocolResult },
         { headers: { 'mcp-session-id': statute ? 'statute-session' : 'case-session' } })
     }
     if (body.method === 'notifications/initialized') return new Response(null, { status: 202 })
     const result = statute ? { result: [{ gid: 'law-577', law_title: '中华人民共和国民法典', article_label: '577.0' }] }
-      : { authoritative_cases: [{ gid: 'case-1', title: '民间借贷案例' }], ordinary_cases: [] }
-    const reply = { jsonrpc: '2.0', id: body.id, result: { structuredContent: result } }
+      : url === historyEndpoint ? { [body.params.name === 'list_law_versions' ? 'versions' : 'timeline']: [] }
+      : url === articleEndpoint || body.params?.name?.includes('detail') ? { gid: 'detail-1', content: '详情' }
+      : url === keywordEndpoint ? { items: [] } : { authoritative_cases: [{ gid: 'case-1', title: '民间借贷案例' }], ordinary_cases: [] }
+    const reply = { jsonrpc: '2.0', id: body.id, result: protocolResult ?? { structuredContent: result } }
     return statute ? new Response(`data: ${JSON.stringify(reply)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }) : Response.json(reply)
   }
-  if (String(input).endsWith('/mcp')) return new Response('{"jsonrpc":"2.0","id":1,"result":{}}',
-    { headers: { 'content-type': 'not-a-media-type' } })
+  if (String(input).endsWith('/mcp')) {
+    if (body.method === 'notifications/initialized') return new Response(null, { status: 202 })
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: protocolResult ?? toolResult }),
+      { headers: { 'content-type': 'not-a-media-type' } })
+  }
   if (String(input).endsWith('/embeddings')) return Response.json({
     data: body.input.map((_: string, index: number) => ({ index, embedding: Array(1024).fill(0.1) })),
   })
+  if (chatGate) await chatGate
+  if (body.stream && streamMode !== 'normal') {
+    const chunks = streamMode === 'split'
+      ? ['data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DO', 'NE]', '\n\n']
+      : ['data: {"choices":[{"delta":{"content":"[DONE]"}}]}\n\n']
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+        controller.close()
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } })
+  }
   if (body.stream) return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\ndata: [DONE]\r\n\r\n',
     { headers: { 'content-type': 'text/event-stream' } })
   assert.ok(['test-model', 'approved-model', 'fallback-model'].includes(body.model), 'only approved models reach provider')
@@ -141,7 +168,7 @@ try {
   }, config.JWT_SECRET)
   assert.equal((await accountRequest('profile', unregisteredToken)).status, 401)
   console.log('PASS: web/desktop simultaneous login, shared balance, independent logout, expiry and unknown-session rejection')
-  const request = (path: string, payload: unknown, token = session.token, id = randomUUID(), extra: Record<string, string> = {}) => originalFetch(
+  const request = (path: string, payload: unknown, token = session.token, id: string = randomUUID(), extra: Record<string, string> = {}) => originalFetch(
     `http://127.0.0.1:${port}/api/ai/${path}`, {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-ai-request-id': id, 'Content-Type': 'application/json', ...extra },
       body: JSON.stringify(payload),
@@ -161,6 +188,14 @@ try {
   assert.equal(ocr.status, 200)
   assert.deepEqual((await ocr.json() as {layout_details:unknown}).layout_details, [[]])
   assert.equal((await request('ocr/layout-parsing', { file: 'http://127.0.0.1/private' })).status, 400)
+  const documentRequest = { file: `data:application/pdf;base64,${Buffer.from('%PDF-test').toString('base64')}`, expectedPages: 2 }
+  const documentOcr = await request('ocr/document-parsing', documentRequest)
+  assert.equal(documentOcr.status, 200, await documentOcr.clone().text())
+  assert.equal((await documentOcr.json() as {layout_details:unknown[]}).layout_details.length, 2)
+  const beforeInvalidPdf = upstreamCalls
+  assert.equal((await request('ocr/document-parsing', {...documentRequest,expectedPages:31})).status,400)
+  assert.equal((await request('ocr/document-parsing', {file:'data:application/pdf;base64,aGVsbG8=',expectedPages:2})).status,400)
+  assert.equal(upstreamCalls,beforeInvalidPdf)
   const capabilitiesUrl = `http://127.0.0.1:${port}/api/ai/assistant/capabilities`
   const capabilities = await originalFetch(capabilitiesUrl, { headers: { Authorization: `Bearer ${session.token}` } })
   assert.deepEqual((await capabilities.json() as { models: Array<{ id: string }> }).models.map(m => m.id), ['test-model', 'approved-model', 'fallback-model'])
@@ -215,7 +250,7 @@ try {
   const mcp = await request('mcp/yuandian', { jsonrpc: '2.0', id: 1, method: 'tools/list' })
   assert.equal(mcp.status, 200)
   assert.match(mcp.headers.get('content-type')!, /application\/json/)
-  assert.deepEqual((await mcp.json() as { result: unknown }).result, {})
+  assert.deepEqual((await mcp.json() as { result: unknown }).result, { tools: [] })
   const callMcp = (provider: string, name: string) => request(`mcp/${provider}`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } })
   for (const name of ['yuandian_get_legal_article_detail', 'yuandian_get_case_detail', 'yuandian_search_judicial_cases']) {
     assert.equal((await callMcp('yuandian', name)).status, 200)
@@ -292,10 +327,273 @@ try {
   const refunds = await query<{ count: string }>("SELECT count(*) FROM point_ledger_entries WHERE entry_type='refund'")
   assert.equal(Number(refunds.rows[0].count), 1)
   failed = false
+  const billingFor = async (ids: string[]) => (await query<{ operation_key: string; change_points: number; entry_type: string }>(
+    'SELECT operation_key,change_points,entry_type FROM point_ledger_entries WHERE operation_key=ANY($1)',
+    [ids.flatMap(id => ['ai:' + id, 'ai-refund:' + id])])).rows
+  const currentBalance = async () => (await query<{ balance_points: number }>(
+    'SELECT balance_points FROM point_accounts WHERE user_id=$1', [session.user.id])).rows[0].balance_points
+  const state = async (id: string) => (await query<{ status: string }>('SELECT status FROM ai_gateway_requests WHERE id=$1', [id])).rows[0]?.status
+
+  // A37/A38：三家供应商同一账本口径、错误和零余额协议回归。
+  config.YUANDIAN_MCP_URL = 'https://model.test.invalid/mcp'
+  const providers = [['yuandian', 'yuandian_get_legal_article_detail'], ['pkulaw', 'search_cases'], ['wk', 'search_case']] as const
+  const protocolBefore = await currentBalance()
+  const allProtocolIds = []
+  for (const [provider, tool] of providers) {
+    for (const method of ['initialize', 'notifications/initialized', 'tools/list']) {
+      const protocolId = randomUUID()
+      allProtocolIds.push(protocolId)
+      const payload = { jsonrpc: '2.0', method, ...(method.startsWith('notifications/') ? {} : { id: 1 }) }
+      const before = upstreamCalls
+      assert.equal((await request('mcp/' + provider, payload, session.token, protocolId)).status, 200)
+      assert.equal((await request('mcp/' + provider, payload, session.token, protocolId.toUpperCase())).status, 409)
+      assert.equal((await request('mcp/' + provider, payload, '', randomUUID())).status, 401)
+      assert.equal((await request('mcp/' + provider, payload, session.token, 'invalid')).status, 400)
+      assert.equal(upstreamCalls - before, 1)
+    }
+    const errorId = randomUUID()
+    allProtocolIds.push(errorId)
+    failed = true
+    assert.equal((await request('mcp/' + provider, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session.token, errorId)).status, 502)
+    failed = false
+    assert.equal(await state(errorId), 'refunded')
+  }
+  assert.deepEqual(await billingFor(allProtocolIds), [])
+  assert.equal(await currentBalance(), protocolBefore)
+  for (const [provider, tool] of providers) {
+    const payload = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: {} } }
+    const paidId = randomUUID()
+    const errorId = randomUUID()
+    const before = upstreamCalls
+    const balance = await currentBalance()
+    assert.equal((await request('mcp/' + provider, payload, session.token, paidId)).status, 200)
+    assert.equal(await state(paidId), 'succeeded')
+    assert.equal((await request('mcp/' + provider, payload, session.token, paidId)).status, 409)
+    failed = true
+    assert.equal((await request('mcp/' + provider, payload, session.token, errorId)).status, 502)
+    failed = false
+    assert.equal((await request('mcp/' + provider, payload, session.token, errorId)).status, 409)
+    assert.equal(upstreamCalls - before, 2)
+    const entries = await billingFor([paidId, errorId])
+    assert.equal(entries.length, 3)
+    assert.deepEqual(entries.map(e => e.change_points).sort(), [-5, -5, 5])
+    assert.equal(await currentBalance(), balance - 5)
+  }
+  console.log('PASS: A37/A38 three MCP providers, nine protocol operations, duplicate/case/authorization/invalid UUID, free protocol failures and paid charge/refund')
+
+  const yuanFailure = { success: false, message: '您当前账户可用余额不足，请及时充值后重试。', requestId: null }
+  const casesByOutcome = [
+    { label: 'real quota failure', fields: { result: { isError: true, structuredContent: yuanFailure, content: [{ type: 'text', text: JSON.stringify(yuanFailure) }] } }, status: 200, charge: false },
+    { label: 'RPC error', fields: { error: { code: -32603, message: 'upstream error' } }, status: 200, charge: false },
+    { label: 'isError only', fields: { result: { isError: true, content: [{ type: 'text', text: 'failed' }] } }, status: 200, charge: false },
+    { label: 'structured business error', fields: { result: { structuredContent: { success: false, result: [] } } }, status: 200, charge: false },
+    { label: 'text business error', fields: { result: { content: [{ type: 'text', text: '{"success":false,"message":"failed"}' }] } }, status: 200, charge: false },
+    { label: 'nested business error', fields: { result: { structuredContent: { data: { success: false, items: [] } } } }, status: 200, charge: false },
+    { label: 'provider quota code', fields: { result: { structuredContent: { code: 900001, message: '余额不足', result: [] } } }, status: 200, charge: false },
+    { label: 'provider non-success code', fields: { result: { structuredContent: { status_code: 403, result: [] } } }, status: 200, charge: false },
+    { label: 'provider error status', fields: { result: { structuredContent: { status: 'error', result: [] } } }, status: 200, charge: false },
+    { label: 'contradictory content', fields: { result: { structuredContent: { result: [] }, content: [{ type: 'text', text: '{"success":false}' }] } }, status: 200, charge: false },
+    { label: 'no business data', fields: { result: { structuredContent: { success: true } } }, status: 502, charge: false },
+    { label: 'empty result', fields: { result: {} }, status: 502, charge: false },
+    { label: 'wrong id', fields: { id: 'wrong', result: { structuredContent: { result: [] } } }, status: 502, charge: false },
+    { label: 'wrong version', fields: { jsonrpc: '1.0', result: { structuredContent: { result: [] } } }, status: 502, charge: false },
+    { label: 'invalid rows', fields: { result: { structuredContent: { result: [null] } } }, status: 502, charge: false },
+    { label: 'valid no-hit', fields: { result: { structuredContent: { result: [] } } }, status: 200, charge: true },
+    { label: 'valid text-only search', fields: { result: { content: [{ type: 'text', text: '{"code":"0000","result":[{"gid":"case-1","code":"900001","content":"当事人主张余额不足"}]}' }] } }, status: 200, charge: true },
+  ]
+  for (const [provider] of providers) {
+    const tool = provider === 'yuandian' ? 'yuandian_search_legal_articles' : provider === 'pkulaw' ? 'search_cases' : 'search_case'
+    for (const format of ['json', 'sse']) {
+      for (const example of casesByOutcome) {
+        const id = randomUUID()
+        const balance = await currentBalance()
+        const before = upstreamCalls
+        const rpc = { jsonrpc: '2.0', id: 1, ...example.fields }
+        const encoded = format === 'json' ? JSON.stringify(rpc) : `: keepalive\r\n\r\ndata: ${JSON.stringify(rpc)}\r\n\r\n`
+        mcpReply = () => new Response(encoded, { headers: { 'content-type': format === 'json' ? 'application/json' : 'text/event-stream' } })
+        const payload = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool } }
+        const reply = await request('mcp/' + provider, payload, session.token, id)
+        assert.equal(reply.status, example.status, `${provider}/${format}/${example.label} HTTP`)
+        if (reply.status === 200) assert.equal(await reply.text(), encoded)
+        assert.equal(await state(id), example.charge ? 'succeeded' : 'refunded', `${provider}/${format}/${example.label} ledger state`)
+        assert.deepEqual((await billingFor([id])).map(e => e.change_points).sort(), example.charge ? [-5] : [-5, 5])
+        assert.equal(await currentBalance(), balance - (example.charge ? 5 : 0))
+        assert.equal((await request('mcp/' + provider, payload, session.token, id)).status, 409)
+        assert.equal(upstreamCalls - before, 1)
+      }
+    }
+  }
+  console.log(`PASS: three-provider JSON/SSE outcomes, ${providers.length * 2 * casesByOutcome.length} ledger and replay cases`)
+
+  for (const [provider, tool, payload] of [
+    ['yuandian', 'yuandian_semantic_search_legal_articles', { success: true, results: { law_article_list: [] } }],
+    ['yuandian', 'yuandian_semantic_search_cases', { success: true, results: { document: [{ scid: 'case-id', title: '案例' }] } }],
+    ['yuandian', 'yuandian_get_legal_article_detail', { success: true, data: { article_id: 'article-id', regulation_name: '民法典', content: '条文' } }],
+    ['yuandian', 'yuandian_get_case_detail', { success: true, data: [{ case_id: 'case-id', content: '案例正文' }] }],
+    ['pkulaw', 'search_cases', { authoritative_cases: [], ordinary_cases: [{ gid: 'case-id', title: '案例' }] }],
+    ['pkulaw', 'get_law_article', { gid: 'law-id', article_content: '条文' }],
+    ['pkulaw', 'list_law_versions', { law_title: '民法典', versions: [{ gid: 'law-id', version_ref: '2021' }] }],
+    ['pkulaw', 'get_law_article_history', { law_title: '民法典', timeline: [{ gid: 'law-id', article_number: '577' }] }],
+    ['wk', 'search_case_keyword', { code: 0, data: { list: [{ case_number: '案号', title: '案例' }] } }],
+  ] as const) {
+    const id = randomUUID()
+    mcpReply = rpcId => Response.json({ jsonrpc: '2.0', id: rpcId, result: { structuredContent: payload } })
+    assert.equal((await request(`mcp/${provider}`, { jsonrpc: '2.0', id: 'string-id', method: 'tools/call', params: { name: tool } }, session.token, id)).status, 200)
+    assert.equal(await state(id), 'succeeded')
+    assert.deepEqual((await billingFor([id])).map(e => e.change_points), [-5])
+  }
+  console.log('PASS: provider-specific legal search, case/detail/history shapes and string RPC IDs')
+
+  const mcpPayload = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_cases' } }
+  const goodEvent = '{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"ordinary_cases":[],"authoritative_cases":[]}}}'
+  for (const [label, body, type, expectedStatus] of [
+    ['malformed JSON', '{', 'application/json', 502],
+    ['empty body', '', 'application/json', 502],
+    ['SSE truncated', `data: ${goodEvent}\n`, 'text/event-stream', 502],
+    ['SSE conflicting duplicate', `data: ${goodEvent}\n\ndata: ${goodEvent}\n\n`, 'text/event-stream', 502],
+    ['oversized body', ' '.repeat(2_000_001), 'application/json', 502],
+    ['SSE multiline and unrelated notification', `data: {"jsonrpc":"2.0","method":"notifications/progress"}\n\ndata: {"jsonrpc":"2.0",\ndata: "id":1,"result":{"structuredContent":{"ordinary_cases":[],"authoritative_cases":[]}}}\n\n`, 'text/event-stream', 200],
+  ] as const) {
+    const id = randomUUID()
+    mcpReply = () => new Response(body, { headers: { 'content-type': type } })
+    const balance = await currentBalance()
+    assert.equal((await request('mcp/pkulaw', mcpPayload, session.token, id)).status, expectedStatus, label)
+    assert.equal(await state(id), expectedStatus === 200 ? 'succeeded' : 'refunded')
+    assert.deepEqual((await billingFor([id])).map(e => e.change_points).sort(), expectedStatus === 200 ? [-5] : [-5, 5])
+    assert.equal(await currentBalance(), balance - (expectedStatus === 200 ? 5 : 0))
+  }
+  const missingRpcId = randomUUID()
+  const beforeMissingRpc = upstreamCalls
+  assert.equal((await request('mcp/pkulaw', { ...mcpPayload, id: undefined }, session.token, missingRpcId)).status, 400)
+  assert.equal(upstreamCalls, beforeMissingRpc)
+  assert.deepEqual(await billingFor([missingRpcId]), [])
+
+  mcpReply = id => Response.json({ jsonrpc: '2.0', id, error: { code: -32603, message: 'upstream failed' } })
+  for (const [provider] of providers) {
+    const id = randomUUID()
+    const balance = await currentBalance()
+    assert.equal((await request(`mcp/${provider}`, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session.token, id)).status, 200)
+    assert.equal(await state(id), 'refunded')
+    assert.deepEqual(await billingFor([id]), [])
+    assert.equal(await currentBalance(), balance)
+  }
+
+  mcpReply = id => Response.json({ jsonrpc: '2.0', id, result: { isError: true, structuredContent: yuanFailure } })
+  const parallelMcpId = randomUUID()
+  const beforeParallelMcp = upstreamCalls
+  const balanceBeforeParallelMcp = await currentBalance()
+  const parallelMcp = await Promise.all(Array.from({ length: 3 }, () => request('mcp/pkulaw', mcpPayload, session.token, parallelMcpId)))
+  assert.deepEqual(parallelMcp.map(response => response.status).sort(), [200, 409, 409])
+  assert.equal(upstreamCalls - beforeParallelMcp, 1)
+  assert.equal(await state(parallelMcpId), 'refunded')
+  assert.deepEqual((await billingFor([parallelMcpId])).map(e => e.change_points).sort(), [-5, 5])
+  assert.equal(await currentBalance(), balanceBeforeParallelMcp)
+
+  const pendingMcp = randomUUID()
+  const beforePendingMcp = await currentBalance()
+  await query(`CREATE FUNCTION reject_mcp_refund() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    IF NEW.status='refunded' THEN RAISE EXCEPTION 'injected MCP refund fault'; END IF; RETURN NEW; END $$`)
+  await query('CREATE TRIGGER test_mcp_refund BEFORE UPDATE ON ai_gateway_requests FOR EACH ROW EXECUTE FUNCTION reject_mcp_refund()')
+  try {
+    const response = await request('mcp/pkulaw', mcpPayload, session.token, pendingMcp)
+    assert.equal(response.status, 200)
+    assert.equal(await state(pendingMcp), 'refund_pending')
+    assert.deepEqual((await billingFor([pendingMcp])).map(e => e.change_points), [-5])
+    assert.equal(await currentBalance(), beforePendingMcp - 5)
+    assert.equal((await request('mcp/pkulaw', mcpPayload, session.token, pendingMcp)).status, 409)
+  } finally {
+    await query('DROP TRIGGER test_mcp_refund ON ai_gateway_requests')
+    await query('DROP FUNCTION reject_mcp_refund()')
+  }
+  await Promise.all([reconcileAiRequests(), reconcileAiRequests(), reconcileAiRequests()])
+  assert.equal(await state(pendingMcp), 'refunded')
+  assert.deepEqual((await billingFor([pendingMcp])).map(e => e.change_points).sort(), [-5, 5])
+  assert.equal(await currentBalance(), beforePendingMcp)
+  mcpReply = undefined
+  console.log('PASS: MCP malformed, truncated, oversized and multiline responses; missing RPC ID; failed refund and concurrent reconciliation')
+
+  const splitId = randomUUID()
+  streamMode = 'split'
+  assert.match(await (await request('chat/completions', { ...chat, stream: true }, session.token, splitId)).text(), /\[DONE\]/)
+  assert.equal(await state(splitId), 'succeeded')
+  assert.deepEqual((await billingFor([splitId])).map(e => e.change_points), [-2])
+  const interruptedId = randomUUID()
+  streamMode = 'interrupted'
+  const interrupted = await request('chat/completions', { ...chat, stream: true }, session.token, interruptedId)
+  await assert.rejects(interrupted.text())
+  assert.equal(await state(interruptedId), 'refunded')
+  assert.deepEqual((await billingFor([interruptedId])).map(e => e.change_points).sort(), [-2, 2])
+  streamMode = 'normal'
+  console.log('PASS: A26 split SSE terminal event and interrupted stream with literal [DONE] in content')
+
+  const faultId = randomUUID()
+  await query(`CREATE FUNCTION reject_gateway_success() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    IF NEW.status='succeeded' THEN RAISE EXCEPTION 'injected success fault'; END IF; RETURN NEW; END $$`)
+  await query('CREATE TRIGGER test_success BEFORE UPDATE ON ai_gateway_requests FOR EACH ROW EXECUTE FUNCTION reject_gateway_success()')
+  try { assert.equal((await request('chat/completions', chat, session.token, faultId)).status, 500) }
+  finally { await query('DROP TRIGGER test_success ON ai_gateway_requests'); await query('DROP FUNCTION reject_gateway_success()') }
+  assert.equal(await state(faultId), 'refunded')
+  assert.deepEqual((await billingFor([faultId])).map(e => e.change_points).sort(), [-2, 2])
+
+  let releaseChat!: () => void
+  chatGate = new Promise(resolve => { releaseChat = resolve })
+  const beforeParallel = upstreamCalls
+  const parallelIds = Array.from({ length: 3 }, () => randomUUID())
+  const concurrent = parallelIds.map(id => request('chat/completions', chat, session.token, id))
+  try {
+    for (let i = 0; i < 200 && upstreamCalls < beforeParallel + 3; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(upstreamCalls - beforeParallel, 3)
+    assert.equal((await request('chat/completions', chat)).status, 429)
+    assert.equal(upstreamCalls - beforeParallel, 3)
+  } finally { releaseChat(); chatGate = undefined }
+  assert.deepEqual((await Promise.all(concurrent)).map(res => res.status), [200, 200, 200])
+  assert.equal((await billingFor(parallelIds)).length, 3)
+  console.log('PASS: A19 gateway concurrency limit and A24 failed success persistence')
+
+  // 请求已进入供应商后客户端断连，供应商迟到结果只触发恢复。
+  chatGate = new Promise(resolve => { releaseChat = resolve })
+  const disconnectId = randomUUID()
+  const abort = new AbortController()
+  const beforeDisconnect = upstreamCalls
+  const disconnected = originalFetch(`http://127.0.0.1:${port}/api/ai/chat/completions`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + session.token, 'x-ai-request-id': disconnectId, 'Content-Type': 'application/json' },
+    body: JSON.stringify(chat), signal: abort.signal,
+  })
+  const rejected = assert.rejects(disconnected, { name: 'AbortError' })
+  try {
+    for (let i = 0; i < 200 && upstreamCalls === beforeDisconnect; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(upstreamCalls, beforeDisconnect + 1)
+    abort.abort()
+    await rejected
+    // 等待本机 HTTP 连接关闭事件传递到服务端后再返回供应商结果。
+    await new Promise(resolve => setTimeout(resolve, 50))
+  } finally { abort.abort(); releaseChat(); chatGate = undefined }
+  for (let i = 0; i < 200 && await state(disconnectId) !== 'refunded'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(await state(disconnectId), 'refunded')
+  assert.deepEqual((await billingFor([disconnectId])).map(e => e.change_points).sort(), [-2, 2])
+  console.log('PASS: A26 client disconnect before provider result, full refund')
+  await query('UPDATE point_accounts SET balance_points=1 WHERE user_id=$1', [session.user.id])
+  const beforePositiveInsufficient = upstreamCalls
+  const insufficientIds = Array.from({ length: providers.length + 1 }, () => randomUUID())
+  assert.equal((await request('chat/completions', chat, session.token, insufficientIds[0])).status, 400)
+  for (const [[provider, tool], id] of providers.map((value, index) => [value, insufficientIds[index + 1]] as const)) {
+    assert.equal((await request('mcp/' + provider, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool } }, session.token, id)).status, 400)
+  }
+  assert.equal(upstreamCalls, beforePositiveInsufficient)
+  assert.deepEqual(await billingFor(insufficientIds), [])
+  assert.equal(await currentBalance(), 1)
   await query('UPDATE point_accounts SET balance_points=0 WHERE user_id=$1', [session.user.id])
-  assert.equal((await request('mcp/pkulaw', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status, 200)
+  const zeroProtocolIds = []
+  for (const [provider] of providers) {
+    const id = randomUUID()
+    zeroProtocolIds.push(id)
+    assert.equal((await request('mcp/' + provider, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session.token, id)).status, 200)
+  }
+  assert.deepEqual(await billingFor(zeroProtocolIds), [])
+  assert.equal(await currentBalance(), 0)
   const beforeUnfundedMcp = upstreamCalls
   assert.equal((await callMcp('pkulaw', 'search_cases')).status, 400)
+  assert.equal((await callMcp('yuandian', 'yuandian_get_legal_article_detail')).status, 400)
   assert.equal(upstreamCalls, beforeUnfundedMcp)
   const beforeDenied = upstreamCalls
   assert.equal((await request('chat/completions', chat)).status, 400)

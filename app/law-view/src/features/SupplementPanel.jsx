@@ -11,7 +11,7 @@ function suggestedPage(material,item){
   return index>=0?index+1:1;
 }
 
-export function SupplementPanel({record,item,onCancel,onCommit,editingPending=false}){
+export function SupplementPanel({record,item,onCancel,onCommit,editingPending=false,canUseCloud=()=>false}){
   const pending=editingPending&&record.materials.find(material=>material.id===item.supplement?.material);
   const [selected,setSelected]=useState(pending?{material:pending,title:pending.title,page:item.supplement.page||1,detail:item.supplement.detail||''}:null);
   const [adjust,setAdjust]=useState(Boolean(pending)),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -45,7 +45,7 @@ export function SupplementPanel({record,item,onCancel,onCommit,editingPending=fa
         const task={done:0,total:1,name:selected.file.name,phase:'store'};
         setTaskProgress(task);
         newMaterial=await registerFile(selected.file,'material',record.demo?'':record.id);
-        newMaterial=await parseImportedMaterial(selected.file,newMaterial,record.demo?'':record.id,false,page=>setTaskProgress({...task,phase:'parse',page}));
+        newMaterial=await parseImportedMaterial(selected.file,newMaterial,record.demo?'':record.id,false,page=>setTaskProgress({...task,phase:'parse',page}),canUseCloud());
         material=newMaterial;
         if(selected.detail&&!newMaterial.parsedText){
           newMaterial.parsedText=selected.detail;

@@ -3,10 +3,8 @@
 import base64
 from dataclasses import dataclass
 from hashlib import sha256
-from io import BytesIO
 import json
 import os
-from math import ceil, floor
 from pathlib import Path
 import sys
 import time
@@ -14,10 +12,8 @@ from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
-from PIL import Image, ImageOps
-import pypdfium2 as pdfium
 
-from .hybrid_regions import Block, Box, Region, box, parse_table
+from .hybrid_regions import Block, Box, box, parse_table
 
 ENDPOINT = "https://api.z.ai/api/paas/v4/"
 MODEL = "glm-ocr"
@@ -33,102 +29,6 @@ class Crop:
     mime: str
     width: int
     height: int
-
-
-class VisualSource:
-    def __init__(self, path: Path, expected_sha256: str):
-        if sha256(path.read_bytes()).hexdigest() != expected_sha256:
-            raise ValueError("原件哈希不一致")
-        self.path = path
-        self.sha256 = expected_sha256
-        self.pdf = None
-        if path.suffix.lower() == ".pdf":
-            self.pdf = pdfium.PdfDocument(path)
-            self.page_count = len(self.pdf)
-        else:
-            self.page_count = 1
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        if self.pdf is not None:
-            self.pdf.close()
-
-    def media(self, page_number: int, lines) -> str:
-        if self.pdf is None:
-            return "raster_unknown"
-        page = self.pdf[page_number - 1]
-        try:
-            textpage = page.get_textpage()
-            try:
-                chars = textpage.count_chars()
-            finally:
-                textpage.close()
-        finally:
-            page.close()
-        if chars < 10 or (lines and sum(line.from_ocr for line in lines) / len(lines) >= .85):
-            return "scan"
-        return "native_text"
-
-    def render(self, page_number: int) -> Image.Image:
-        if not 1 <= page_number <= self.page_count:
-            raise ValueError("物理页越界")
-        if self.pdf is not None:
-            page = self.pdf[page_number - 1]
-            try:
-                w, h = page.get_size()
-                scale = min(3.0, (MAX_IMAGE_PIXELS / (w * h)) ** .5)
-                bitmap = page.render(scale=scale)
-                try:
-                    return bitmap.to_pil().convert("RGB")
-                finally:
-                    bitmap.close()
-            finally:
-                page.close()
-        with Image.open(self.path) as source:
-            if source.format not in ("JPEG", "PNG", "WEBP") or source.width * source.height > MAX_IMAGE_PIXELS:
-                raise ValueError("原件图像格式或像素超限")
-            return ImageOps.exif_transpose(source).convert("RGB")
-
-
-def nonblank(image: Image.Image) -> bool:
-    thumb = image.convert("L")
-    thumb.thumbnail((512, 512))
-    histogram = thumb.histogram()
-    # 保守阈值，浅色内容或版面不明仍需由文字层检查。
-    return sum(histogram[:245]) >= max(3, thumb.width * thumb.height * .0002)
-
-
-def crop_image(image: Image.Image, region: Region) -> Crop:
-    w, h = image.size
-    l, t, r, b = region.bbox
-    pixels = (max(0, floor(l * w)), max(0, floor(t * h)), min(w, ceil(r * w)), min(h, ceil(b * h)))
-    clipped = image.crop(pixels)
-    # 真实的小区域可能小于云端可接收图像尺寸（实测 66×68 PNG 返回 1214）。
-    # 仅重采样授权区域，保持其原件坐标和内容范围。
-    if min(clipped.size) < 128:
-        scale = min(256 / min(clipped.size), (MAX_IMAGE_PIXELS / (clipped.width * clipped.height)) ** .5)
-        clipped = clipped.resize((max(1, round(clipped.width * scale)), max(1, round(clipped.height * scale))),
-                                 Image.Resampling.BICUBIC)
-    output = BytesIO()
-    clipped.save(output, format="PNG")
-    mime = "image/png"
-    # 含扫描噪声的 PNG 可能比相同尺寸的高质量 JPEG 大数倍，拉长上传时间。
-    # 不降采样，保留细字、原始裁剪范围与所有坐标变换。
-    if output.tell() > 550_000:
-        output = BytesIO()
-        try:
-            clipped.save(output, format="JPEG", quality=96, subsampling=0, optimize=True)
-        except OSError:
-            # 高噪声图像可能耗尽 JPEG 优化编码器的输出缓冲区。
-            output = BytesIO()
-            clipped.save(output, format="JPEG", quality=96, subsampling=0)
-        mime = "image/jpeg"
-    if output.tell() > 9_900_000:
-        raise ValueError("裁剪图超过服务文件大小限制")
-    bounds = (pixels[0] / w, pixels[1] / h, pixels[2] / w, pixels[3] / h)
-    return Crop(region.page, bounds, output.getvalue(), mime, clipped.width, clipped.height)
 
 
 def response_blocks(response: dict, crop: Crop, request_id: str, *, coordinate_mode: str = "pixel",

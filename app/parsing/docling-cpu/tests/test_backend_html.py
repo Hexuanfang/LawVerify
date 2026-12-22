@@ -8,11 +8,10 @@ import time
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path, PurePath
-from unittest.mock import Mock, mock_open, patch
+from unittest.mock import mock_open, patch
 from urllib.parse import quote
 
 import pytest
-import requests
 from bs4 import BeautifulSoup
 from docling_core.types.doc import (
     CodeItem,
@@ -106,7 +105,10 @@ def test_resolve_relative_path():
 
     relative_path = "subdir/another.html"
     expected_abs_loc = "/local/path/to/subdir/another.html"
-    assert html_doc._resolve_relative_path(relative_path) == expected_abs_loc
+    assert (
+        Path(html_doc._resolve_relative_path(relative_path))
+        == Path(expected_abs_loc).resolve()
+    )
 
     absolute_path = "/absolute/path/to/file.html"
     with pytest.raises(
@@ -1647,7 +1649,7 @@ def test_extract_parent_hyperlinks():
     annotated_text_list = backend._extract_text_and_hyperlink_recursively(
         div_tag, find_parent_annotation=True
     )
-    assert str(annotated_text_list[0].hyperlink) == a_tag.get("href")
+    assert Path(annotated_text_list[0].hyperlink) == Path(a_tag.get("href"))
 
 
 def test_code_language_hint_prefers_prefixed_class():
@@ -2624,7 +2626,7 @@ def test_path_traversal_blocked_in_resolve_relative_path():
 
     # Valid relative paths work
     result = html_doc._resolve_relative_path("images/photo.png")
-    assert "/tmp/docs/images/photo.png" in result
+    assert Path(result) == Path("/tmp/docs/images/photo.png").resolve()
     assert "etc" not in result
 
     # Absolute paths blocked with local base_path
@@ -2883,7 +2885,7 @@ def test_valid_local_paths_still_work():
     html_doc.base_path = str(html_path)
 
     resolved = html_doc._resolve_relative_path("example_image_01.png")
-    assert "tests/data/html" in resolved
+    assert Path(resolved).parent == html_path.parent
     assert "example_image_01.png" in resolved
 
 

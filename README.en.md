@@ -30,9 +30,9 @@ cargo test --locked --manifest-path app/src-tauri/Cargo.toml
 .\dev-workbench.cmd
 ```
 
-For native desktop builds, backend configuration, and verification commands, see the [desktop guide](docs/development/desktop-dev-commands.md).
+For native desktop builds, backend configuration, and verification commands, see the [desktop guide](docs/development/桌面开发与验收.md).
 
-The desktop app stores case data in `workspace-v1` under the current user's application data directory. [Workspace storage](docs/development/workspace-storage.md)
+The desktop app stores case data in `workspace-v1` under the current user's application data directory. [Workspace storage](docs/development/桌面工作区存储.md)
 
 ## Website and cloud platform
 
@@ -53,4 +53,4 @@ npm --prefix cloud-server run migrate
 
 The script manages ports `4273` and `8788`. Check which processes own those ports before running it, since it stops their current owners. Run `platform-dev.cmd stop` to stop the local services. Set `LAWVERIFY_ACCOUNT_URL=http://127.0.0.1:8788` to connect the desktop app to the local account service.
 
-[Platform development](docs/development/platform-dev-commands.md) · [Deployment](deploy/README.md) · [Docker](docs/deployment/deployment-docker.md)
+[Platform development](docs/development/平台联调一键命令.md) · [Deployment](deploy/README.md) · [Docker](docs/deployment/官网与云端平台Docker部署.md)

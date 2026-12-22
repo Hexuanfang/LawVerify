@@ -33,7 +33,7 @@ Windows 使用随包 `evidence.cmd`。已经配置项目运行环境时，也可
 
 把 [`harness/config.example.toml`](../harness/config.example.toml) 复制为本案配置。配置文件若置于运行目录，`case.catalog` 填 `associated/case.catalog.json`，`service.snapshot` 填 `associated/case.snapshot.json`；相对路径以配置文件所在目录为基准。补检地址、服务端口和两个本地令牌由流程管理，索引代次从 SQLite 读取。配置中显式填写了代次时，两者须一致。省略 `--config` 时模型外发关闭，适用于本地检查，需模型的片段会在结果中显示未完成。
 
-经案卷授权后，保留 `name = "qwen3.8-flash"`，并启用 `case.allow_model_transfer`。正式入口将模型与 MCP 请求发往账户网关，供应商凭据由云端配置。模型单次调用最多 30 秒。需要法条和案例时按案配置已评审的 `service.review_profile`。详见 [Harness 服务说明](../harness/docs/service-api.md)。
+经案卷授权后，保留 `name = "qwen3.8-flash"`，并启用 `case.allow_model_transfer`。正式入口将模型与 MCP 请求发往账户网关，供应商凭据由云端配置。模型单次调用最多 30 秒。需要法条和案例时按案配置已评审的 `service.review_profile`。详见 [Harness 服务说明](../harness/docs/核验服务HTTP接口.md)。
 
 已单独启动 Harness 的调用方仍可运行 `retrieval/evidence.cmd document verify --work <运行目录> --port <端口>`，令牌沿用 `HARNESS_SERVICE_TOKEN`。这一方式的检索和 Harness 服务生命周期由调用方管理。
 

@@ -10,6 +10,7 @@
     "admin": "node dist/scripts/admin-account.js",
     "admin:dev": "node ./node_modules/tsx/dist/cli.mjs src/scripts/admin-account.ts",
     "test:ai": "node --import tsx src/scripts/test-ai-gateway.ts",
+    "test:billing": "node --import tsx src/scripts/test-billing-safety.ts",
     "test:chat-provider": "node --import tsx --test src/scripts/test-chat-provider.ts",
     "test:download": "node --import tsx src/scripts/test-release-download.ts",
     "test:features": "node --import tsx src/scripts/test-referrals-analytics.ts",

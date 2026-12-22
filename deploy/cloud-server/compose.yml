@@ -33,6 +33,7 @@ services:
       - "127.0.0.1:8788:8788"
     volumes:
       - ${RELEASE_DIR:-./releases}:/opt/lawverify/app/release:ro
+      - ${MODEL_DIR:-./models}:/opt/lawverify/deploy/models:ro
     depends_on:
       postgres:
         condition: service_healthy

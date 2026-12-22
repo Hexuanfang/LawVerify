@@ -1,5 +1,4 @@
 from contextlib import redirect_stdout
-from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
@@ -8,16 +7,14 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from PIL import Image
 
-from parsing.adapter.glm_ocr import Crop, VisualSource, crop_image, response_blocks
-from parsing.adapter.hybrid_regions import Region, parse_table
+from parsing.adapter.glm_ocr import Crop, response_blocks
+from parsing.adapter.hybrid_regions import parse_table
 
 
 class LayoutTests(TestCase):
     def test_crop_coordinates_round_trip_and_wrong_dialect(self):
-        image = Image.new("RGB", (1000, 800), "white")
-        crop = crop_image(image, Region(2, (.2, .25, .6, .75), ("table",)))
+        crop = Crop(2, (.2, .25, .6, .75), b"", "image/png", 400, 400)
         response = {"data_info": {"num_pages": 1, "pages": [{"width": 400, "height": 400}]},
                     "layout_details": [[{"index": 0, "label": "text", "bbox_2d": [100, 100, 200, 300],
                                          "width": 400, "height": 400, "content": "example"}]]}
@@ -29,13 +26,6 @@ class LayoutTests(TestCase):
         with self.assertRaises(ValueError):
             response_blocks(response, crop, "test")
 
-    def test_small_crop_resamples_without_expanding_authorized_bounds(self):
-        image = Image.new("RGB", (1000, 1000), "white")
-        region = Region(1, (.2, .2, .25, .25), ("small_text",))
-        crop = crop_image(image, region)
-        self.assertEqual(crop.bbox, region.bbox)
-        self.assertEqual((crop.width, crop.height), (256, 256))
-
     def test_table_spans_and_unsafe_html(self):
         grid = parse_table('<table><tr><th rowspan="2">A</th><th>B</th></tr><tr><td>10</td></tr></table>')
         self.assertEqual((grid.rows, grid.cols), (2, 2))
@@ -45,16 +35,6 @@ class LayoutTests(TestCase):
                         '<table><tr><td><script>x</script></td></tr></table>'):
             with self.assertRaises(ValueError):
                 parse_table(invalid)
-
-    def test_pdf_render_without_context_manager_assumption(self):
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "one.pdf"
-            Image.new("RGB", (120, 80), "white").save(path, "PDF")
-            with VisualSource(path, sha256(path.read_bytes()).hexdigest()) as source:
-                self.assertEqual(source.page_count, 1)
-                self.assertEqual(source.media(1, []), "scan")
-                image = source.render(1)
-                self.assertEqual(image.size[0] / image.size[1], 1.5)
 
     def test_invalid_table_does_not_discard_valid_neighboring_text(self):
         crop = Crop(1, (0, 0, 1, 1), b"", "image/png", 100, 100)
@@ -68,14 +48,6 @@ class LayoutTests(TestCase):
         self.assertEqual(invalid[0]["bbox"], (.1, .1, .9, .6))
         with self.assertRaises(ValueError):
             response_blocks(response, crop, "test")
-
-    def test_noisy_png_uses_high_quality_jpeg_without_geometry_change(self):
-        import numpy as np
-        image = Image.fromarray(np.random.default_rng(7).integers(0,256,(550,650,3),dtype=np.uint8),"RGB")
-        crop = crop_image(image, Region(1, (0, 0, 1, 1), ("scan",)))
-        self.assertEqual(crop.mime, "image/jpeg")
-        self.assertEqual((crop.width, crop.height), (650, 550))
-        self.assertEqual(crop.bbox, (0, 0, 1, 1))
 
     def test_single_file_pending_is_successful_execution_with_status(self):
         from parsing.parse import main

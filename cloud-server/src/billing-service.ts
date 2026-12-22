@@ -7,7 +7,7 @@ import { AppError } from './core/app-error.js'
 import { createGatewayRechargeOrder, getPaymentProviderStatuses, queryGatewayRechargeOrder } from './integrations/payment.js'
 import { readDevStore, updateDevStore } from './infrastructure/dev-store.js'
 import { getPool, isDatabaseEnabled, query } from './infrastructure/postgres.js'
-import { accountSummary, billingOrders, billingPackages, usageSummary } from './mock-data.js'
+import { accountSummary, billingOrders, billingPackages } from './mock-data.js'
 import type { BillingOrder, BillingPackage, PointLedgerEntry, UsageMetric } from './types.js'
 
 type PaymentOrderRow = {

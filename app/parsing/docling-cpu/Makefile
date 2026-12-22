@@ -4,7 +4,7 @@ help: ## Show available targets.
 	@awk 'BEGIN {FS = ":.*##"; print "Available targets:"} /^[a-zA-Z0-9_.-]+:.*##/ {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 setup: ## Install CI-style development environment.
-	uv sync --frozen --group dev --all-extras --no-group docs --no-group examples
+	uv sync --frozen --group dev --extra all --no-group docs
 
 hooks-install: ## Install git hooks via prek.
 	uv run prek install
@@ -59,9 +59,8 @@ dprint-fix: ## Run dprint formatter.
 test: ## Run the default test suite.
 	uv run pytest -v tests
 
-docs-render: ## Pre-render notebooks and CLI reference for the docs site.
+docs-render: ## Pre-render notebooks for the upstream documentation reference.
 	uv run --no-sync python scripts/render_notebooks.py
-	uv run --no-sync python scripts/render_cli_reference.py
 
 docs-build: docs-render ## Build the static docs site with Zensical.
 	uv run --no-sync zensical build

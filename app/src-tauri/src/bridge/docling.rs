@@ -155,6 +155,13 @@ pub(super) fn evidence_command(app: &AppHandle) -> Result<Command, String> {
         return Err("本机 Python 后端未就绪，请核对证据运行环境。".into());
     }
     let mut command = Command::new(python);
+    let data = app.path().app_data_dir().map_err(|_| "无法定位本机模型目录。")?;
+    let model_cache = std::env::var_os("LAWVERIFY_MODEL_CACHE_DIR").map(PathBuf::from)
+        .unwrap_or_else(|| data.join("models-v1"));
+    if !model_cache.is_absolute() {
+        return Err("本机模型目录必须为绝对路径。".into());
+    }
+    command.env("LAWVERIFY_MODEL_CACHE_DIR", model_cache);
     command.current_dir(project).args(["-I", "-B", "-X", "utf8", "-u", "-c",
         "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('desktop_backend', run_name='__main__')"]);
     #[cfg(windows)]
@@ -361,6 +368,7 @@ pub async fn process_docling_file(window: WebviewWindow, request: Request<'_>) -
     let revision = header("x-lawverify-revision").and_then(|value| value.parse::<u32>().ok()).unwrap_or(1);
     let companion = mode == "render" || header("x-lawverify-import-lane") == Some("small");
     let page = header("x-lawverify-page").and_then(|value| value.parse::<u32>().ok()).unwrap_or(0);
+    let allow_visual_ocr = header("x-lawverify-ocr-authorized") == Some("true");
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("无法读取所选文件。".into());
     };
@@ -388,7 +396,7 @@ pub async fn process_docling_file(window: WebviewWindow, request: Request<'_>) -
                 drop(stream);
                 let op = if mode == "render" { "render" } else { "parse" };
                 let supplement = mode == "supplement";
-                let request = format!(r#"{{"protocolVersion":1,"op":"{op}","file":"{file}","materialId":"{material}","parseRevision":{revision},"supplement":{supplement},"page":{page},"caseId":"{parse_case}"}}"#);
+                let request = format!(r#"{{"protocolVersion":1,"op":"{op}","file":"{file}","materialId":"{material}","parseRevision":{revision},"supplement":{supplement},"page":{page},"caseId":"{parse_case}","allowVisualOcr":{allow_visual_ocr}}}"#);
                 server.call_with_progress(&request, |done, total, phase| {
                     let _ = window.eval(format!(
                         r#"window.dispatchEvent(new CustomEvent('lawverify:parse-progress',{{detail:["{material}",{revision},{done},{total},"{phase}"]}}));"#

@@ -37,8 +37,9 @@ def _encoded(value):
 def _parser_fingerprint():
     adapter = Path(__file__).resolve().parent
     modules = sorted(path for path in adapter.iterdir() if path.is_file() and path.suffix in {".py", ".pyc"})
+    datamodel = adapter.parent / "docling-cpu" / "docling" / "datamodel"
     files = [*modules, adapter / "_glm_sdk" / "requirements.lock",
-             adapter.parent / "docling-cpu" / "SHA256SUMS"]
+             datamodel / "base_models.py", datamodel / "document.py"]
     return sha256(_encoded([(path.name, digest_file(path)) for path in files])).hexdigest()
 
 

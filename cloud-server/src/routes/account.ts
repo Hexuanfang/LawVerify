@@ -7,8 +7,9 @@ import { sendPhoneCode, withVerifiedPhoneCode } from '../commercial/phone-code.j
 import { createUserFeedback } from '../feedback-service.js'
 import { getBillingAccountSummary, getUsageSummary, listRechargePointLedger } from '../billing-service.js'
 import { sendSuccess } from '../http.js'
+import { AppError } from '../core/app-error.js'
 import { authenticate, isPlatformAdminEmail, requirePermission } from '../middleware/authenticate.js'
-import { consumePointAction, listPointPolicies, quotePointAction, refundPointAction } from '../point-service.js'
+import { listPointPolicies, quotePointAction } from '../point-service.js'
 import { getReferralSummary } from '../referral-service.js'
 import { eventBatchSchema, getAnalyticsPreference, ingestProductEvents, setAnalyticsPreference } from '../analytics-service.js'
 import { isAllowedRegistrationEmail } from '../commercial/admin-identifiers.js'
@@ -59,21 +60,6 @@ const pointActionSchema = z.object({
     'pleading_full',
   ]),
   units: z.coerce.number().int().positive().max(500).optional(),
-})
-
-const pointConsumeSchema = pointActionSchema.extend({
-  idempotencyKey: z.string().min(8, '缺少有效的幂等键。'),
-  workspaceId: z.string().min(1).optional(),
-  resourceType: z.string().min(1).optional(),
-  resourceId: z.string().min(1).optional(),
-  note: z.string().max(120).optional(),
-})
-
-const pointRefundSchema = z.object({
-  refundOperationKey: z.string().min(8, '缺少有效的退款幂等键。'),
-  sourceOperationKey: z.string().min(8).optional(),
-  sourceEntryId: z.string().min(1).optional(),
-  note: z.string().max(120).optional(),
 })
 
 const feedbackCreateSchema = z.object({
@@ -198,18 +184,10 @@ accountRouter.post('/points/quote', authenticate, requirePermission('account.rea
   sendSuccess(response, result)
 })
 
-accountRouter.post('/points/consume', authenticate, requirePermission('account.read'), async (request, response) => {
-  const payload = pointConsumeSchema.parse(request.body ?? {})
-  const result = await consumePointAction(request.actor!, payload)
-  sendSuccess(response, result)
+// 账务写入仅由实际业务操作及受控的服务端恢复流程触发。
+accountRouter.post(['/points/consume', '/points/refund'], authenticate, requirePermission('account.read'), () => {
+  throw new AppError('该接口不允许直接操作积分，请通过业务入口或反馈申诉。', 403, 'BILLING_PERMISSION_DENIED')
 })
-
-accountRouter.post('/points/refund', authenticate, requirePermission('account.read'), async (request, response) => {
-  const payload = pointRefundSchema.parse(request.body ?? {})
-  const result = await refundPointAction(request.actor!, payload)
-  sendSuccess(response, result)
-})
-
 accountRouter.get('/point-ledger', authenticate, requirePermission('account.read'), async (request, response) => {
   const result = await listRechargePointLedger(request.actor!, 100)
   sendSuccess(response, result)

@@ -5,7 +5,6 @@ import logging
 import os
 import unicodedata
 import warnings
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
@@ -25,42 +24,28 @@ from pydantic import (
 from typing_extensions import Self, deprecated
 
 from docling.datamodel import (
-    asr_model_specs,
     stage_model_specs,
-    vlm_model_specs,
 )
 
 # Import the following for backwards compatibility
-from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
+from docling.datamodel.accelerator_options import AcceleratorOptions
 from docling.datamodel.chart_extraction_options import (
-    ChartExtractionModelKind,
-    ChartExtractionModelOptions,
     ChartExtractionVlmEngineOptions,
 )
 from docling.datamodel.extraction_options import ExtractionPromptStyle
 from docling.datamodel.kserve_v2_options import KserveV2OptionsMixin
 from docling.datamodel.layout_model_specs import (
-    DOCLING_LAYOUT_EGRET_LARGE,
-    DOCLING_LAYOUT_EGRET_MEDIUM,
-    DOCLING_LAYOUT_EGRET_XLARGE,
     DOCLING_LAYOUT_HERON,
-    DOCLING_LAYOUT_HERON_101,
-    DOCLING_LAYOUT_V2,
     LayoutModelConfig,
-)
-from docling.datamodel.object_detection_engine_options import (
-    BaseObjectDetectionEngineOptions,
 )
 from docling.datamodel.picture_classification_options import (
     DocumentPictureClassifierOptions,
 )
 from docling.datamodel.pipeline_options_asr_model import (
-    ApiAsrOptions,
     InlineAsrOptions,
 )
 from docling.datamodel.pipeline_options_vlm_model import (
     ApiVlmOptions,
-    InferenceFramework,
     InlineVlmOptions,
     ResponseFormat,
 )
@@ -70,15 +55,8 @@ from docling.datamodel.stage_model_specs import (
     StagePresetMixin,
     VlmModelSpec,
 )
-from docling.datamodel.vlm_engine_options import BaseVlmEngineOptions
 from docling.datamodel.vlm_model_specs import (
-    GRANITE_VISION_4_1_TRANSFORMERS,
-    GRANITE_VISION_OLLAMA as granite_vision_vlm_ollama_conversion_options,
-    GRANITE_VISION_TRANSFORMERS as granite_vision_vlm_conversion_options,
     NU_EXTRACT_2B_TRANSFORMERS,
-    SMOLDOCLING_MLX as smoldocling_vlm_mlx_conversion_options,
-    SMOLDOCLING_TRANSFORMERS as smoldocling_vlm_conversion_options,
-    VlmModelType,
 )
 from docling.datamodel.vlm_prompts import DocLangTask, doclang_prompt
 from docling.models.inference_engines.object_detection.base import (
@@ -1669,13 +1647,13 @@ class ConvertPipelineOptions(PipelineOptions):
         ),
     ] = False
     media_asr_options: Annotated[
-        InlineAsrOptions,
+        InlineAsrOptions | None,
         Field(
             description=(
                 "Speech recognition model for the media files of `do_media_conversion`."
             )
         ),
-    ] = asr_model_specs.WHISPER_TINY
+    ] = None
 
 
 class PaginatedPipelineOptions(ConvertPipelineOptions):
@@ -1956,154 +1934,6 @@ class LayoutPostprocessorOptions(BaseLayoutPostprocessorOptions):
             )
         ),
     ] = True
-
-
-class AsrPipelineOptions(PipelineOptions):
-    """Configuration options for the Automatic Speech Recognition (ASR) pipeline.
-
-    This pipeline processes audio files and converts speech to text using Whisper-based models.
-    Supports various audio formats (MP3, WAV, FLAC, etc.) and video files with audio tracks.
-    """
-
-    asr_options: Annotated[
-        InlineAsrOptions | ApiAsrOptions,
-        Field(
-            description=(
-                "Automatic Speech Recognition (ASR) model configuration for audio transcription. Specifies which "
-                "ASR model to use (e.g., Whisper variants) and model-specific parameters for speech-to-text conversion. "
-                "Use `ApiAsrOptions` (with `enable_remote_services=True`) to transcribe with an OpenAI-compatible "
-                "server instead of a model loaded in this process."
-            )
-        ),
-    ] = asr_model_specs.WHISPER_TINY
-    keep_media: Annotated[
-        bool,
-        Field(
-            description=(
-                "Reference the input file as the audio (or video) of the transcript "
-                "track, so that e.g. a DocLang archive stores it. The document then "
-                "holds the input's local path. Only file inputs are supported; for a "
-                "stream, no media is kept."
-            )
-        ),
-    ] = False
-
-
-from docling.utils.video_frame_sampling import VideoFrameSamplingMode  # noqa: E402
-
-
-class VideoPipelineOptions(PipelineOptions):
-    """Configuration options for the video pipeline.
-
-    Controls ASR transcription, frame sampling strategy, and optional
-    scene description for video documents.
-
-    Recommended configs by use case:
-      - Business meetings:  frame_sampling_mode=SCENE_CHANGE, scene_change_prominence=0.03
-      - Lecture recordings: frame_sampling_mode=SCENE_CHANGE, cuts_per_minute=2.0
-      - General video:      frame_sampling_mode=FIXED_INTERVAL, frame_interval_seconds=10.0
-    """
-
-    asr_options: Annotated[
-        InlineAsrOptions | ApiAsrOptions,
-        Field(description="ASR model configuration for the video audio track."),
-    ] = asr_model_specs.WHISPER_TINY
-    keep_media: Annotated[
-        bool,
-        Field(
-            description=(
-                "Reference the input file as the video of the track, so that e.g. a "
-                "DocLang archive stores it. The document then holds the input's local "
-                "path. Only file inputs are supported; for a stream, no media is kept."
-            )
-        ),
-    ] = False
-
-    frame_sampling_mode: Annotated[
-        VideoFrameSamplingMode,
-        Field(description="How representative video frames are selected."),
-    ] = VideoFrameSamplingMode.FIXED_INTERVAL
-
-    frame_interval_seconds: Annotated[
-        float,
-        Field(gt=0, description="Fixed frame sampling interval in seconds."),
-    ] = 10.0
-
-    scene_change_prominence: Annotated[
-        float | None,
-        Field(
-            default=None,
-            ge=0,
-            description="Prominence for local peak detection. None = auto-calibrate.",
-        ),
-    ] = None
-
-    scene_change_probe_fps: Annotated[
-        float,
-        Field(gt=0, description="Low frame rate used for scene-change probing."),
-    ] = 1.0
-
-    min_scene_duration_seconds: Annotated[
-        float,
-        Field(ge=0, description="Minimum duration before accepting a new scene."),
-    ] = 2.0
-
-    max_sampled_frames: Annotated[
-        int | None,
-        Field(
-            default=200,
-            gt=0,
-            description=(
-                "Maximum number of frames sampled per video; sampling stops once it "
-                "is reached. The default of 200 bounds memory and output size "
-                "(about 33 minutes at the default 10 s interval). Set to None for "
-                "no limit."
-            ),
-        ),
-    ] = 200
-
-    scene_change_smooth_window: Annotated[
-        int,
-        Field(
-            default=2,
-            ge=0,
-            description=(
-                "Smoothing window (in frames) applied when detecting scene-change peaks. "
-                "Higher values produce smoother detection."
-            ),
-        ),
-    ] = 2
-
-    cuts_per_minute: Annotated[
-        float | None,
-        Field(
-            default=None,
-            gt=0,
-            description=(
-                "Optional target density of cuts per minute for scene-change sampling. "
-                "If set, the sampler will aim to produce approximately this many cuts per minute."
-            ),
-        ),
-    ] = None
-
-    generate_frame_images: Annotated[
-        bool,
-        Field(
-            default=True,
-            description=(
-                "When True, representative frames are sampled and embedded in the "
-                "output DoclingDocument as picture items."
-            ),
-        ),
-    ] = True
-
-    enable_diarization: Annotated[
-        bool,
-        Field(
-            default=False,
-            description=("Enable speaker diarization on audio tracks when available."),
-        ),
-    ] = False
 
 
 class VlmExtractionPipelineOptions(PipelineOptions):

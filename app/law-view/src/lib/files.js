@@ -26,6 +26,8 @@ export function formatOf(name) {
   return 'file';
 }
 
+export const isVisualOcr = name => /\.(pdf|png|jpe?g|webp)$/i.test(name||'');
+
 export async function sha256(blob) {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
@@ -50,6 +52,20 @@ export async function saveWorkingFile(blob, name, caseId = '') {
   return id;
 }
 
+// 浏览器工作台仅清理目标案卷独占的、仍由案卷记录引用的文件。
+export async function removeCaseFiles(record, remainingCases) {
+  const fileIds = row => [...row.documents, ...row.materials].flatMap(entry =>
+    [entry.fileId, entry.workingFileId].filter(Boolean));
+  const shared = new Set(remainingCases.flatMap(fileIds));
+  const removable = [...new Set(fileIds(record))].filter(id => !shared.has(id));
+  if (!removable.length) return;
+  await fileStore('readwrite', store => {
+    let request;
+    for (const id of removable) request = store.delete(id);
+    return request;
+  });
+}
+
 export async function loadFile(entry, working = false) {
   if (!entry) return null;
   const ref=working?entry.workingFile||entry.file:entry.file;
@@ -69,20 +85,20 @@ export async function loadFile(entry, working = false) {
 }
 
 export function useLocalFile(entry, working = false) {
-  const [state, setState] = useState({ file:null, loading:false, error:'' });
-  const key = entry ? `${entry.id}:${working ? entry.workingFileId || '' : ''}:${entry.fileId || entry.asset || ''}` : '';
+  const key = entry ? `${entry.id}:${working ? entry.workingFile?.hash || entry.workingFileId || '' : ''}:${entry.file?.hash || entry.fileId || entry.asset || ''}` : '';
+  const [state, setState] = useState({ key:'', file:null, loading:false, error:'' });
   useEffect(() => {
     let active = true;
-    if (!entry) { setState({ file:null, loading:false, error:'' }); return; }
-    setState({ file:null, loading:true, error:'' });
+    if (!entry) { setState({ key, file:null, loading:false, error:'' }); return; }
+    setState({ key, file:null, loading:true, error:'' });
     loadFile(entry, working).then(file => {
-      if (active) setState({ file, loading:false, error:'' });
+      if (active) setState({ key, file, loading:false, error:'' });
     }, error => {
-      if (active) setState({ file:null, loading:false, error:error.message });
+      if (active) setState({ key, file:null, loading:false, error:error.message });
     });
     return () => { active = false; };
   }, [key]);
-  return state;
+  return state.key===key?state:{file:null,loading:Boolean(key),error:''};
 }
 
 export function useObjectUrl(file) {
@@ -110,9 +126,11 @@ export async function initialParsed(file) {
   return '';
 }
 
-export async function parseImportedMaterial(file,entry,caseId,supplement=false,update=()=>{}){
+export async function parseImportedMaterial(file,entry,caseId,supplement=false,update=()=>{},cloudAuthorized=false){
   if(nativeAvailable()&&caseId){
-    try{return await parseMaterial(file,entry,caseId,supplement,update);}
+    const visual=isVisualOcr(file.name);
+    if(visual&&!cloudAuthorized)return {...entry,status:'error',error:'请登录后继续解析此材料。',parseRevision:entry.parseRevision||0};
+    try{return await parseMaterial(file,entry,caseId,supplement,update,visual&&cloudAuthorized);}
     catch(issue){return {...entry,status:'error',error:issue.message||String(issue),parseRevision:(entry.parseRevision||0)+1};}
   }
   update({done:0,total:0,phase:'local'});

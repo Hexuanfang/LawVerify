@@ -46,6 +46,7 @@ try{
     window.savedSpecialty=()=>snapshot.documents[0].reviewContext;
     window.startedReview=0;
     window.__TAURI__={core:{invoke:async(command,input)=>{
+      if(command==='prepare_model_assets')return;
       if(command==='read_workspace_blob')return bytes;
       const request=JSON.parse(input.payload);
       switch(request.op){

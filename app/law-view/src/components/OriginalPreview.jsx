@@ -2,17 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SuperDocCanvas } from './SuperDocCanvas.jsx';
 import { PdfCanvas } from './PdfCanvas.jsx';
 import { useLocalFile, useObjectUrl, downloadFile } from '../lib/files.js';
-import { matchingItems, pageRegions, regionAtPoint, regionBoxes, regionForSelection } from '../lib/material-location.js';
+import { matchingItems, pageRegions, regionAtPoint, regionBoxes, previewRegion } from '../lib/material-location.js';
 
-export function OriginalPreview({ material, selection, page=1, onTextPick, onLocated, onParsed, onPageCount }) {
-  const {file,loading,error}=useLocalFile(material,false);
+export function OriginalPreview({ material, selection, page=1, onTextPick, onLocated, onParsed, onPageCount, sourceFileState }) {
+  const localFileState=useLocalFile(sourceFileState?null:material,false);
+  const {file,loading,error}=sourceFileState||localFileState;
   const url=useObjectUrl(file);
   const [text,setText]=useState('');
   const parsedCallback=useRef(onParsed);parsedCallback.current=onParsed;
   const locatedCallback=useRef(onLocated);locatedCallback.current=onLocated;
   const image=useRef(null),preview=useRef(null);
   const regions=useMemo(()=>pageRegions(material,page),[material,page]);
-  const boxes=regionBoxes(regionForSelection(regions,selection));
+  const boxes=regionBoxes(previewRegion(material,page,selection));
   const lines=text.split('\n');
   const textHits=selection?(Number.isInteger(selection.lineIndex)?[selection.lineIndex]:matchingItems(lines,selection.text)):[];
   useEffect(()=>{
@@ -41,5 +42,5 @@ export function OriginalPreview({ material, selection, page=1, onTextPick, onLoc
   if(material.kind==='text'){
     return <div className="text-original" ref={preview}>{lines.map((line,index)=><p key={index} role="button" tabIndex={0} data-material-source-hit={textHits.includes(index)?'true':undefined} onClick={()=>onTextPick?.(line,1,{lineIndex:index})} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onTextPick?.(line,1,{lineIndex:index});}}}>{line||' '}</p>)}</div>;
   }
-  return <div className="empty"><b>{material.name}</b><p>该格式当前无法在浏览器内预览，原件可直接下载。</p><button className="btn" onClick={()=>downloadFile(file)}>下载原文件</button></div>;
+  return <div className="empty"><b>{material.name}</b><p>{/\.xlsx?$/i.test(material.name)?'当前支持查看实际结构化解析内容，原始工作表请下载后查看。':/\.tiff?$/i.test(material.name)?'当前无法显示多页 TIFF 原件，原文件可直接下载。':'该格式当前无法在工作台内预览，原件可直接下载。'}</p><button className="btn" onClick={()=>downloadFile(file)}>下载原文件</button></div>;
 }

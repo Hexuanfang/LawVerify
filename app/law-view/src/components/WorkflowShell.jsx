@@ -1,24 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Icon, Modal } from './ui.jsx';
+import { BrandWordmark, Button, Icon, Modal } from './ui.jsx';
+import { caseProcedureLabel, workflowSteps } from '../lib/case-documents.js';
+import { isReviewTarget } from '../lib/harness.js';
 import './workflow-shell.css';
 
-export const workflowStages=['入卷与范围','核验设置','主张确认','智能核验','律师复核','核验报告'];
+export function WorkflowBrandBar({onLibrary,onAccount,onTasks,busy=false}){
+  return <header className="workflow-brandbar"><div className="workflow-brand-identity">{onLibrary?<button type="button" className="workflow-brand-link" aria-label="LawVerify · 返回案件库" disabled={busy} onClick={onLibrary}><BrandWordmark dark width={118}/></button>:<BrandWordmark dark width={118}/>}<span>文书核验工作台</span></div><div className="workflow-brand-actions"><span className="workflow-local"><Icon name="shield" size={15}/>本地案卷</span>{onTasks&&<Button onClick={onTasks}>任务中心</Button>}{onAccount&&<Button icon="user" disabled={busy} onClick={onAccount}>账号设置</Button>}</div></header>;
+}
 
-export function WorkflowShell({record,document,stage,states=[],mode='three',onStage,onLibrary,onCase,onMaterials,onReview,onReport,busy,saved,actions,railActive,children}){
+export function WorkflowShell({record,document,stage,states=[],schemeTarget=2,reviewProgress,overview=false,mode='three',onStage,onLibrary,onCase,onMaterials,onDocumentPick,onAccount,onTasks,onRequests,onRetrySave,requestCount=0,caseStatus,busy,saved,actions,children}){
   const [history,setHistory]=useState(false);
   const steps=useRef(null);
   const hasDocuments=record.documents.length>0;
+  const hasTargets=record.documents.some(isReviewTarget);
+  const selectedReference=Boolean(document&&!isReviewTarget(document));
   useEffect(()=>{
     const nav=steps.current;if(!nav)return;
     const center=()=>{const current=nav.querySelector('[aria-current="step"]');if(current&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,nav.scrollLeft+current.getBoundingClientRect().left-nav.getBoundingClientRect().left-nav.clientWidth/2+current.offsetWidth/2);};
     center();const observer=new ResizeObserver(center);observer.observe(nav);return()=>observer.disconnect();
-  },[stage]);
-  const rail=[['案件','archive',1,onCase],['材料','file',1,onMaterials],['核验','clipboard',5,onReview],['报告','clipboard',6,onReport]];
-  const current=railActive||(stage===6?'报告':stage===1?'案件':'核验');
-  return <div className={`law-workflow workflow-layout-${mode} workflow-stage-${stage}`}>
-    <aside className="workflow-rail" aria-label="案卷导航"><button className="workflow-logo" title="案件库" aria-label="LawVerify · 返回案件库" disabled={busy} onClick={onLibrary}><img src={`${import.meta.env.BASE_URL}brand/lawverify-app-icon.svg`} alt=""/><span>LawVerify</span></button><nav>{rail.map(([label,icon,value,handler])=><button type="button" key={label} className={current===label?'active':''} aria-label={label} aria-current={current===label?'page':undefined} disabled={busy||!handler||!hasDocuments&&value>1} onClick={handler}><Icon name={icon} size={21}/><span>{label}</span></button>)}</nav><footer>本机</footer></aside>
-    <header className="workflow-header"><div className="workflow-breadcrumb"><button className="link" disabled={busy} onClick={onLibrary}><Icon name="left" size={15}/>案件库</button><button className="workflow-case-name" aria-label="案件详情" title={record.title} disabled={busy} onClick={onCase}>{record.title}</button>{document&&<span className="workflow-document-name" title={document.name||document.title}><i>/</i>{document.name||document.title}</span>}</div><div className="workflow-header-actions"><span className={saved?'workflow-saved':'workflow-unsaved'}>{document?(document.workingFileId||document.workingFile?'修订稿':'原件版本')+' · ':''}{saved?'已保存':'等待保存确认'}</span>{hasDocuments&&(actions||<Button className="workflow-records" onClick={()=>setHistory(true)}>核验记录</Button>)}</div></header>
-    <nav ref={steps} className="workflow-steps" aria-label="六阶段流程">{workflowStages.map((label,index)=>{const step=index+1,state=step===stage?'current':states[index]||'pending',needsDocument=!hasDocuments&&step>1;return <div key={label} className="workflow-step-slot"><button type="button" className={`workflow-step ${state}`} aria-current={state==='current'?'step':undefined} disabled={busy||!onStage||needsDocument} title={needsDocument?'添加待核文书后可使用':state==='done'?`${label} · 已完成`:state==='warning'?`${label} · 仍有待核事项`:label} onClick={()=>onStage(step)}><span className="workflow-step-symbol">{state==='done'?<Icon name="check" size={15}/>:state==='warning'?<Icon name="issue" size={15}/>:step}</span><span>{label}</span></button>{index<5&&<Icon name="right" className="workflow-step-divider" size={13}/>}</div>;})}</nav>
+  },[stage,overview]);
+  return <div className={`law-workflow workflow-layout-${mode} workflow-stage-${stage}${overview?' workflow-overview':''}`}>
+    <WorkflowBrandBar onLibrary={overview?null:onLibrary} onAccount={onAccount} onTasks={onTasks} busy={busy}/>
+    <header className="workflow-header"><div className="workflow-breadcrumb"><Button icon="left" className="workflow-case-back" disabled={busy} onClick={overview?onLibrary:onCase}>{overview?'案件库':'案件工作台'}</Button><div className="workflow-case-identity"><h2 className="workflow-case-name" title={record.title}>{record.title}</h2><p>{[record.id,record.type,caseProcedureLabel(record)].filter(Boolean).join(' · ')}</p></div></div><div className="workflow-header-actions">
+      {!overview&&document&&onDocumentPick&&<label className="workflow-document-select"><span>当前文书</span><select aria-label="切换待核文书" disabled={busy} value={document.id} onChange={event=>onDocumentPick(event.target.value)}>{record.documents.map(doc=><option key={doc.id} value={doc.id}>{doc.name||doc.title}{doc.workingFileId||doc.workingFile?' · 工作稿':''}</option>)}</select></label>}
+      {!overview&&hasDocuments&&onRequests&&<Button icon="clipboard" disabled={busy} onClick={onRequests}>补证待办 {requestCount}</Button>}
+      {caseStatus&&<span className={`workflow-case-status ${caseStatus.tone||''}`}>{caseStatus.label}</span>}
+      {!overview&&(saved?<span className="workflow-saved">已保存</span>:onRetrySave?<button className="link workflow-unsaved" disabled={busy} onClick={onRetrySave}>重试保存</button>:<span className="workflow-unsaved">等待保存确认</span>)}
+      {!overview&&hasDocuments&&(actions||<Button className="workflow-records" disabled={busy} onClick={()=>setHistory(true)}>核验记录</Button>)}
+    </div></header>
+    {!overview&&<nav ref={steps} className="workflow-steps" aria-label="五阶段流程">{workflowSteps(stage,states,schemeTarget).map(({label,target,current,state},index)=>{const visual=current?'current':state||'pending',needsDocument=target===5?!hasDocuments:target>1&&(!hasTargets||selectedReference&&target<5);return <div key={label} className="workflow-step-slot"><button type="button" className={`workflow-step ${visual}`} aria-label={label} aria-current={current?'step':undefined} disabled={busy||needsDocument||!(target===1?onMaterials:onStage)} title={needsDocument?'选择待核文书后可使用':state==='done'?`${label} · 已完成`:state==='warning'?`${label} · 仍有待核事项`:label} onClick={()=>target===1?onMaterials():onStage(target)}><span className="workflow-step-symbol" aria-hidden="true">{!current&&state==='done'?<Icon name="check" size={15}/>:!current&&state==='warning'?<Icon name="issue" size={15}/>:index+1}</span><span>{label}</span>{target===5&&reviewProgress&&<small className="workflow-stage-count" title="当前文书独立主张复核进度">{reviewProgress.done}/{reviewProgress.total}</small>}</button></div>;})}</nav>}
     <div className="workflow-main">{children}</div>
     <Modal open={history} title="核验记录" onClose={()=>setHistory(false)}><div className="history-list">{(record.history||[]).map((entry,index)=><div key={index}><div className="between"><b>{record.items.find(item=>item.id===entry.itemId)?.title||'案卷记录'}</b><small>{entry.time}</small></div><p>{entry.message}</p></div>)}{!record.history?.length&&<p className="empty">尚无核验记录。</p>}</div></Modal>
   </div>;

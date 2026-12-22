@@ -1,5 +1,6 @@
 pub mod account;
 pub mod docling;
+pub mod models;
 pub mod release;
 #[cfg(windows)]
 pub mod windows_picker;

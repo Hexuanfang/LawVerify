@@ -2,14 +2,8 @@ import type {
   AccountSummary,
   BillingOrder,
   BillingPackage,
-  BillingProvider,
-  InvoiceProfile,
-  InvoiceRequest,
   PointPolicy,
-  PointLedgerEntry,
-  ReleaseItem,
   SitePlan,
-  UsageMetric,
 } from './types.js'
 
 export const sitePlans: SitePlan[] = [
@@ -52,19 +46,6 @@ export const sitePlans: SitePlan[] = [
   },
 ]
 
-export const releases: ReleaseItem[] = [
-  {
-    id: 'release-0-0-1',
-    version: '0.0.1',
-    channel: 'stable',
-    sizeLabel: '58 MB',
-    publishedAt: '2026-09-27T09:00:00+08:00',
-    sha256: '3a9b0f08c4c7e936b6c8ef9b0c1f4ae73c6a47b1802f9c92f4308df8f0c58db1',
-    notes: ['首个官网与账户中心骨架版本。', '支持桌面端下载入口与云端接口联调。'],
-    downloadUrl: 'https://download.lawverify.com/LawVerify-Setup-0.0.1.exe',
-  },
-]
-
 export const accountSummary: AccountSummary = {
   id: 'user-demo-001',
   displayName: 'Hexuanfang',
@@ -73,34 +54,6 @@ export const accountSummary: AccountSummary = {
   pointsBalance: 2460,
   subscriptionExpiresAt: '2026-10-26T23:59:59+08:00',
 }
-
-export const usageSummary: UsageMetric[] = [
-  { label: '本月文书生成', value: '82 次' },
-  { label: '证据理解', value: '436 次' },
-  { label: '知识库检索', value: '291 次' },
-  { label: '剩余积分', value: '2,460' },
-]
-
-export const pointLedger: PointLedgerEntry[] = [
-  {
-    id: 'ledger-001',
-    createdAt: '2026-09-26T18:50:00+08:00',
-    description: '证据理解消耗',
-    delta: -120,
-    balanceAfter: 2460,
-    entryType: 'consume',
-    actionType: 'evidence_summary',
-    operationKey: 'consume-evidence-summary-001',
-  },
-  {
-    id: 'ledger-002',
-    createdAt: '2026-09-25T09:16:00+08:00',
-    description: '专业版充值到账',
-    delta: 2000,
-    balanceAfter: 2580,
-    entryType: 'recharge',
-  },
-]
 
 export const pointPolicies: PointPolicy[] = [
   {
@@ -159,37 +112,6 @@ export const pointPolicies: PointPolicy[] = [
     unitLabel: '份文书',
     pointsPerUnit: 15,
   },
-]
-
-export const invoiceProfiles: InvoiceProfile[] = [
-  {
-    id: 'invoice-profile-001',
-    title: '北京智律科技有限公司',
-    taxNo: '91110108MA1234567A',
-    type: 'enterprise',
-    isDefault: true,
-  },
-]
-
-export const invoiceRequests: InvoiceRequest[] = [
-  {
-    id: 'invoice-request-001',
-    orderId: 'LV202609270001',
-    title: '北京智律科技有限公司',
-    taxNo: '91110108MA1234567A',
-    registeredAddress: '北京市海淀区中关村南大街 27 号',
-    registeredPhone: '010-88886666',
-    bankName: '招商银行北京分行',
-    bankAccount: '6225888888888888',
-    recipientEmail: 'finance@zhilv.example',
-    amountLabel: '¥199.00',
-    status: 'draft',
-  },
-]
-
-export const billingProviders: BillingProvider[] = [
-  { id: 'alipay', label: '支付宝', enabled: true },
-  { id: 'wechat', label: '微信支付', enabled: true },
 ]
 
 export const billingPackages: BillingPackage[] = [

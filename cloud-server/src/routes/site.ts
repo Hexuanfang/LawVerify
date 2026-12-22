@@ -7,6 +7,7 @@ import { AppError } from '../core/app-error.js'
 import { sendSuccess } from '../http.js'
 import { sitePlans } from '../mock-data.js'
 import { getReleaseSha256 } from '../release-checksum.js'
+import { resolveModelAsset } from '../model-assets.js'
 import { buildReleaseDownloadUrl, getLatestPublicRelease, listPublicReleases, resolveReleaseDownloadAsset } from '../release-service.js'
 
 export const siteRouter = Router()
@@ -116,4 +117,21 @@ async function downloadRelease(request: Request, response: Response, next: NextF
 siteRouter.get('/releases/:releaseId/download', downloadRelease)
 siteRouter.get('/releases/:releaseId/files/:sha256/:fileName', (request, response, next) => {
   return downloadRelease(request, response, next, true)
+})
+
+siteRouter.get('/models/:sha256/:fileName', async (request, response, next) => {
+  const sha256 = String(request.params.sha256)
+  const fileName = String(request.params.fileName)
+  const filePath = await resolveModelAsset(sha256, fileName)
+  response.download(filePath, fileName, {
+    headers: {
+      'Cache-Control': 'public, max-age=31536000, immutable, no-transform',
+      'ETag': `"${sha256}"`,
+    },
+  }, error => {
+    if (!error || request.aborted || response.destroyed) return
+    if (response.headersSent) response.destroy()
+    else if ((error as { status?: number }).status === 416) response.status(416).end()
+    else next(error)
+  })
 })

@@ -11,6 +11,13 @@ const paths={
 
 export function Icon({name,size=17,className=''}){return <svg className={'icon '+className} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]||paths.file}/></svg>;}
 
+export function FileBadge({name='',kind=''}){
+  const extension=String(name||'').match(/\.([a-z0-9]{1,5})$/i)?.[1].toLowerCase()||String(kind||'').toLowerCase();
+  const type=['pdf','doc','docx','xls','xlsx','csv','txt','md','png','jpg','jpeg','webp','tif','tiff'].includes(extension)?extension:'';
+  const tone=type==='pdf'?'pdf':['xls','xlsx','csv'].includes(type)?'sheet':['png','jpg','jpeg','webp','tif','tiff'].includes(type)?'image':'document';
+  return <span className={'file-badge '+tone} aria-hidden="true">{type?type.toUpperCase():<Icon name="file" size={18}/>}</span>;
+}
+
 export function BrandWordmark({dark=false,width=119,className=''}){
   const asset=`lawverify-wordmark${dark?'-on-dark':''}.svg`;
   return <img className={`lawverify-wordmark ${className}`} src={`${import.meta.env.BASE_URL}brand/${asset}`} alt="LawVerify" width={width} height={Math.round(width*137/478)}/>;
@@ -25,10 +32,10 @@ export function Status({status,label}){
   return <span className={'status '+status}><Icon name={status==='pass'?'pass':status==='pending'?'pending':'issue'} size={15}/>{text}</span>;
 }
 
-export function Modal({open,onClose,title,children,className=''}){
+export function Modal({open,onClose,title,children,className='',descriptionId,closeText}){
   return <Dialog.Root open={open} onOpenChange={value=>{if(!value)onClose();}}>
-    <Dialog.Portal><Dialog.Overlay className="modal-overlay"/><Dialog.Content className={'modal '+className} aria-describedby={undefined}>
-      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close asChild><button type="button" className="icon-btn" aria-label="关闭"><Icon name="close"/></button></Dialog.Close></header>
+    <Dialog.Portal><Dialog.Overlay className="modal-overlay"/><Dialog.Content className={'modal '+className} aria-describedby={descriptionId}>
+      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close asChild>{closeText?<button type="button" className="btn modal-return" aria-label="关闭"><Icon name="left"/>{closeText}</button>:<button type="button" className="icon-btn" aria-label="关闭"><Icon name="close"/></button>}</Dialog.Close></header>
       {children}
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>;

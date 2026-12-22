@@ -15,7 +15,8 @@ if ($EvidenceSource) {
         throw 'Missing evidence runtime resource: harness/runtime/python.exe'
     }
     foreach ($relative in @('desktop_backend/__main__.py', 'document_review/desktop.py', 'harness/config.example.toml', 'parsing/docling-cpu/runtime/python.exe',
-        'parsing/docling-cpu/SHA256SUMS',
+        'parsing/docling-cpu/docling/datamodel/document.py',
+        'parsing/docling-cpu/docling/datamodel/base_models.py',
         'parsing/docling-cpu/runtime/Lib/site-packages/pptx/__init__.py',
         'parsing/docling-cpu/runtime/Lib/site-packages/xlsxwriter/__init__.py',
         'parsing/docling-cpu/runtime/Lib/site-packages/odfdo/__init__.py')) {
@@ -43,8 +44,11 @@ if ($EvidenceSource) {
         $app $destination.FullName --harness-python (Join-Path $runtime 'harness/runtime/python.exe')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Path (Join-Path $destination.FullName 'parsing/docling-cpu') | Out-Null
-    $resources = @('parsing/docling-cpu/docling', 'parsing/docling-cpu/runtime',
-        'parsing/docling-cpu/LICENSE', 'parsing/docling-cpu/SHA256SUMS')
+    $resources = @('parsing/docling-cpu/LICENSE')
+    & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'stage-python-runtime.py') `
+        (Join-Path $app 'parsing/docling-cpu/runtime') (Join-Path $destination.FullName 'parsing/docling-cpu/runtime') `
+        --docling-source (Join-Path $app 'parsing/docling-cpu/docling')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($Thin) {
         & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'stage-model-assets.py') $app (Join-Path $repo 'deploy/models') (Join-Path $destination.FullName 'desktop_backend/model-assets.json')
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

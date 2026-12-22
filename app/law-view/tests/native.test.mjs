@@ -47,6 +47,18 @@ test('optional lawyer-confirmed review context survives the native snapshot roun
   assert.deepEqual(toSnapshot(fromSnapshot(snapshot)).documents[0].reviewContext,context);
 });
 
+test('legacy material display normalization does not change an unchanged persisted review input',()=>{
+  const material={id:'legacy-material',file:{hash:'a'.repeat(64),name:'payment.txt'},regions:[{id:'r1',text:'实际原文'}],status:'ready'};
+  const snapshot={schemaVersion:1,id:'case',name:'旧案',documents:[],materials:[material]};
+  const record=fromSnapshot(snapshot);
+  assert.equal(record.materials[0].parsedText,'实际原文');
+  assert.equal(record.materials[0].group,'案件证据');
+  assert.deepEqual(toSnapshot(record).materials,[material]);
+  const modified={...record,materials:[{...record.materials[0],group:'付款凭证'}]};
+  assert.equal(toSnapshot(modified).materials[0].group,'付款凭证');
+  assert.notDeepEqual(toSnapshot(modified).materials,[material]);
+});
+
 test('native task uses current snapshot, exposes progress, and rejects mismatched receipts',async()=>{
   const hash='b'.repeat(64),requests=[],progress=[];
   let generation=0,reads=0;

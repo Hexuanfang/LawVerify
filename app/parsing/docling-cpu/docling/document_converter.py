@@ -5,7 +5,6 @@ import logging
 import sys
 import threading
 import time
-import warnings
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -14,11 +13,9 @@ from io import BytesIO
 from pathlib import Path
 from typing import Optional, Type, Union
 
-from docling_core.types.doc.page import TextCellUnit
 from pydantic import (
     AnyHttpUrl,
     ConfigDict,
-    Field,
     TypeAdapter,
     ValidationError,
     model_validator,
@@ -34,14 +31,10 @@ from docling.backend.asciidoc_backend import AsciiDocBackend
 from docling.backend.boxnote_backend import BoxNoteDocumentBackend
 from docling.backend.calendar_backend import CalendarDocumentBackend
 from docling.backend.csv_backend import CsvDocumentBackend
-from docling.backend.docling_parse_backend import (
-    ThreadedDoclingParseDocumentBackend,
-)
 from docling.backend.ebcdic_backend import EbcdicDocumentBackend
 from docling.backend.email_backend import EmailDocumentBackend
 from docling.backend.epub_backend import EpubDocumentBackend
 from docling.backend.html_backend import HTMLDocumentBackend
-from docling.backend.image_backend import ImageDocumentBackend
 from docling.backend.iwork_backend import (
     IWorkKeynoteDocumentBackend,
     IWorkNumbersDocumentBackend,
@@ -50,11 +43,9 @@ from docling.backend.iwork_backend import (
 from docling.backend.json.docling_json_backend import DoclingJSONBackend
 from docling.backend.latex_backend import LatexDocumentBackend
 from docling.backend.md_backend import MarkdownDocumentBackend
-from docling.backend.mets_gbs_backend import MetsGbsDocumentBackend
 from docling.backend.msexcel_backend import MsExcelDocumentBackend
 from docling.backend.mspowerpoint_backend import MsPowerpointDocumentBackend
 from docling.backend.msword_backend import MsWordDocumentBackend
-from docling.backend.noop_backend import NoOpBackend
 from docling.backend.opendocument_backend import (
     OdpDocumentBackend,
     OdsDocumentBackend,
@@ -80,10 +71,7 @@ from docling.datamodel.backend_options import (
     JatsBackendOptions,
     LatexBackendOptions,
     MarkdownBackendOptions,
-    MetsGbsBackendOptions,
     MsWordBackendOptions,
-    PdfBackendOptions,
-    ThreadedDoclingParseBackendOptions,
     XBRLBackendOptions,
 )
 from docling.datamodel.base_models import (
@@ -103,12 +91,6 @@ from docling.datamodel.document import (
     build_invalid_input_errors,
     get_input_rejection_cause,
 )
-from docling.datamodel.pipeline_options import (
-    ConvertPipelineOptions,
-    NativePdfPipelineOptions,
-    PdfPipelineOptions,
-    PipelineOptions,
-)
 from docling.datamodel.progress import (
     ConversionPhase,
     ProgressCallback,
@@ -124,18 +106,23 @@ from docling.datamodel.settings import (
     settings,
 )
 from docling.exceptions import ConversionError
-from docling.pipeline.asr_pipeline import AsrPipeline
 from docling.pipeline.base_pipeline import BasePipeline
-from docling.pipeline.native_pdf_pipeline import NativePdfPipeline
 from docling.pipeline.simple_pipeline import SimplePipeline
-from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
-from docling.pipeline.video_pipeline import VideoPipeline
 from docling.utils.pipeline_cache import create_pipeline_options_hash
 from docling.utils.progress import ProgressPrinter
 from docling.utils.utils import chunkify
 
 _log = logging.getLogger(__name__)
 _PIPELINE_CACHE_LOCK = threading.Lock()
+_VISUAL_FORMATS = frozenset(
+    {
+        InputFormat.PDF,
+        InputFormat.IMAGE,
+        InputFormat.METS_GBS,
+        InputFormat.AUDIO,
+        InputFormat.VIDEO,
+    }
+)
 
 
 class FormatOption(BaseFormatOption):
@@ -338,32 +325,6 @@ class XBRLFormatOption(FormatOption):
             return options
 
 
-class ImageFormatOption(FormatOption):
-    pipeline_cls: Type = StandardPdfPipeline
-    backend: Type[AbstractDocumentBackend] = ImageDocumentBackend
-
-
-class PdfFormatOption(FormatOption):
-    pipeline_cls: Type = StandardPdfPipeline
-    backend: Type[AbstractDocumentBackend] = ThreadedDoclingParseDocumentBackend
-    backend_options: Optional[PdfBackendOptions] = None
-
-    @model_validator(mode="after")
-    def configure_embedded_picture_images(self) -> Self:
-        if (
-            isinstance(self.pipeline_options, PdfPipelineOptions)
-            and self.pipeline_options.use_embedded_picture_images
-            and self.backend is ThreadedDoclingParseDocumentBackend
-        ):
-            if self.backend_options is None:
-                self.backend_options = ThreadedDoclingParseBackendOptions(
-                    include_bitmap_images=True
-                )
-            elif isinstance(self.backend_options, PdfBackendOptions):
-                self.backend_options.include_bitmap_images = True
-        return self
-
-
 class IWorkPagesFormatOption(FormatOption):
     """Format option for Apple Pages input."""
 
@@ -386,58 +347,6 @@ class IWorkNumbersFormatOption(FormatOption):
     pipeline_cls: Type = SimplePipeline
     backend: Type[AbstractDocumentBackend] = IWorkNumbersDocumentBackend
     backend_options: IWorkBackendOptions | None = None
-
-
-class NativePdfFormatOption(PdfFormatOption):
-    """PDF format option for the model-free `NativePdfPipeline`.
-
-    Defaults to the threaded docling-parse backend, configured from the pipeline
-    options: it parses with `parser_threads` threads, only decodes the embedded
-    bitmaps and only renders page images when the pipeline asks for them.
-    """
-
-    pipeline_cls: Type = NativePdfPipeline
-    backend: Type[AbstractDocumentBackend] = ThreadedDoclingParseDocumentBackend
-
-    @model_validator(mode="after")
-    def configure_backend_options(self) -> Self:
-        if not isinstance(self.pipeline_options, NativePdfPipelineOptions):
-            return self
-
-        if self.backend_options is None:
-            backend_options = ThreadedDoclingParseBackendOptions(
-                parser_threads=self.pipeline_options.parser_threads,
-                include_bitmap_images=self.pipeline_options.generate_picture_images,
-                render_pages=self.pipeline_options.generate_page_images,
-                render_scale=self.pipeline_options.images_scale,
-            )
-        else:
-            backend_options = self.backend_options.model_copy(deep=True)
-
-        backend_options._materialize_char_cells = (
-            self.pipeline_options.text_cell_unit == TextCellUnit.CHAR
-        )
-        self.backend_options = backend_options
-
-        return self
-
-
-class MetsGbsFormatOption(FormatOption):
-    pipeline_cls: Type = StandardPdfPipeline
-    backend: Type[AbstractDocumentBackend] = MetsGbsDocumentBackend
-    backend_options: MetsGbsBackendOptions | None = None
-
-
-class AudioFormatOption(FormatOption):
-    pipeline_cls: Type = AsrPipeline
-    backend: Type[AbstractDocumentBackend] = NoOpBackend
-
-
-class VideoFormatOption(FormatOption):
-    """Format option for video input, processed via VideoPipeline."""
-
-    pipeline_cls: Type = VideoPipeline
-    backend: Type[AbstractDocumentBackend] = NoOpBackend
 
 
 class LatexFormatOption(FormatOption):
@@ -525,14 +434,7 @@ def _get_default_option(format: InputFormat) -> FormatOption:
         InputFormat.XML_DOCLANG: XMLDocLangFormatOption(),
         InputFormat.DCLX: DclxFormatOption(),
         InputFormat.XML_XBRL: XBRLFormatOption(),
-        InputFormat.METS_GBS: FormatOption(
-            pipeline_cls=StandardPdfPipeline, backend=MetsGbsDocumentBackend
-        ),
-        InputFormat.IMAGE: ImageFormatOption(),
-        InputFormat.PDF: PdfFormatOption(),
         InputFormat.JSON_DOCLING: DoclingJSONFormatOption(),
-        InputFormat.AUDIO: AudioFormatOption(),
-        InputFormat.VIDEO: VideoFormatOption(),
         InputFormat.VTT: FormatOption(
             pipeline_cls=SimplePipeline, backend=WebVTTDocumentBackend
         ),
@@ -556,7 +458,7 @@ class DocumentConverter:
     """Convert documents of various input formats to Docling documents.
 
     `DocumentConverter` is the main entry point for converting documents in Docling.
-    It handles various input formats (PDF, DOCX, PPTX, images, HTML, Markdown, etc.)
+    It handles native formats (DOCX, PPTX, HTML, Markdown, spreadsheets, etc.)
     and provides both single-document and batch conversion capabilities.
 
     The conversion methods return a `ConversionResult` instance for each document,
@@ -583,7 +485,7 @@ class DocumentConverter:
 
         Args:
             allowed_formats: List of allowed input formats. By default, any
-                format supported by Docling is allowed.
+                supported native format is allowed.
             format_options: Dictionary of format-specific options.
             progress_callback: Optional callable that receives progress events
                 (see `docling.datamodel.progress`) while documents convert:
@@ -603,22 +505,11 @@ class DocumentConverter:
 
             >>> converter = DocumentConverter()
 
-            Allow only PDF and DOCX formats:
+            Allow only DOCX and XLSX formats:
 
             >>> from docling.datamodel.base_models import InputFormat
             >>> converter = DocumentConverter(
-            ...     allowed_formats=[InputFormat.PDF, InputFormat.DOCX]
-            ... )
-
-            Customize pipeline options for PDF:
-
-            >>> from docling.datamodel.pipeline_options import PdfPipelineOptions
-            >>> converter = DocumentConverter(
-            ...     format_options={
-            ...         InputFormat.PDF: PdfFormatOption(
-            ...             pipeline_options=PdfPipelineOptions()
-            ...         ),
-            ...     }
+            ...     allowed_formats=[InputFormat.DOCX, InputFormat.XLSX]
             ... )
 
             Print page and enrichment progress to stderr:
@@ -626,42 +517,25 @@ class DocumentConverter:
             >>> converter = DocumentConverter(show_progress=True)
         """
         self.allowed_formats: list[InputFormat] = (
-            allowed_formats if allowed_formats is not None else list(InputFormat)
+            allowed_formats
+            if allowed_formats is not None
+            else [kind for kind in InputFormat if kind not in _VISUAL_FORMATS]
         )
+        if _VISUAL_FORMATS.intersection(
+            self.allowed_formats
+        ) or _VISUAL_FORMATS.intersection(format_options or {}):
+            raise ValueError(
+                "The embedded Docling converter supports native document formats only. Use LawVerify GLM-OCR for PDF and images."
+            )
         self.progress_callback: Optional[ProgressCallback] = progress_callback
         self.progress_printer: Optional[ProgressPrinter] = (
             ProgressPrinter() if show_progress else None
         )
 
-        # Normalize format options: ensure IMAGE format uses ImageDocumentBackend
-        # for backward compatibility (old code might use PdfFormatOption or other backends for images)
-        normalized_format_options: dict[InputFormat, FormatOption] = {}
-        if format_options:
-            for format, option in format_options.items():
-                if (
-                    format == InputFormat.IMAGE
-                    and option.backend is not ImageDocumentBackend
-                ):
-                    warnings.warn(
-                        f"Using {option.backend.__name__} for InputFormat.IMAGE is deprecated. "
-                        "Images should use ImageDocumentBackend via ImageFormatOption. "
-                        "Automatically correcting the backend, please update your code to avoid this warning.",
-                        DeprecationWarning,
-                        stacklevel=2,
-                    )
-                    # Convert to ImageFormatOption while preserving pipeline and backend options
-                    normalized_format_options[format] = ImageFormatOption(
-                        pipeline_cls=option.pipeline_cls,
-                        pipeline_options=option.pipeline_options,
-                        backend_options=option.backend_options,
-                    )
-                else:
-                    normalized_format_options[format] = option
-
         self.format_to_options: dict[InputFormat, FormatOption] = {
             format: (
                 _get_default_option(format=format)
-                if (custom_option := normalized_format_options.get(format)) is None
+                if (custom_option := (format_options or {}).get(format)) is None
                 else custom_option
             )
             for format in self.allowed_formats
@@ -751,16 +625,16 @@ class DocumentConverter:
             ConversionError: An error occurred during conversion.
 
         Examples:
-            Convert a local PDF file:
+            Convert a local DOCX file:
 
             >>> from pathlib import Path
             >>> converter = DocumentConverter()
-            >>> result = converter.convert("path/to/document.pdf")
+            >>> result = converter.convert("path/to/document.docx")
             >>> print(result.document.export_to_markdown())
 
             Convert a document from a URL:
 
-            >>> result = converter.convert("https://example.com/paper.pdf")
+            >>> result = converter.convert("https://example.com/paper.docx")
 
             Convert from an in-memory stream:
 

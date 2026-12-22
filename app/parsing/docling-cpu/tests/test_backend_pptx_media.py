@@ -67,7 +67,7 @@ def test_pptx_embedded_video_is_a_track_with_its_media_path(tmp_path: Path):
     assert track.image is not None
     assert track.prov[0].page_no == 1
     assert track.parent is not None and track.parent.cref == "#/groups/0"
-    assert _media(track) == ("video", "video/mp4", "ppt/media/media1.mp4")
+    assert _media(track) == ("video", "video/mp4", str(Path("ppt/media/media1.mp4")))
     # the reference only: the backend does not read the media
     assert track.video is not None and track.video._content is None
     with zipfile.ZipFile(deck) as package:
@@ -88,7 +88,11 @@ def test_pptx_audio_is_a_track_with_its_media_path(tmp_path: Path):
 
     assert doc.pictures == []
     assert doc.tracks[0].image is not None
-    assert _media(doc.tracks[0]) == ("audio", "audio/mpeg", "ppt/media/media1.mp3")
+    assert _media(doc.tracks[0]) == (
+        "audio",
+        "audio/mpeg",
+        str(Path("ppt/media/media1.mp3")),
+    )
 
 
 def test_pptx_linked_video_records_its_link(tmp_path: Path):
@@ -118,7 +122,11 @@ def test_pptx_video_in_a_legacy_container_is_a_track(tmp_path: Path):
     doc = _convert(prs, tmp_path / "legacy.pptx")
 
     assert doc.pictures == []
-    assert _media(doc.tracks[0]) == ("video", "video/x-ms-wmv", "ppt/media/media1.wmv")
+    assert _media(doc.tracks[0]) == (
+        "video",
+        "video/x-ms-wmv",
+        str(Path("ppt/media/media1.wmv")),
+    )
 
 
 def test_pptx_video_in_an_unsupported_container_stays_a_picture(tmp_path: Path):

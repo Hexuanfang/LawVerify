@@ -68,6 +68,11 @@ export function regionForSelection(regions,selection) {
   return matches.length===1?matches[0]:null;
 }
 
+export function previewRegion(material,page,selection){
+  if(selection?.unparsedRegionId)return (material?.unparsedRegions||[]).find(region=>region.id===selection.unparsedRegionId&&region.locator?.page===page)||null;
+  return regionForSelection(pageRegions(material,page),selection);
+}
+
 export function selectionFromParsed(value,start,end,regions) {
   const texts=regions.map(region=>region.text);
   if(texts.length&&texts.join('\n')===value){

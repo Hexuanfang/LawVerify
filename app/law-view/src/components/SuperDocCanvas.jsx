@@ -302,7 +302,7 @@ export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitati
         const groups=showReferences?row.groups:[];
         const tags=row.note?[...groups,{kind:'note',label:'备注',refs:[{id:'note',title:'核验备注',quote:row.note}]}]:groups;
         const hasTags=tags.length>0;
-        return <div key={row.id}>{active&&row.rects.map((rect,index)=><div key={index} className="document-selection" style={rect}/>)}
+        return <div key={row.id}>{active&&!focusLayout.length&&row.rects.map((rect,index)=><div key={index} className="document-selection" style={rect}/>)}
           {hasTags&&last&&<div className="citation-tags" data-below={row.tag?.below||undefined} style={{left:row.tag?.left??last.left+last.width+4,top:row.tag?.top??last.top+last.height/2}}>
             {tags.map(group=><HoverCard.Root key={group.kind} open={hover?.id===row.id&&hover.kind===group.kind} openDelay={100} closeDelay={200}
               onOpenChange={open=>setHover(current=>open?{id:row.id,kind:group.kind}:current?.id===row.id&&current.kind===group.kind?null:current)}>

@@ -21,9 +21,9 @@ from docling.pipeline.simple_pipeline import SimplePipeline
 pytestmark = pytest.mark.cross_platform
 
 
-def get_pdf_path():
-    pdf_path = Path("./tests/data/pdf/sources/2305.03393v1-pg9.pdf")
-    return pdf_path
+def get_html_path():
+    html_path = Path("./tests/data/html/sources/example_01.html")
+    return html_path
 
 
 @pytest.fixture
@@ -49,13 +49,13 @@ def test_convert_unsupported_doc_format_with_exception(converter: DocumentConver
 
 
 def test_convert_too_small_filesize_limit_wout_exception(converter: DocumentConverter):
-    result = converter.convert(get_pdf_path(), max_file_size=1, raises_on_error=False)
+    result = converter.convert(get_html_path(), max_file_size=1, raises_on_error=False)
     assert result.status == ConversionStatus.FAILURE
 
 
 def test_convert_too_small_filesize_limit_with_exception(converter: DocumentConverter):
     with pytest.raises(ConversionError):
-        converter.convert(get_pdf_path(), max_file_size=1, raises_on_error=True)
+        converter.convert(get_html_path(), max_file_size=1, raises_on_error=True)
 
 
 def test_convert_remote_too_large_filesize_limit_wout_exception(
@@ -70,15 +70,16 @@ def test_convert_remote_too_large_filesize_limit_wout_exception(
         r.raw = BytesIO(b"")
         return r
 
+    monkeypatch.setattr("docling_core.utils.file._is_safe_url", lambda url: True)
     monkeypatch.setattr(Session, "get", mock_get)
 
     result = converter.convert(
-        "https://example.com/input.pdf",
+        "https://example.com/input.html",
         max_file_size=5,
         raises_on_error=False,
     )
     assert result.status == ConversionStatus.FAILURE
-    assert result.input.file.name == "input.pdf"
+    assert result.input.file.name == "input.html"
     assert result.input.filesize == 10
     assert result.input.valid is False
 
@@ -95,11 +96,12 @@ def test_convert_remote_too_large_filesize_limit_with_exception(
         r.raw = BytesIO(b"")
         return r
 
+    monkeypatch.setattr("docling_core.utils.file._is_safe_url", lambda url: True)
     monkeypatch.setattr(Session, "get", mock_get)
 
     with pytest.raises(ConversionError):
         converter.convert(
-            "https://example.com/input.pdf",
+            "https://example.com/input.html",
             max_file_size=5,
             raises_on_error=True,
         )
@@ -111,15 +113,16 @@ def test_convert_unreachable_url_wout_exception(
     def mock_get(self, *args, **kwargs):
         raise ConnectionError("Failed to establish a new connection")
 
+    monkeypatch.setattr("docling_core.utils.file._is_safe_url", lambda url: True)
     monkeypatch.setattr(Session, "get", mock_get)
 
     result = converter.convert(
-        "https://example.com/input.pdf?token=secret",
+        "https://example.com/input.html?token=secret",
         raises_on_error=False,
     )
     assert result.status == ConversionStatus.FAILURE
     # Query string is dropped so the filename/extension stay recoverable.
-    assert result.input.file.name == "input.pdf"
+    assert result.input.file.name == "input.html"
     assert result.input.valid is False
 
 
@@ -129,11 +132,12 @@ def test_convert_unreachable_url_with_exception(
     def mock_get(self, *args, **kwargs):
         raise ConnectionError("Failed to establish a new connection")
 
+    monkeypatch.setattr("docling_core.utils.file._is_safe_url", lambda url: True)
     monkeypatch.setattr(Session, "get", mock_get)
 
     with pytest.raises(ConversionError):
         converter.convert(
-            "https://example.com/input.pdf",
+            "https://example.com/input.html",
             raises_on_error=True,
         )
 
@@ -144,14 +148,15 @@ def test_convert_http_error_status_wout_exception(
     def mock_get(self, *args, **kwargs):
         r = Response()
         r.status_code = 404
-        r.url = "https://example.com/input.pdf"
+        r.url = "https://example.com/input.html"
         r.raw = BytesIO(b"")
         return r
 
+    monkeypatch.setattr("docling_core.utils.file._is_safe_url", lambda url: True)
     monkeypatch.setattr(Session, "get", mock_get)
 
     result = converter.convert(
-        "https://example.com/input.pdf",
+        "https://example.com/input.html",
         raises_on_error=False,
     )
     assert result.status == ConversionStatus.FAILURE
@@ -166,18 +171,19 @@ def test_convert_all_unreachable_url_does_not_abort_batch(
     def mock_get(self, *args, **kwargs):
         raise ConnectionError("Failed to establish a new connection")
 
+    monkeypatch.setattr("docling_core.utils.file._is_safe_url", lambda url: True)
     monkeypatch.setattr(Session, "get", mock_get)
 
     sources = [
         DocumentStream(name="ok.md", stream=BytesIO(b"# Hello")),
-        "https://example.com/missing.pdf",
+        "https://example.com/missing.html",
     ]
     results = list(converter.convert_all(sources, raises_on_error=False))
 
     assert len(results) == 2
     statuses = {res.input.file.name: res.status for res in results}
     assert statuses["ok.md"] == ConversionStatus.SUCCESS
-    assert statuses["missing.pdf"] == ConversionStatus.FAILURE
+    assert statuses["missing.html"] == ConversionStatus.FAILURE
 
 
 def test_convert_no_pipeline_wout_exception():
@@ -200,40 +206,6 @@ def test_convert_no_pipeline_with_exception():
             DocumentStream(name="test.md", stream=BytesIO(b"# Hello")),
             raises_on_error=True,
         )
-
-
-def test_convert_invalid_pdf_bytes_chains_original_exception(
-    converter: DocumentConverter,
-):
-    """Regression test for #1920: ConversionError must preserve the underlying
-    backend exception via ``__cause__`` so applications can classify failures
-    (e.g. encrypted vs. corrupted PDFs) programmatically."""
-    from docling.exceptions import DocumentLoadError
-
-    stream = DocumentStream(name="invalid.pdf", stream=BytesIO(b"not a valid pdf file"))
-    with pytest.raises(ConversionError) as exc_info:
-        converter.convert(stream, raises_on_error=True)
-
-    cause = exc_info.value.__cause__
-    assert cause is not None, "ConversionError should chain the backend exception"
-    assert isinstance(cause, DocumentLoadError)
-    # The backend itself chains the parser error (e.g. PdfiumError), so the
-    # root cause stays reachable for fine-grained classification.
-    assert cause.__cause__ is not None
-
-
-def test_convert_invalid_pdf_bytes_wout_exception_records_original_error(
-    converter: DocumentConverter,
-):
-    """With raises_on_error=False the rejection still captures the original
-    exception, keeping both error-handling modes equally informative."""
-    stream = DocumentStream(name="invalid.pdf", stream=BytesIO(b"not a valid pdf file"))
-    result = converter.convert(stream, raises_on_error=False)
-
-    assert result.status == ConversionStatus.FAILURE
-    rejection = result.input._rejection
-    assert rejection is not None
-    assert rejection.original_error is not None
 
 
 def test_convert_unloads_input_backend_when_pipeline_initialization_fails():

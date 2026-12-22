@@ -265,7 +265,7 @@ function unchangedCaseFindings(previous,current,result,fragmentId){
     findings.calculations.every(row=>row.status==='SUPPORTED')&&sameValue(relatedCaseFindings(previous,checkIds,fragmentId),findings);
 }
 
-export function importHarnessReceipt(receipt,record,documentId,expectedHash){
+export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inheritAudits=false}={}){
   if(!Array.isArray(receipt?.items)||!receipt.items.length)throw new Error('请选择 document_review 生成的 final.json 核验回执。');
   const document=record.documents?.find(row=>row.id===documentId);
   const hash=expectedHash||document?.sha256;
@@ -310,7 +310,13 @@ export function importHarnessReceipt(receipt,record,documentId,expectedHash){
     return [name,Object.entries(counts).map(([status,count])=>`${count} 项${status}`).join(' · ')];
   });
   const priorReceipt=record.harnessReceipts?.[documentId];
-  const claimDecisions=claimReview&&receipt.history_run_id===priorReceipt?.historyRunId&&sameValue(claimReview,priorReceipt?.claimReview)?priorReceipt.claimDecisions||{}:{};
+  const claimDecisions=claimReview&&receipt.history_run_id===priorReceipt?.historyRunId&&sameValue(claimReview,priorReceipt?.claimReview)?{...priorReceipt.claimDecisions}:{};
+  for(const decision of inheritAudits?array(receipt.inherited_claim_decisions):[]){
+    const claim=claimReview?.checks.find(row=>row.check_id===decision.checkId);
+    if(claim?.status==='SUPPORTED'&&claim.binding===decision.claimBinding&&decision.run_id===receipt.history_run_id&&decision.decision==='CONFIRMED'&&decision.targetType==='CLAIM'&&decision.decision_id&&decision.inheritedFrom){
+      claimDecisions[claim.check_id]={decisionId:decision.decision_id,runId:decision.run_id,claimBinding:decision.claimBinding,decision:decision.decision,reason:decision.reason};
+    }
+  }
   const summary={document:receipt.document,scope:receipt.scope,snapshot:receipt.snapshot,coverage:receipt.coverage,caseReview:receipt.case_review,reviewPlan:receipt.review_plan,specialtyConfiguration:receipt.specialty_configuration||[],limitations:receipt.limitations||[],historyRunId:receipt.history_run_id,
     ...(receipt.reuse?.claimSelection?{reuse:receipt.reuse}:{}),
     ...(claimReview?{claimReview,claimDecisions}:{})};

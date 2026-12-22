@@ -6,6 +6,8 @@
 
 # Docling
 
+> LawVerify 内置分发保留原生文档格式转换。PDF 和图片使用项目的 GLM-OCR 适配器，通用视觉模型、独立 CLI 与媒体推理在本分发中已退役。下文是上游项目的历史说明。
+
 <p align="center">
   <a href="https://trendshift.io/repositories/17240" target="_blank"><img src="https://trendshift.io/api/badge/repositories/17240" alt="DS4SD%2Fdocling | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 </p>

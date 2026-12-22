@@ -5,10 +5,16 @@ import { MIMEType } from 'node:util'
 import { config } from '../config.js'
 import { AppError } from '../core/app-error.js'
 import { authenticate, requirePermission } from '../middleware/authenticate.js'
-import { consumePointAction, refundPointAction } from '../point-service.js'
 import type { AuthenticatedActor } from '../commercial/types.js'
-import { beginAiRequest, updateAiRequest } from '../ai-request-store.js'
+import { beginAiRequest, completeAiRequest, failAiRequest, touchAiRequest } from '../ai-request-store.js'
 import { requestChatProvider } from '../integrations/chat-provider.js'
+import { inspectMcpResult, readMcpBody } from '../integrations/mcp-result.js'
+
+class McpBusinessFailure extends Error {
+  constructor(readonly body: Buffer, readonly contentType: string) {
+    super('MCP business failure')
+  }
+}
 
 const pending = new Map<string, number>()
 const mcpSessions = new Map<string, string[]>()
@@ -74,45 +80,45 @@ async function upstream(url: string, key: string, body: unknown, extra: Record<s
   return response
 }
 
-export async function billedAiRequest<T>(actor: AuthenticatedActor, actionType: 'evidence_summary' | 'document_parse' | 'case_reference' | null, task: () => Promise<T>, requestId: string = randomUUID()) {
+export async function billedAiRequest<T>(
+  actor: AuthenticatedActor, actionType: 'evidence_summary' | 'document_parse' | 'case_reference' | null,
+  task: (commitSuccess: () => Promise<void>) => Promise<T>, requestId: string = randomUUID(),
+) {
+  requestId = requestId.toLowerCase()
   const key = `${actor.organizationId}:${actor.userId}`
   if ((pending.get(key) ?? 0) >= 3) throw new AppError('当前分析任务较多，请稍后再试。', 429, 'AI_CONCURRENCY_LIMIT')
   pending.set(key, (pending.get(key) ?? 0) + 1)
-  let entryId: string | undefined
   let started = false
+  let committed = false
+  let heartbeat: ReturnType<typeof setInterval> | undefined
+  const commitSuccess = async () => {
+    if (committed) return
+    await completeAiRequest(requestId)
+    committed = true
+  }
   try {
-    await beginAiRequest(requestId, actor)
+    await beginAiRequest(requestId, actor, actionType)
     started = true
-    if (actionType !== null) {
-      const consumed = await consumePointAction(actor, {
-        actionType, idempotencyKey: `ai:${requestId}`, resourceType: 'cloud_ai', note: '云端智能分析',
-      })
-      entryId = consumed.entry.id
-      await updateAiRequest(requestId, 'running', entryId)
-    }
-    const result = await task()
-    await updateAiRequest(requestId, 'succeeded')
+    heartbeat = setInterval(() => {
+      void touchAiRequest(requestId).catch(() => console.error('AI lease renewal failed:', requestId))
+    }, 60_000)
+    heartbeat.unref()
+    const result = await task(commitSuccess)
+    await commitSuccess()
     return result
   } catch (error) {
-    if (started && actionType === null) {
-      await updateAiRequest(requestId, 'refunded')
-    } else if (started) {
-      await updateAiRequest(requestId, 'refund_pending', entryId)
-      try {
-        await refundPointAction(actor, {
-          sourceOperationKey: `ai:${requestId}`, refundOperationKey: `ai-refund:${requestId}`, note: '智能分析失败退回',
-        })
-        await updateAiRequest(requestId, 'refunded')
-      } catch { console.error('AI refund requires reconciliation:', requestId) }
+    if (started && !committed) {
+      try { await failAiRequest(requestId) }
+      catch { console.error('AI failure requires reconciliation:', requestId) }
     }
     throw error
   } finally {
+    if (heartbeat) clearInterval(heartbeat)
     const next = (pending.get(key) ?? 1) - 1
     if (next) pending.set(key, next)
     else pending.delete(key)
   }
 }
-
 export const aiRouter = Router()
 aiRouter.use(authenticate, requirePermission('account.read'))
 aiRouter.use((_request, _response, next) => {
@@ -148,7 +154,7 @@ aiRouter.post('/audio/transcriptions', raw({ type: ['audio/webm', 'audio/mp4', '
   if (!/^https:\/\//.test(url) && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?:[:/])/.test(url)) {
     throw new AppError('语音服务地址必须使用 HTTPS。', 503, 'ASR_CONFIG_INVALID')
   }
-  await billedAiRequest(request.actor!, 'document_parse', async () => {
+  await billedAiRequest(request.actor!, 'document_parse', async commitSuccess => {
     const form = new FormData()
     const mime = request.get('content-type')?.split(';')[0] || 'audio/webm'
     form.set('file', new Blob([new Uint8Array(request.body)], { type: mime }), mime === 'audio/mp4' ? 'speech.m4a' : 'speech.webm')
@@ -161,6 +167,8 @@ aiRouter.post('/audio/transcriptions', raw({ type: ['audio/webm', 'audio/mp4', '
     if (!result.ok) throw new AppError('语音识别失败，请重试。', 502, 'ASR_FAILED')
     const data = await result.json() as { text?: string }
     if (!data.text?.trim()) throw new AppError('未识别到语音，请重试。', 502, 'ASR_EMPTY')
+    if (response.destroyed) throw new Error('Client disconnected')
+    await commitSuccess()
     response.json({ text: data.text.trim().slice(0, 6000) })
   }, z.string().uuid().parse(request.header('x-ai-request-id')))
 })
@@ -175,12 +183,14 @@ aiRouter.post('/chat/completions', async (request, response) => {
   }
   const model = vision ? config.LLM_VISION_MODEL || config.LLM_MODEL : parsed.model || config.LLM_MODEL
   if (!base || !key || !model) throw new AppError('智能分析服务尚未配置。', 503, 'AI_NOT_CONFIGURED')
-  await billedAiRequest(request.actor!, 'evidence_summary', async () => {
+  await billedAiRequest(request.actor!, 'evidence_summary', async commitSuccess => {
     const { mode: _mode, ...payload } = parsed
     const upstreamResponse = await requestChatProvider(payload, vision, parsed.model)
     if (!parsed.stream) {
       const result = await upstreamResponse.json() as { choices?: Array<{ message?: { content?: string } }> }
       if (!result.choices?.[0]?.message?.content?.trim()) throw new AppError('分析未返回有效内容。', 502, 'AI_EMPTY_RESPONSE')
+      if (response.destroyed) throw new Error('Client disconnected')
+      await commitSuccess()
       response.json({ choices: result.choices })
       return
     }
@@ -193,13 +203,25 @@ aiRouter.post('/chat/completions', async (request, response) => {
     let tail = ''
     let completed = false
     try {
-      while (true) {
+      while (!completed) {
         const { done, value } = await reader.read()
         if (done) break
         if (response.destroyed) throw new Error('Client disconnected')
-        tail = (tail + decoder.decode(value, { stream: true })).slice(-256)
-        if (tail.includes('[DONE]')) completed = true
-        response.write(value)
+        tail += decoder.decode(value, { stream: true })
+        let newline = tail.indexOf('\n')
+        while (newline >= 0) {
+          const line = tail.slice(0, newline + 1)
+          tail = tail.slice(newline + 1)
+          if (/^data:[ \t]*\[DONE\][ \t]*\r?\n$/.test(line)) {
+            // 在成功状态持久化后，才允许客户端收到完整终止事件。
+            await commitSuccess()
+            response.write(line + '\n')
+            completed = true
+            break
+          }
+          response.write(line)
+          newline = tail.indexOf('\n')
+        }
         response.flush?.()
       }
       if (!completed) throw new AppError('分析输出中断，请重试。', 502, 'AI_STREAM_INTERRUPTED')
@@ -213,12 +235,14 @@ aiRouter.post('/embeddings', async (request, response) => {
   if (!config.EMBEDDING_BASE_URL || !config.EMBEDDING_API_KEY || !config.EMBEDDING_MODEL) {
     throw new AppError('材料检索服务尚未配置。', 503, 'EMBEDDING_NOT_CONFIGURED')
   }
-  await billedAiRequest(request.actor!, 'document_parse', async () => {
+  await billedAiRequest(request.actor!, 'document_parse', async commitSuccess => {
     const result = await upstream(`${config.EMBEDDING_BASE_URL!.replace(/\/$/, '')}/embeddings`, config.EMBEDDING_API_KEY!, {
       input: payload.input, model: config.EMBEDDING_MODEL, dimensions: config.EMBEDDING_DIMENSION, encoding_format: 'float',
     })
     const vectors = await result.json() as { data?: unknown[] }
     if (!vectors.data || vectors.data.length !== payload.input.length) throw new AppError('检索结果不完整。', 502, 'EMBEDDING_INVALID_RESPONSE')
+    if (response.destroyed) throw new Error('Client disconnected')
+    await commitSuccess()
     response.json({ data: vectors.data })
   }, z.string().uuid().parse(request.header('x-ai-request-id')))
 })
@@ -227,7 +251,7 @@ aiRouter.post('/ocr/layout-parsing', async (request, response) => {
   const { file } = z.object({ file: image.refine(value => /^data:image\/(?:png|jpeg|webp);base64,/.test(value)) }).parse(request.body)
   if (!config.GLM_OCR_API_KEY) throw new AppError('区域补充识别服务尚未配置。', 503, 'OCR_NOT_CONFIGURED')
   const requestId = z.string().uuid().parse(request.header('x-ai-request-id'))
-  await billedAiRequest(request.actor!, 'document_parse', async () => {
+  await billedAiRequest(request.actor!, 'document_parse', async commitSuccess => {
     const upstreamResponse = await upstream(config.GLM_OCR_URL, config.GLM_OCR_API_KEY!, {
       model: 'glm-ocr', file, request_id: `hybrid-${requestId.replace(/-/g, '')}`, return_crop_images: false,
       need_layout_visualization: false,
@@ -237,6 +261,42 @@ aiRouter.post('/ocr/layout-parsing', async (request, response) => {
         !Array.isArray(result.data_info?.pages) || result.data_info.pages.length !== 1) {
       throw new AppError('区域识别结果格式无效。', 502, 'OCR_INVALID_RESPONSE')
     }
+    if (response.destroyed) throw new Error('Client disconnected')
+    await commitSuccess()
+    response.json(result)
+  }, requestId)
+})
+
+aiRouter.post('/ocr/document-parsing', async (request, response) => {
+  const { file, expectedPages } = z.object({
+    file: z.string().max(18_000_000).regex(/^data:(?:application\/pdf|image\/(?:png|jpeg));base64,[A-Za-z0-9+/=]+$/),
+    expectedPages: z.number().int().min(1).max(30),
+  }).refine(value => value.file.startsWith('data:application/pdf;') || value.expectedPages === 1).parse(request.body)
+  const separator = file.indexOf(',')
+  const raw = Buffer.from(file.slice(separator + 1), 'base64')
+  const pdf = file.startsWith('data:application/pdf;')
+  const png = file.startsWith('data:image/png;')
+  const valid = pdf ? raw.subarray(0, 5).equals(Buffer.from('%PDF-'))
+    : png ? raw.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : raw.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+  if (!valid || raw.length > (pdf ? 12 * 1024 ** 2 : 9_900_000)) {
+    throw new AppError('材料分段格式或大小无效。', 400, 'OCR_INVALID_FILE')
+  }
+  if (!config.GLM_OCR_API_KEY) throw new AppError('材料识别服务尚未配置。', 503, 'OCR_NOT_CONFIGURED')
+  const requestId = z.string().uuid().parse(request.header('x-ai-request-id'))
+  await billedAiRequest(request.actor!, 'document_parse', async commitSuccess => {
+    const upstreamResponse = await upstream(config.GLM_OCR_URL, config.GLM_OCR_API_KEY!, {
+      model: 'glm-ocr', file, request_id: `hybrid-${requestId.replace(/-/g, '')}`, return_crop_images: false,
+      need_layout_visualization: false,
+    })
+    const result = await upstreamResponse.json() as { layout_details?: unknown[]; data_info?: { num_pages?: number; pages?: unknown[] } }
+    if (!Array.isArray(result.layout_details) || result.layout_details.length !== expectedPages ||
+        result.data_info?.num_pages !== expectedPages || !Array.isArray(result.data_info.pages) ||
+        result.data_info.pages.length !== expectedPages) {
+      throw new AppError('材料识别结果页数或格式无效。', 502, 'OCR_INVALID_RESPONSE')
+    }
+    if (response.destroyed) throw new Error('Client disconnected')
+    await commitSuccess()
     response.json(result)
   }, requestId)
 })
@@ -248,6 +308,9 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
     method: z.enum(['initialize', 'notifications/initialized', 'tools/list', 'tools/call']),
     params: z.record(z.string(), z.unknown()).optional(),
   }).parse(request.body)
+  if (rpc.method !== 'notifications/initialized' && rpc.id === undefined) {
+    throw new AppError('缺少有效的 MCP 请求编号。', 400, 'MCP_REQUEST_ID_REQUIRED')
+  }
   const allowedTools = ['search_case', 'search_case_keyword', 'yuandian_semantic_search_cases',
     'yuandian_case_vector_search__v2', 'yuandian_rh_qwal_search__v3', 'yuandian_search_authoritative_cases']
   if (provider === 'yuandian') allowedTools.push('yuandian_semantic_search_legal_articles', 'yuandian_search_legal_articles',
@@ -294,31 +357,48 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
     else delete rpc.params._meta
   }
   // 协议协商及工具目录不执行法源检索，仍保留鉴权、并发限制和请求去重。
-  await billedAiRequest(request.actor!, rpc.method === 'tools/call' ? 'case_reference' : null, async () => {
-    const headers: Record<string, string> = { Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2024-11-05' }
-    const sessionKey = `${request.actor!.organizationId}:${request.actor!.userId}:${provider}${branch ? ':' + branch : ''}`
-    const sessions = mcpSessions.get(sessionKey) ?? []
-    const requestedSession = request.header('mcp-session-id')
-    const session = requestedSession ? sessions.find(value => value === requestedSession) : sessions.at(-1)
-    if (rpc.method !== 'initialize' && session) headers['Mcp-Session-Id'] = session
-    const result = await upstream(endpoint, apiKey, rpc, headers)
-    const sessionId = result.headers.get('mcp-session-id')
-    if (sessionId) {
-      const current = mcpSessions.get(sessionKey) ?? []
-      mcpSessions.set(sessionKey, [...current.filter(value => value !== sessionId), sessionId].slice(-8))
-      response.setHeader('mcp-session-id', sessionId)
-    }
-    const contentType = result.headers.get('content-type') || 'application/json'
-    let safeContentType = 'application/json'
-    try {
-      const parsed = new MIMEType(contentType)
-      if (parsed.essence === 'application/json' || parsed.essence === 'text/event-stream') {
-        safeContentType = parsed.toString()
+  try {
+    await billedAiRequest(request.actor!, rpc.method === 'tools/call' ? 'case_reference' : null, async commitSuccess => {
+      const headers: Record<string, string> = { Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2024-11-05' }
+      const sessionKey = `${request.actor!.organizationId}:${request.actor!.userId}:${provider}${branch ? ':' + branch : ''}`
+      const sessions = mcpSessions.get(sessionKey) ?? []
+      const requestedSession = request.header('mcp-session-id')
+      const session = requestedSession ? sessions.find(value => value === requestedSession) : sessions.at(-1)
+      if (rpc.method !== 'initialize' && session) headers['Mcp-Session-Id'] = session
+      const result = await upstream(endpoint, apiKey, rpc, headers)
+      const contentType = result.headers.get('content-type') || 'application/json'
+      let safeContentType = 'application/json'
+      try {
+        const parsed = new MIMEType(contentType)
+        if (parsed.essence === 'application/json' || parsed.essence === 'text/event-stream') {
+          safeContentType = parsed.toString()
+        }
+      } catch {
+        console.error('MCP invalid response media type:', provider, request.header('x-ai-request-id'))
       }
-    } catch {
-      console.error('MCP invalid response media type:', provider, JSON.stringify(contentType.slice(0, 200)))
+      const body = await readMcpBody(result)
+      if (response.destroyed) throw new Error('Client disconnected')
+      const outcome = inspectMcpResult(rpc, provider, body, safeContentType)
+      if (outcome !== 'success') {
+        console.warn('MCP business failure:', provider, request.header('x-ai-request-id'), outcome)
+        // 继续使用现有失败事务，并在退款处理后把合法的业务错误回包交给调用方。
+        throw new McpBusinessFailure(body, safeContentType)
+      }
+      await commitSuccess()
+      const sessionId = result.headers.get('mcp-session-id')
+      if (sessionId) {
+        const current = mcpSessions.get(sessionKey) ?? []
+        mcpSessions.set(sessionKey, [...current.filter(value => value !== sessionId), sessionId].slice(-8))
+        response.setHeader('mcp-session-id', sessionId)
+      }
+      response.setHeader('content-type', safeContentType)
+      response.send(body)
+    }, z.string().uuid().parse(request.header('x-ai-request-id')))
+  } catch (error) {
+    if (!(error instanceof McpBusinessFailure)) throw error
+    if (!response.destroyed) {
+      response.setHeader('content-type', error.contentType)
+      response.send(error.body)
     }
-    response.setHeader('content-type', safeContentType)
-    response.send(Buffer.from(await result.arrayBuffer()))
-  }, z.string().uuid().parse(request.header('x-ai-request-id')))
+  }
 })

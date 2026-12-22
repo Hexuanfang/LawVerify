@@ -1,13 +1,9 @@
 # SPDX-FileCopyrightText: The Docling Contributors
 # SPDX-License-Identifier: MIT
 
-import functools
 import logging
-import time
-import traceback
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Callable, List, Optional
 
@@ -16,15 +12,12 @@ from docling_core.types.doc import (
     DocItem,
     DoclingDocument,
     FormItem,
-    ImageRef,
     KeyValueItem,
     NodeItem,
 )
-from PIL.Image import Image
 
 from docling.backend.abstract_backend import (
     AbstractDocumentBackend,
-    PaginatedDocumentBackend,
 )
 from docling.datamodel.base_models import (
     ConversionStatus,
@@ -33,11 +26,9 @@ from docling.datamodel.base_models import (
     FailureCategory,
     Page,
 )
-from docling.datamodel.chart_extraction_options import ChartExtractionVlmEngineOptions
 from docling.datamodel.document import ConversionResult, InputDocument
 from docling.datamodel.pipeline_options import (
     ConvertPipelineOptions,
-    PdfPipelineOptions,
     PipelineOptions,
 )
 from docling.datamodel.progress import (
@@ -47,34 +38,10 @@ from docling.datamodel.progress import (
 )
 from docling.datamodel.settings import settings
 from docling.models.base_model import GenericEnrichmentModel
-from docling.models.factories import get_picture_description_factory
-from docling.models.picture_description_base_model import PictureDescriptionBaseModel
-from docling.models.stages.picture_classifier.document_picture_classifier import (
-    DocumentPictureClassifier,
-)
 from docling.utils.profiling import ProfilingScope, TimeRecorder
 from docling.utils.utils import chunkify
 
 _log = logging.getLogger(__name__)
-
-
-def _encode_page_images(
-    images: Sequence[Image | None], *, dpi: int, num_threads: int
-) -> list[ImageRef | None]:
-    """Encode rendered pages in order without sending page backends to workers."""
-    workers = min(4, num_threads, len(images))
-
-    def encode(image: Image | None) -> ImageRef | None:
-        return ImageRef.from_pil(image, dpi=dpi) if image is not None else None
-
-    if workers <= 1:
-        return [encode(image) for image in images]
-
-    encoded: list[ImageRef | None] = []
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        for batch in chunkify(images, workers * 2):
-            encoded.extend(executor.map(encode, batch))
-    return encoded
 
 
 def get_expected_page_nos(conv_res: ConversionResult) -> list[int]:
@@ -283,238 +250,17 @@ class BasePipeline(ABC):
 
 
 class ConvertPipeline(BasePipeline):
+    """Native conversion only; embedded model enrichment has been retired."""
+
     def __init__(self, pipeline_options: ConvertPipelineOptions):
         super().__init__(pipeline_options)
         self.pipeline_options: ConvertPipelineOptions
-
-        # We need picture classification to do chart_extraction
-        # Use local variable to avoid mutating shared pipeline_options
-        do_picture_classification = (
-            pipeline_options.do_picture_classification
-            or pipeline_options.do_chart_extraction
-        )
-
-        # ------ Common enrichment models working on all backends
-
-        # Picture description model
         if (
-            picture_description_model := self._get_picture_description_model(
-                artifacts_path=self.artifacts_path
+            pipeline_options.do_picture_classification
+            or pipeline_options.do_picture_description
+            or pipeline_options.do_chart_extraction
+            or pipeline_options.do_media_conversion
+        ):
+            raise ValueError(
+                "Local visual and media inference is not available in the embedded native converter."
             )
-        ) is None:
-            raise RuntimeError(
-                f"The specified picture description kind is not supported: {pipeline_options.picture_description_options.kind}."
-            )
-
-        self.enrichment_pipe = [
-            # Document Picture Classifier
-            DocumentPictureClassifier(
-                enabled=do_picture_classification,
-                artifacts_path=self.artifacts_path,
-                options=pipeline_options.picture_classification_options,
-                accelerator_options=pipeline_options.accelerator_options,
-                enable_remote_services=pipeline_options.enable_remote_services,
-            ),
-            # Document Picture description
-            picture_description_model,
-        ]
-
-        # Lazily import torch-backed chart extraction only when enabled so
-        # docling-slim / ONNX-only installs can import DocumentConverter without
-        # pulling torch+transformers.
-        if pipeline_options.do_chart_extraction:
-            from docling.models.stages.chart_extraction.granite_vision import (
-                ChartExtractionVlmEngineModel,
-            )
-
-            self.enrichment_pipe.append(
-                ChartExtractionVlmEngineModel(
-                    enabled=True,
-                    artifacts_path=self.artifacts_path,
-                    options=pipeline_options.chart_extraction_options,
-                    accelerator_options=pipeline_options.accelerator_options,
-                    enable_remote_services=pipeline_options.enable_remote_services,
-                )
-            )
-
-    def _get_picture_description_model(
-        self, artifacts_path: Optional[Path] = None
-    ) -> Optional[PictureDescriptionBaseModel]:
-        factory = get_picture_description_factory(
-            allow_external_plugins=self.pipeline_options.allow_external_plugins
-        )
-        return factory.create_instance(
-            options=self.pipeline_options.picture_description_options,
-            enabled=self.pipeline_options.do_picture_description,
-            enable_remote_services=self.pipeline_options.enable_remote_services,
-            artifacts_path=artifacts_path,
-            accelerator_options=self.pipeline_options.accelerator_options,
-        )
-
-    @classmethod
-    @abstractmethod
-    def get_default_options(cls) -> ConvertPipelineOptions:
-        pass
-
-
-class PaginatedPipeline(ConvertPipeline):  # TODO this is a bad name.
-    def __init__(self, pipeline_options: ConvertPipelineOptions):
-        super().__init__(pipeline_options)
-        self.keep_backend = False
-
-    def _apply_on_pages(
-        self, conv_res: ConversionResult, page_batch: Iterable[Page]
-    ) -> Iterable[Page]:
-        for model in self.build_pipe:
-            page_batch = model(conv_res, page_batch)
-
-        yield from page_batch
-
-    def _build_document(self, conv_res: ConversionResult) -> ConversionResult:
-        if not isinstance(conv_res.input._backend, PaginatedDocumentBackend):
-            raise RuntimeError(
-                f"The selected backend {type(conv_res.input._backend).__name__} for {conv_res.input.file} is not a paginated backend. "
-                f"Can not convert this with a paginated PDF pipeline. "
-                f"Please check your format configuration on DocumentConverter."
-            )
-            # conv_res.status = ConversionStatus.FAILURE
-            # return conv_res
-
-        total_elapsed_time = 0.0
-        with TimeRecorder(conv_res, "doc_build", scope=ProfilingScope.DOCUMENT):
-            for i in range(conv_res.input.page_count):
-                start_page, end_page = conv_res.input.limits.page_range
-                if (start_page - 1) <= i <= (end_page - 1):
-                    conv_res.pages.append(Page(page_no=i + 1))
-
-            try:
-                total_pages_processed = 0
-                # Iterate batches of pages (page_batch_size) in the doc
-                for page_batch in chunkify(
-                    conv_res.pages, settings.perf.page_batch_size
-                ):
-                    start_batch_time = time.monotonic()
-
-                    # 1. Initialise the page resources
-                    init_pages = map(
-                        functools.partial(self.initialize_page, conv_res), page_batch
-                    )
-
-                    # 2. Run pipeline stages
-                    pipeline_pages = self._apply_on_pages(conv_res, init_pages)
-
-                    for p in pipeline_pages:  # Must exhaust!
-                        conv_res._progress.page_completed(
-                            p.page_no,
-                            total_pages=len(conv_res.pages),
-                            success=p._backend is not None and p._backend.is_valid(),
-                        )
-
-                        # Cleanup cached images
-                        if not self.keep_images:
-                            p._image_cache = {}
-
-                        # Cleanup page backends
-                        if not self.keep_backend and p._backend is not None:
-                            p._backend.unload()
-                        if (
-                            isinstance(self.pipeline_options, PdfPipelineOptions)
-                            and not self.pipeline_options.generate_parsed_pages
-                        ):
-                            del p.parsed_page
-                            p.parsed_page = None
-
-                    end_batch_time = time.monotonic()
-                    total_elapsed_time += end_batch_time - start_batch_time
-                    if (
-                        self.pipeline_options.document_timeout is not None
-                        and total_elapsed_time > self.pipeline_options.document_timeout
-                    ):
-                        timeout_msg = (
-                            f"Document processing timeout: exceeded {self.pipeline_options.document_timeout:.3f}s limit "
-                            f"after {total_elapsed_time:.3f}s. Processed {total_pages_processed}/{len(conv_res.pages)} pages."
-                        )
-                        _log.warning(timeout_msg)
-
-                        # Add structured timeout error
-                        timeout_error = ErrorItem(
-                            component_type=DoclingComponentType.PIPELINE,
-                            module_name="base_pipeline",
-                            error_message=timeout_msg,
-                            category=FailureCategory.TIMEOUT,
-                        )
-                        conv_res.errors.append(timeout_error)
-                        conv_res.status = ConversionStatus.PARTIAL_SUCCESS
-                        break
-                    total_pages_processed += len(page_batch)
-                    _log.debug(
-                        f"Finished converting pages {total_pages_processed}/{len(conv_res.pages)} time={end_batch_time:.3f}"
-                    )
-
-            except Exception as e:
-                conv_res.status = ConversionStatus.FAILURE
-                trace = "\n".join(
-                    traceback.format_exception(type(e), e, e.__traceback__)
-                )
-                _log.warning(
-                    f"Encountered an error during conversion of document {conv_res.input.document_hash}:\n"
-                    f"{trace}"
-                )
-                raise e
-
-            conv_res._progress.fail_unfinished_pages(
-                [page.page_no for page in conv_res.pages],
-                total_pages=len(conv_res.pages),
-            )
-
-            # Filter out uninitialized pages (those with size=None) that may remain
-            # after timeout or processing failures to prevent assertion errors downstream
-            initial_page_count = len(conv_res.pages)
-            conv_res.pages = [page for page in conv_res.pages if page.size is not None]
-
-            if len(conv_res.pages) < initial_page_count:
-                _log.info(
-                    f"Filtered out {initial_page_count - len(conv_res.pages)} uninitialized pages "
-                    f"due to timeout or processing failures"
-                )
-
-        return conv_res
-
-    def _unload(self, conv_res: ConversionResult) -> ConversionResult:
-        for page in conv_res.pages:
-            if page._backend is not None:
-                page._backend.unload()
-                page._backend = None
-
-        if conv_res.input._backend:
-            conv_res.input._backend.unload()
-
-        return conv_res
-
-    def _determine_status(self, conv_res: ConversionResult) -> ConversionStatus:
-        status = conv_res.status
-        if status in [
-            ConversionStatus.PENDING,
-            ConversionStatus.STARTED,
-        ]:  # preserves ConversionStatus.PARTIAL_SUCCESS
-            status = ConversionStatus.SUCCESS
-
-        for page in conv_res.pages:
-            if page._backend is None or not page._backend.is_valid():
-                conv_res.errors.append(
-                    ErrorItem(
-                        component_type=DoclingComponentType.DOCUMENT_BACKEND,
-                        module_name=type(page._backend).__name__,
-                        error_message="Page failed to parse.",
-                        category=FailureCategory.BACKEND_FAILURE,
-                        page_no=page.page_no,
-                    )
-                )
-                status = ConversionStatus.PARTIAL_SUCCESS
-
-        return status
-
-    # Initialise and load resources for a page
-    @abstractmethod
-    def initialize_page(self, conv_res: ConversionResult, page: Page) -> Page:
-        pass

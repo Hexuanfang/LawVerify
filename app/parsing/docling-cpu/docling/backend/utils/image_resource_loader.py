@@ -306,10 +306,14 @@ class ImageResourceLoader:
 
     @staticmethod
     def is_absolute_path(loc: str) -> bool:
-        return Path(loc).is_absolute() or (  # Windows-specific absolute paths:
-            len((parsed_loc := urlparse(loc)).scheme) == 1
-            and parsed_loc.scheme.isalpha()
-            and not parsed_loc.netloc
+        return (
+            loc.startswith(("/", "\\"))
+            or Path(loc).is_absolute()
+            or (  # Windows-specific absolute paths:
+                len((parsed_loc := urlparse(loc)).scheme) == 1
+                and parsed_loc.scheme.isalpha()
+                and not parsed_loc.netloc
+            )
         )
 
     @staticmethod

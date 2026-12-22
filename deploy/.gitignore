@@ -1,2 +1,3 @@
 releases/
+models/
 !.env.build.example

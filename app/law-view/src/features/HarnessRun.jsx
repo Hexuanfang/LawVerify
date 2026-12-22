@@ -195,6 +195,7 @@ function ProgressSummary({fragments, total, completed, state, running, message})
   return <section className="harness-progress" aria-label="整体核验进度">
     <div className="harness-progress-line">
       <div className="harness-progress-count"><span>已返回核验结果</span>{total ? <b>{completed} / {total} <small>段</small></b> : <b className="harness-pending-count">{running ? '等待片段清单' : '无片段返回'}</b>}</div>
+      {total > 0 && <strong className="harness-return-rate" aria-label="片段结果返回比例">{Math.min(100, Math.round(completed/total*100))}%</strong>}
       <div className="harness-progress-track">{total ? <progress aria-label="文书核验进度" value={completed} max={total}/> : running && <progress aria-label="正在启动核验"/>}</div>
       {total > 0 && <div className="harness-progress-categories"><span><i className="supported"/><b>{supported}</b> 支持</span><span><i className="attention"/><b>{review}</b> 待复核</span><span><i className="active"/><b>{unfinished}</b> 未完成</span>{other > 0 && <span><i/><b>{other}</b> 其他结果</span>}</div>}
     </div>
@@ -285,7 +286,7 @@ export function HarnessRunContent({record, task, onCancel, onResume, onContinue}
 
   return <>
       <header className="harness-heading">
-        <div className="harness-document"><span className="harness-document-icon"><Icon name="file" size={25}/></span><div><h1>{documentTitle}</h1><p>{[currentStage, batch && `第 ${batch.number} 批`].filter(Boolean).join(' · ')}</p></div></div>
+        <div className="harness-document"><div><h1>智能核验</h1><p>{[documentTitle,currentStage, batch && `第 ${batch.number} 批`].filter(Boolean).join(' · ')}</p></div></div>
         <div className="harness-heading-actions"><div className="harness-run-state" role="status"><span className={'harness-indicator ' + state}/>{runStates[state]}</div>
           {running ? <Button disabled={state !== 'running'} onClick={onCancel}>暂停核验</Button> : <>
             {(state!=='complete'||remaining>0)&&<Button icon={state==='partial'||state==='failed'?'refresh':'right'} onClick={onResume}>{resumeLabels[state]||'重试核验'}</Button>}

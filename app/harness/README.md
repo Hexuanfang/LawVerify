@@ -42,9 +42,9 @@ python -m pip install --require-hashes --only-binary=:all: -r requirements-servi
 python -m evidence_harness serve --config config.toml
 ```
 
-前端统一调用 `POST /v2/verify`，可提交单个片段，或用 `items` 批量提交同案卷的 1–4 个片段。轨道和阶段支持诉讼一审、诉讼二审与仲裁一裁终局。服务内完成证据核对、补检及法源查询，批量结果按 `fragment_id` 对应原请求。前端需展示核验过程时，可用同一入口[订阅流式进度](docs/service-api.md#流式进度)。参见[请求和响应说明](docs/service-api.md)及[统一核验规格](docs/unified-verification-spec.md)。
+前端统一调用 `POST /v2/verify`，可提交单个片段，或用 `items` 批量提交同案卷的 1–4 个片段。轨道和阶段支持诉讼一审、诉讼二审与仲裁一裁终局。服务内完成证据核对、补检及法源查询，批量结果按 `fragment_id` 对应原请求。前端需展示核验过程时，可用同一入口[订阅流式进度](docs/核验服务HTTP接口.md#流式进度)。参见[请求和响应说明](docs/核验服务HTTP接口.md)及[统一核验规格](docs/统一文书核验规格与实施计划.md)。
 
-查看[当前运行流程图](docs/unified-verification-spec.md#当前运行流程)，对照入口校验、事实补检、法源查询和结论汇总的实现。
+查看[当前运行流程图](docs/统一文书核验规格与实施计划.md#当前运行流程)，对照入口校验、事实补检、法源查询和结论汇总的实现。
 
 ### 合成案卷联调
 
@@ -52,22 +52,22 @@ python -m evidence_harness serve --config config.toml
 
 需要重建时，在 `app/` 执行 `retrieval/evidence.cmd build --corpus <examples/synthetic-e2e/materials 的完整路径> --manifest <examples/synthetic-e2e/index-manifest.json 的完整路径> --index <新的 SQLite 路径>`，将输出的代次写入 `[service].index_generation` 后再启动两端。
 
-启动后打开 [Swagger UI](http://127.0.0.1:8766/docs) 查看请求和响应示例。点击 **Authorize** 填入服务令牌，再用 **Try it out** 调试业务接口。参见[在线调试步骤](docs/service-api.md#swagger-在线调试)。
+启动后打开 [Swagger UI](http://127.0.0.1:8766/docs) 查看请求和响应示例。点击 **Authorize** 填入服务令牌，再用 **Try it out** 调试业务接口。参见[在线调试步骤](docs/核验服务HTTP接口.md#swagger-在线调试)。
 
-运维用 `GET /healthz` 探活。法源取源凭据来自元典和北大法宝各自的环境变量，前端只用服务令牌。历史专项和法源状态见[内部能力与取源参考](docs/service-review.md)。
+运维用 `GET /healthz` 探活。法源取源凭据来自元典和北大法宝各自的环境变量，前端只用服务令牌。历史专项和法源状态见[内部能力与取源参考](docs/专项核验能力与取源参考.md)。
 
-详见[技术规格](docs/technical-spec.md)与[实施计划](docs/implementation-plan.md)。
+详见[技术规格](docs/律师文书证据核验技术规格.md)与[实施计划](docs/律师文书证据核验实施计划.md)。
 
-民商事核验 V1 的 8 个 Skill、3 套程序配置及验收用例见[首版技术规格](docs/civil-commercial-v1-spec.md)和[首版实施计划](docs/civil-commercial-v1-plan.md)。
+民商事核验 V1 的 8 个 Skill、3 套程序配置及验收用例见[首版技术规格](docs/民商事核验首版技术规格.md)和[首版实施计划](docs/民商事核验首版实施与验收计划.md)。
 
-八项 Skill 的责任范围、输入输出、固定判定规则和同输入结果复用约定见[核验边界及结果一致性](docs/skill-contracts.md)。
+八项 Skill 的责任范围、输入输出、固定判定规则和同输入结果复用约定见[核验边界及结果一致性](docs/八项核验技能的边界与结果一致性.md)。
 
-Harness 启动时从 [evidence_harness/skills](evidence_harness/skills) 加载 S1 至 S8 的独立 Skill 包，使用现有 `/v2/verify` 请求触发。各包包含 `SKILL.md`、`scripts/`、`references/`、`assets/` 和 `evals/`。在项目的 Python 3.13 环境下运行 `python evidence_harness/skills/harness-verify-evidence/scripts/run.py --eval` 可单独验收事实与证据核对。传入 UTF-8 的 JSON 请求文件可走现有服务，启动服务及配置令牌见[接口说明](docs/service-api.md)。详见[设计规格](docs/civil-commercial-v1-spec.md#harness-原生核验-skill-包)与[验收记录](docs/civil-commercial-v1-plan.md#harness-原生-skill-封装验收)。
+Harness 启动时从 [evidence_harness/skills](evidence_harness/skills) 加载 S1 至 S8 的独立 Skill 包，使用现有 `/v2/verify` 请求触发。各包包含 `SKILL.md`、`scripts/`、`references/`、`assets/` 和 `evals/`。在项目的 Python 3.13 环境下运行 `python evidence_harness/skills/harness-verify-evidence/scripts/run.py --eval` 可单独验收事实与证据核对。传入 UTF-8 的 JSON 请求文件可走现有服务，启动服务及配置令牌见[接口说明](docs/核验服务HTTP接口.md)。详见[设计规格](docs/民商事核验首版技术规格.md#harness-原生核验-skill-包)与[验收记录](docs/民商事核验首版实施与验收计划.md#harness-原生-skill-封装验收)。
 
 
 ## 项目目录
 
-[打开项目目录与核验调用树](docs/diagrams/harness-project-tree.html)。目录可展开，点选 Skill 可高亮其调用分支和对应目录。
+[打开项目目录与核验调用树](docs/diagrams/项目目录与核验调用树.html)。目录可展开，点选 Skill 可高亮其调用分支和对应目录。
 
 - [服务与公共核验入口](evidence_harness/) 包含 `python -m evidence_harness`、HTTP 服务和兼容核验入口。
 - [api/](evidence_harness/api/) 管理 Swagger 和 SSE。[verification/](evidence_harness/verification/) 管理单片段、批量与结构化核验编排。
@@ -75,4 +75,4 @@ Harness 启动时从 [evidence_harness/skills](evidence_harness/skills) 加载 S
 - [adapters/](evidence_harness/adapters/) 对接 Qwen、本地证据及 MCP。[skills/](evidence_harness/skills/) 保留 8 套核验包。[swagger_assets/](evidence_harness/swagger_assets/) 提供本地 Swagger 资源。
 - [docs/](docs/) 保存规格与验收记录，[tests/](tests/) 保存回归用例，[examples/](examples/) 保存合成示例。配置文件和依赖清单位于 `app/harness/`。
 
-入口兼容范围和目录验收见[统一核验技术规格](docs/unified-verification-spec.md#源码目录与兼容边界)。
+入口兼容范围和目录验收见[统一核验技术规格](docs/统一文书核验规格与实施计划.md#源码目录与兼容边界)。

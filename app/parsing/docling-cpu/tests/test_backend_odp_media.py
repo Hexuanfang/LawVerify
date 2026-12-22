@@ -56,7 +56,10 @@ def test_odp_embedded_video_is_a_track_with_its_media_path(tmp_path: Path):
     track = doc.tracks[0]
     assert track.image is not None
     assert track.video is not None and track.audio is None
-    assert (track.video.mimetype, str(track.video.uri)) == ("video/mp4", media_path)
+    assert (track.video.mimetype, Path(track.video.uri)) == (
+        "video/mp4",
+        Path(media_path),
+    )
 
 
 def test_odp_generic_media_type_falls_back_to_the_extension(tmp_path: Path):
@@ -75,9 +78,9 @@ def test_odp_generic_media_type_falls_back_to_the_extension(tmp_path: Path):
     track = doc.tracks[0]
     assert track.image is None
     assert track.audio is not None and track.video is None
-    assert (track.audio.mimetype, str(track.audio.uri)) == (
+    assert (track.audio.mimetype, Path(track.audio.uri)) == (
         "audio/mpeg",
-        "../sounds/tone.mp3",
+        Path("../sounds/tone.mp3"),
     )
 
 

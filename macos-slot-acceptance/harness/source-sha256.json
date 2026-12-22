@@ -4,7 +4,7 @@
   "evidence_harness/adapters/__init__.py": "a5f4df0695e74e3685e2b3b9b10cbcdd77d9d77c3c9ba9bd96b9c077493a0bfb",
   "evidence_harness/adapters/http.py": "9c5635b9927a8a29f076b78912fb2dbffd67d062a43fc195c22e2c6f1f319738",
   "evidence_harness/adapters/mcp.py": "4d502a84603d30912cfda1a51f0f87604cd9da38e5dae4da37f3e657d1d6ec3d",
-  "evidence_harness/adapters/qwen.py": "7c72cf8b60464bbd307c4a8a18fe972b806415d20ae7ab4fd530db193d3063e7",
+  "evidence_harness/adapters/qwen.py": "cd9f88b841d1736b4242f68f2f43d9ce923842fd98cc34cdfd0da4279d5788ec",
   "evidence_harness/adapters/retrieval.py": "7c38b57f47eda191007728e5e3fca5f377ae40c1434d86c5f7267cdb2b686d6e",
   "evidence_harness/api/__init__.py": "60b4849fd30a9fed3503de9ed2630afa91d32d9d2d0985ee489b1e34fd39107e",
   "evidence_harness/api/progress.py": "5204159ef271e8fe931c53c6532b25b356740002daf9bcce7040adccda5fb9cc",

@@ -240,10 +240,9 @@ class Qwen:
             },
         }
         options = {"on_output": on_output} if on_output is not None else {}
-        gateway_reconnect = (_ENABLE_GATEWAY_PRE_SEND_RECONNECT and self.endpoint.key_env == "LAWVERIFY_CLOUD_TOKEN"
-                             and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
-                             and self.endpoint.url.startswith("https://"))
-        if (single_reassess or gateway_reconnect) and self.transport is post_json:
+        if self.transport is post_json and (single_reassess or (
+                _ENABLE_GATEWAY_PRE_SEND_RECONNECT and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
+                and self.endpoint.key_env == "LAWVERIFY_CLOUD_TOKEN" and self.endpoint.url.startswith("https://"))):
             options["reconnect"] = True
         response = self.transport(self.endpoint, body, timeout, **options)
         code = "INVALID_MODEL_RESPONSE"

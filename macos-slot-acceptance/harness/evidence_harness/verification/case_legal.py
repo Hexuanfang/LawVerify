@@ -7,7 +7,12 @@ from threading import Lock
 from time import monotonic
 
 from evidence_harness.legal.source_queries import RESULT_TTL
+from evidence_harness.legal.legal_references import reusable_pinned_statute, unpinned_article_key
 from evidence_harness.runtime.skill_runtime import skill_handler
+
+
+# 元典正式网关取得成功回包并验证节省前，专项测试显式开启候选。
+_ENABLE_CROSS_BATCH_PINNED_REUSE = False
 
 
 class CaseLegalResults:
@@ -44,6 +49,12 @@ class CaseLegalResults:
     def read_statute_source(self, key):
         with self.lock:
             value = self.source_results.get(key)
+            if value is None and _ENABLE_CROSS_BATCH_PINNED_REUSE:
+                args, credentials = key
+                unpinned = unpinned_article_key(args)
+                prior = self.source_results.get((unpinned, credentials)) if unpinned is not None else None
+                if reusable_pinned_statute(prior, args[2]):
+                    value = prior
             return deepcopy(value) if value is not None else None
 
     def remember_statute_source(self, key, value):

@@ -1,7 +1,11 @@
 import json
+import os
 
 from evidence_harness.core.contracts import HarnessError, get_object, require
 from .http import post_json
+
+
+_ENABLE_GATEWAY_PRE_SEND_RECONNECT = False
 
 
 STRING = {"type": "string"}
@@ -236,7 +240,10 @@ class Qwen:
             },
         }
         options = {"on_output": on_output} if on_output is not None else {}
-        if single_reassess and self.transport is post_json:
+        gateway_reconnect = (_ENABLE_GATEWAY_PRE_SEND_RECONNECT and self.endpoint.key_env == "LAWVERIFY_CLOUD_TOKEN"
+                             and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
+                             and self.endpoint.url.startswith("https://"))
+        if (single_reassess or gateway_reconnect) and self.transport is post_json:
             options["reconnect"] = True
         response = self.transport(self.endpoint, body, timeout, **options)
         code = "INVALID_MODEL_RESPONSE"

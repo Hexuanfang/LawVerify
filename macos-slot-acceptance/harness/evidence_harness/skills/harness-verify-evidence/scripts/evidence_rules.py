@@ -12,6 +12,13 @@ ATTRIBUTED = re.compile(r"(?:原告|被告|对方|我方|上诉人|被上诉人|
 OBLIGATION = re.compile(r"(?:应当|应于|应在|约定由|约定应|承诺于|承诺将|须于|拟于)[^。；\n]{0,60}" + PAYMENT)
 RECEIVED = re.compile(r"(?:已(?:经)?(?:实际)?|实际)(?:收到|收取|到账|入账|收讫|付|款项交付|支付|转账|偿还|清偿|结清)|签收|实收|确认收款")
 ACTUAL_PAYMENT_CLAIM = re.compile(r"实际(?:向[^，。；]{1,24})?(?:退还|返还|退款|退费|支付|付款|给付|偿还)")
+ACTUAL_PAYMENT_ASSERTION = re.compile(r"(?:已(?:经)?(?:实际)?|实际)(?:向[^，。；\n]{1,24})?(?:支付|付款|给付|偿还|退还|返还|付清|结清|清偿)")
+PAYMENT_ARRANGEMENT = re.compile(r"(?:约定|承诺|计划|拟于|应当|应于|应在|(?:达成|签订|签署)[^。；\n]{0,20}(?:协议|合同))"
+                                r"[^。；\n]{0,70}(?:分期付款|分[一二三四五六七八九十\d]+期支付|支付|付款|给付|偿还|退还|返还|付清|结清|清偿)")
+PAYMENT_RESULT = re.compile(r"(?:已(?:经)?(?:实际)?|实际|确实|未(?:曾|实际|能)?|尚未|没有|拒绝)"
+                            r"[^，。；\n]{0,12}(?:支付|付款|给付|偿还|退还|返还|付清|结清|清偿|履行)"
+                            r"|(?:支付|给付|偿还|退还|返还|付清|结清|清偿)了|出具(?:了)?收据"
+                            r"|到账|入账|收讫|收到|履行完毕|完成付款")
 ACTUAL_REFUND_ASSERTION = re.compile(r"(?:已经|实际)[^。；\n]{0,28}(?:退还|返还|退款|退费)")
 HISTORICAL_REFUND_REFUSAL = re.compile(r"(?:拒绝|不予|不愿)(?:办理|进行|支付|全额)?(?:退款|退费|退还)|(?:退款|退费)(?:请求)?遭拒|(?:退款|退费|退还|返还)[^。；\n]{0,28}?(?:未果|无果|未达成一致)")
 CONTINUING_REFUND_REFUSAL = re.compile(r"截至|截止|至今|迄今|始终|一直|仍|尚未|从未|未实际|没有实际")
@@ -537,6 +544,18 @@ def historical_payment_opposition(statement, quote):
     return bool(not quantities or not quantities[0])
 
 
+def payment_arrangement_only(statement, ref, evidence):
+    """给付方式或计划本身不证明实际付款或相反事实。"""
+    if (not ACTUAL_PAYMENT_ASSERTION.search(statement) or ATTRIBUTED.search(statement)
+            or re.search(r"未(?:曾|实际|能)?|没有|尚未|从未|不曾", statement)):
+        return False
+    source = evidence.get(ref["evidence_id"])
+    if source is None or source.text[ref["start"]:ref["end"]] != ref["quote"]:
+        return False
+    sentence = sentence_reference(ref, evidence)["quote"]
+    return bool(PAYMENT_ARRANGEMENT.search(sentence) and not PAYMENT_RESULT.search(sentence))
+
+
 def refund_context_reference(ref, evidence):
     if ref["relation"] != "CONTEXT" or not re.search(r"法院|判决|判令|裁定|裁决", ref["quote"]):
         return ref
@@ -588,6 +607,14 @@ def check_cited_support(claim, references, coverage, missing, reason, evidence=N
     if coverage in {"FULL", "PARTIAL"} and evidence:
         statement = claim["statement"]
         references = [direct_award_reference(statement, direct_date_reference(statement, ref, evidence), evidence) for ref in references]
+    planned = [ref for ref in references if ref["relation"] == "SUPPORT"
+               and payment_arrangement_only(claim["statement"], ref, evidence or {})]
+    if planned:
+        gap = "该原文仅记载付款安排，须核对实际履行或到账记录。"
+        references = [{**ref, "relation": "CONTEXT", "reason": gap} if ref in planned else ref
+                      for ref in references]
+        if not any(ref["relation"] == "SUPPORT" for ref in references):
+            return references, "UNCERTAIN", list(dict.fromkeys([gap, *missing]))[:20], gap
     support = [ref for ref in references if ref["relation"] == "SUPPORT"]
     if not support:
         return references, coverage, missing, reason
@@ -796,7 +823,9 @@ def check_cited_opposition(claim, references, coverage, missing, reason, evidenc
         gap = None
         if ref["relation"] == "OPPOSE":
             quote = ref["quote"]
-            if completed_nonpayment:
+            if payment_arrangement_only(statement, ref, evidence or {}):
+                gap = "该原文仅记载付款安排，未证明所核期间实际未付款或未付清。"
+            elif completed_nonpayment:
                 completed = completed_settlement_reference(statement, ref, evidence or {})
                 if completed is None:
                     gap = "该引文未明确证明同一调解或和解协议的付款义务已经全部实际履行，需核对履行记录及事项关联。"

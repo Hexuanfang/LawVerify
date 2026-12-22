@@ -14,6 +14,8 @@ from evidence_harness.runtime.skill_runtime import skill_handler
 
 MAX_REFERENCES = 12
 MAX_SOURCE_QUERIES = 8
+# 真实冷法源性能及成本门禁完成前，候选仅用于显式验收。
+_ENABLE_PINNED_SOURCE_OVERLAP = False
 EGRESS_DENIED = "MCP_EGRESS_NOT_AUTHORIZED"
 SOURCE_FAILURES = {"ACCESS_DENIED", "TIMEOUT", "RATE_LIMITED", "SOURCE_UNAVAILABLE", "NOT_CONFIGURED", EGRESS_DENIED}
 ALIASES = {
@@ -240,21 +242,29 @@ def review_references(fragment, references, checks, event_date):
     return {"status": status, "items": items, "issues": issues}
 
 
-def reusable_article(futures, args):
+def reusable_pinned_statute(value, revision):
+    if value is None or revision is None:
+        return False
+    attempts, records = value
+    return (attempts == [{"provider": "yuandian", "status": "LOCATED"}] and len(records) == 1
+            and records[0].get("_reusable_pinned_revision") == revision and records[0].get("version") == revision)
+
+
+def unpinned_article_key(args):
     name, provision, revision, event = args
-    if revision is None or event is None:
-        return None
-    original = futures.get(("statute", (name, provision, None, event)))
+    return (name, provision, None, event) if revision is not None and event is not None else None
+
+
+def reusable_article(futures, args):
+    original_key = unpinned_article_key(args)
+    original = futures.get(("statute", original_key)) if original_key is not None else None
     if original is None:
         return None
     try:
-        attempts, records = original.result()
+        value = original.result()
     except HarnessError:
         return None
-    if (attempts == [{"provider": "yuandian", "status": "LOCATED"}] and len(records) == 1
-            and records[0].get("_reusable_pinned_revision") == revision and records[0].get("version") == revision):
-        return original
-    return None
+    return original if reusable_pinned_statute(value, args[2]) else None
 
 
 @contextmanager
@@ -276,6 +286,17 @@ def schedule_references(fragments, review, clock, deadline, event_date, procedur
             return review.legal_sources.lookup(review.legal_query_scope, operation, args, timeout=remaining)
         return getattr(review.legal_sources, operation)(*args, timeout=remaining)
 
+    def fetch_after_article(args, prior):
+        if prior is not None:
+            try:
+                value = prior.result()
+            except HarnessError:
+                pass
+            else:
+                if reusable_pinned_statute(value, args[2]):
+                    return value
+        return fetch("statute", args)
+
     with (ThreadPoolExecutor(max_workers=1, thread_name_prefix="harness-statute") as statutes,
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="harness-case-citation") as citations,
           ThreadPoolExecutor(max_workers=2, thread_name_prefix="harness-case-issue") as cases):
@@ -288,8 +309,15 @@ def schedule_references(fragments, review, clock, deadline, event_date, procedur
                 requested.add(key)
             if key not in futures:
                 executor = statutes if operation == "statute" else citations if explicit else cases
-                original = reusable_article(futures, args) if operation == "statute" and deadline > clock() else None
-                futures[key] = original if original is not None else executor.submit(fetch, operation, args)
+                prior_key = unpinned_article_key(args) if operation == "statute" and deadline > clock() else None
+                prior = futures.get(("statute", prior_key)) if prior_key is not None else None
+                if prior is not None and _ENABLE_PINNED_SOURCE_OVERLAP:
+                    # 单法条线程保证前置查询先执行，调度调用方可立即开始普通证据模型。
+                    original = reusable_article(futures, args) if prior.done() else None
+                    futures[key] = original if original is not None else executor.submit(fetch_after_article, args, prior)
+                else:
+                    original = reusable_article(futures, args) if prior is not None else None
+                    futures[key] = original if original is not None else executor.submit(fetch, operation, args)
             return futures[key]
 
         reviews = []

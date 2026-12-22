@@ -1,8 +1,8 @@
-name: P0 stability and direct search macOS acceptance
+name: P0 direct evidence and payment semantics macOS acceptance
 on:
   push:
     branches:
-      - codex/p0-stability-retrieval-macos-20261222
+      - codex/p0-semantic-direct-evidence-macos-20261222
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,6 +36,7 @@ jobs:
           python -S -X utf8 -B -m unittest discover -s tests -p 'test_single_slot*.py' -v
           python -S -X utf8 -B -m unittest discover -s tests -p test_temporal_relations.py -v
           python -S -X utf8 -B -m unittest discover -s tests -p test_settlement_completion.py -v
+          python -S -X utf8 -B -m unittest discover -s tests -p test_semantic_payment_evidence.py -v
       - name: Verify structured direct query and local HTTP configuration
         working-directory: macos-slot-acceptance/retrieval
         run: python -S -X utf8 -B -m unittest discover -s tests -p test_direct_query_threads.py -v

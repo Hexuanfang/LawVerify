@@ -6,6 +6,7 @@ from evidence_harness.core.contracts import Evidence, HarnessError, get_array, g
 from .supplement_search import MAX_ROUNDS
 from evidence_harness.legal.legal_references import Reference
 from .facts import _Run
+from .direct_payment_recovery import recover_exact_payment
 
 
 MAX_EVIDENCE_SPANS = 32
@@ -83,7 +84,7 @@ class BatchItem:
     def apply_assessments(self, response, stage, *, claims=None, strict_direct=False):
         by_alias = self.by_alias()
         anchors = {span_id: anchor for spans in self.anchors(by_alias).values() for span_id, anchor in spans.items()}
-        single_claims = {claim["claim_id"]: claim for claim in claims} if strict_direct else {}
+        assessment_claims = {claim["claim_id"]: claim for claim in (self.run.claims if claims is None else claims)}
         def resolve(row):
             code = "INVALID_EVIDENCE_REFERENCE"
             references = []
@@ -97,7 +98,7 @@ class BatchItem:
                 for ref in references:
                     require(get_text(ref["relation"], code, 16) in {"SUPPORT", "OPPOSE", "CONTEXT"}, code)
                     get_text(ref["reason"], code)
-                claim = single_claims[row["claim_id"]]
+                claim = assessment_claims[row["claim_id"]]
                 checked = check_single_slot_relations(claim["statement"], references, by_alias)
                 added_opposition = any(before["relation"] != "OPPOSE" and after["relation"] == "OPPOSE"
                                        for before, after in zip(references, checked, strict=True))
@@ -116,6 +117,10 @@ class BatchItem:
                 completed = exact_disposition_assessment(claim, row, references, by_alias)
                 if completed is not None:
                     return completed
+            recovered = recover_exact_payment(self.run, assessment_claims[row["claim_id"]],
+                                               row, references, by_alias, anchors)
+            if recovered is not None:
+                return recovered
             return {**row, "references": references}
 
         return self.run.apply_assessments(response, by_alias, stage, claims=claims, resolve=resolve,

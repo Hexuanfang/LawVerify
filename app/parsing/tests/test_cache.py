@@ -11,7 +11,8 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from parsing.adapter import cache
-from parsing.adapter.glm_ocr import write_json
+from parsing.adapter.glm_ocr import Crop, write_json
+from parsing.adapter.hybrid_regions import FULL_PAGE
 
 
 class CacheTests(TestCase):
@@ -72,6 +73,20 @@ class CacheTests(TestCase):
         self.assertEqual(recovered.audit["reused_regions"], 1)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(recovered.pending, results[0].pending)
+
+    def test_concurrent_identical_chunk_uses_one_inflight_receipt(self):
+        directory = self.root / "requests"
+        directory.mkdir()
+        client = cache._DocumentClient(directory, self.digest, [], "test-credential")
+        crop = Crop(1, FULL_PAGE, b"same authorized chunk", "application/pdf", 100, 200)
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            futures = [executor.submit(client.request_document, crop, expected_pages=1,
+                                       source_sha256=self.digest, authorized=True) for _ in range(6)]
+            results = [future.result() for future in futures]
+        self.assertEqual(self.calls, [1])
+        self.assertEqual(len(client.records), 1)
+        self.assertEqual(client.reused, 5)
+        self.assertTrue(all(result == results[0] for result in results))
 
     def test_missing_credential_can_recover_and_unapproved_requests_reuse_only(self):
         with patch.dict(os.environ, {"ZAI_API_KEY": ""}):

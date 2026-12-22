@@ -1,5 +1,6 @@
 """GLM-OCR 原件级解析缓存。桌面、建库及单文件入口复用同一私有缓存。"""
 
+from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -8,6 +9,7 @@ import errno
 import json
 import os
 from pathlib import Path
+from threading import Lock
 from time import monotonic, perf_counter, sleep
 
 from .glm_ocr import GlmOcr, write_json
@@ -125,27 +127,50 @@ class _DocumentClient:
         self.key = key
         self.client = None
         self.reused = 0
+        self.lock = Lock()
+        self.inflight = {}
 
     def request_document(self, crop, *, expected_pages, source_sha256, authorized):
         if not authorized or source_sha256 != self.digest:
             raise PermissionError("当前原件区域未授权云解析")
         crop_hash = sha256(crop.data).hexdigest()
-        matches = [record for record in self.records if record["page"] == crop.page and record["page_count"] == expected_pages
-                   and tuple(record["bbox"]) == crop.bbox and record["crop_sha256"] == crop_hash]
-        if matches:
-            receipt = next((record for record in reversed(matches) if record["status"] == "success"), matches[-1])
-            self.reused += 1
-            if receipt["status"] == "submitted":
-                return {**receipt, "status": "unknown", "seconds": 0, "cost_usd": None}
+        identity = (crop.page, expected_pages, crop.bbox, crop_hash)
+        with self.lock:
+            matches = [record for record in self.records if record["page"] == crop.page and record["page_count"] == expected_pages
+                       and tuple(record["bbox"]) == crop.bbox and record["crop_sha256"] == crop_hash]
+            if matches:
+                receipt = next((record for record in reversed(matches) if record["status"] == "success"), matches[-1])
+                self.reused += 1
+                if receipt["status"] == "submitted":
+                    return {**receipt, "status": "unknown", "seconds": 0, "cost_usd": None}
+                return receipt
+            if not self.key:
+                return {"request_id": None, "status": "missing_api_key", "seconds": 0, "cost_usd": None}
+            future = self.inflight.get(identity)
+            owner = future is None
+            if owner:
+                if self.client is None:
+                    self.client = GlmOcr(self.key, self.directory, timeout=180)
+                future = self.inflight[identity] = Future()
+            else:
+                self.reused += 1
+            client = self.client
+        # 不同分段可并行；同一分段（包括重复的边缘补识）等待已有回执，防止重复收费。
+        if not owner:
+            return future.result()
+        try:
+            receipt = client.request_document(crop, source_sha256=source_sha256, authorized=True,
+                                              expected_pages=expected_pages)
+            with self.lock:
+                self.records.append(receipt)
+            future.set_result(receipt)
             return receipt
-        if not self.key:
-            return {"request_id": None, "status": "missing_api_key", "seconds": 0, "cost_usd": None}
-        if self.client is None:
-            self.client = GlmOcr(self.key, self.directory, timeout=180)
-        receipt = self.client.request_document(crop, source_sha256=source_sha256, authorized=True,
-                                               expected_pages=expected_pages)
-        self.records.append(receipt)
-        return receipt
+        except BaseException as error:
+            future.set_exception(error)
+            raise
+        finally:
+            with self.lock:
+                del self.inflight[identity]
 
 
 def _conversion_payload(conversion):

@@ -17,6 +17,7 @@ class McpBusinessFailure extends Error {
 }
 
 const pending = new Map<string, number>()
+const maxConcurrentRequestsPerActor = 6
 const mcpSessions = new Map<string, string[]>()
 const pkulawCaseEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case-search-service'
 const pkulawStatuteEndpoint = 'https://apim-gateway.pkulaw.com/mcp-law-search-service'
@@ -86,7 +87,7 @@ export async function billedAiRequest<T>(
 ) {
   requestId = requestId.toLowerCase()
   const key = `${actor.organizationId}:${actor.userId}`
-  if ((pending.get(key) ?? 0) >= 3) throw new AppError('当前分析任务较多，请稍后再试。', 429, 'AI_CONCURRENCY_LIMIT')
+  if ((pending.get(key) ?? 0) >= maxConcurrentRequestsPerActor) throw new AppError('当前分析任务较多，请稍后再试。', 429, 'AI_CONCURRENCY_LIMIT')
   pending.set(key, (pending.get(key) ?? 0) + 1)
   let started = false
   let committed = false

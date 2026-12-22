@@ -1,9 +1,10 @@
 """整文件 GLM-OCR，使用原件物理页和现有文档结构类型。"""
 
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, replace
 from difflib import SequenceMatcher
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from io import BytesIO
 from pathlib import Path
 from time import perf_counter
@@ -22,7 +23,13 @@ POLICY_VERSION = "glm-document-v1"
 VISUAL_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 MAX_PDF_BYTES = 12 * 1024**2
 MAX_IMAGE_BYTES = 9_900_000
+IMAGE_COMPRESS_BYTES = 2 * 1024**2
 MAX_CHUNK_PAGES = 30
+SCAN_CHUNK_PAGES = 10
+SCAN_CHUNK_BYTES = 6 * 1024**2
+SCAN_IMAGE_TARGET_BYTES = 3 * 1024**2 // 2
+SCAN_PARALLEL_REQUESTS = 4
+EDGE_PARALLEL_REQUESTS = 1
 _HEADER = re.compile(r"日期|时间|编号|流水号|摘要|项目|借方|贷方|收入|支出|余额|金额|单价|数量|名称|序号|规格|单位|账户|收款|付款|date|description|debit|credit|balance|qty|amount|price", re.I)
 
 
@@ -31,15 +38,19 @@ def digest_file(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def _encode_image(image):
+def _encode_image(image, original=None):
     image = image.convert("RGB")
-    output = BytesIO()
-    image.save(output, "PNG")
-    if output.tell() <= MAX_IMAGE_BYTES:
-        return output.getvalue(), "image/png"
+    if original is None:
+        output = BytesIO()
+        image.save(output, "PNG")
+        original = output.getvalue(), "image/png"
+    if len(original[0]) <= IMAGE_COMPRESS_BYTES:
+        return original
     for quality in (95, 85, 75):
         output = BytesIO()
         image.save(output, "JPEG", quality=quality, subsampling=0)
+        if len(original[0]) <= MAX_IMAGE_BYTES and len(original[0]) <= output.tell():
+            return original
         if output.tell() <= MAX_IMAGE_BYTES:
             return output.getvalue(), "image/jpeg"
     raise ValueError("图像编码超过云端文件大小限制")
@@ -54,6 +65,11 @@ def image_chunk(path):
         if source.format in ("JPEG", "PNG") and source.getexif().get(274, 1) == 1 and path.stat().st_size <= MAX_IMAGE_BYTES:
             data = path.read_bytes()
             mime = "image/jpeg" if source.format == "JPEG" else "image/png"
+            if len(data) > IMAGE_COMPRESS_BYTES:
+                transparent = (source.format == "PNG" and ("A" in image.getbands() or "transparency" in image.info)
+                               and image.convert("RGBA").getchannel("A").getextrema()[0] < 255)
+                if not transparent:
+                    data, mime = _encode_image(image, (data, mime))
         else:
             data, mime = _encode_image(image)
     return Crop(1, FULL_PAGE, data, mime, width, height)
@@ -211,17 +227,22 @@ def _map_edge(block, region):
                                                  x1 + r * (x2 - x1), y1 + bottom * (y2 - y1)), source="glm-edge")
 
 
-def _append_edges(client, digest, regions, page_blocks, receipts, raw_blocks, add_pending):
-    for start in range(0, len(regions), MAX_CHUNK_PAGES):
-        group = regions[start:start + MAX_CHUNK_PAGES]
-        data, mime, size = _edge_pdf(group), "application/pdf", group[0].image.size
+def _append_edges(client, digest, regions, page_blocks, receipts, raw_blocks, add_pending, *, workers=1):
+    def chunks():
+        for start in range(0, len(regions), MAX_CHUNK_PAGES):
+            group = regions[start:start + MAX_CHUNK_PAGES]
+            data = _edge_pdf(group)
+            if len(data) > MAX_PDF_BYTES:
+                yield None, group
+            else:
+                yield Crop(group[0].page, FULL_PAGE, data, "application/pdf", *group[0].image.size), group
+
+    for chunk, group, receipt in _request_chunks(chunks(), client, digest, workers=workers):
         expected = len(group)
-        if len(data) > MAX_PDF_BYTES:
+        if chunk is None:
             for region in group:
                 add_pending(region.page, region.bbox, "未覆盖文字区域超过补识大小限制")
             continue
-        chunk = Crop(group[0].page, FULL_PAGE, data, mime, *size)
-        receipt = client.request_document(chunk, expected_pages=expected, source_sha256=digest, authorized=True)
         status, request_id = receipt["status"], receipt.get("request_id")
         receipts.append({"page": chunk.page, "page_count": expected, "request_id": request_id, "status": status,
                          "regions": [{"page": region.page, "bbox": region.bbox} for region in group]})
@@ -266,6 +287,176 @@ def _pdf_chunk(pdf, sizes, start, end):
         middle = (start + end) // 2
         yield from _pdf_chunk(pdf, sizes, start, middle)
         yield from _pdf_chunk(pdf, sizes, middle, end)
+
+
+def _is_scan_pdf(pdf):
+    """只有整份均为无文字层的图像页才使用扫描压缩。"""
+    from pypdfium2 import raw
+
+    for index in range(len(pdf)):
+        page = pdf[index]
+        try:
+            text = page.get_textpage()
+            try:
+                if text.count_chars():
+                    return False
+            finally:
+                text.close()
+            kinds = {obj.type for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT, raw.FPDF_PAGEOBJ_IMAGE])}
+            if raw.FPDF_PAGEOBJ_TEXT in kinds or raw.FPDF_PAGEOBJ_IMAGE not in kinds:
+                return False
+        finally:
+            page.close()
+    return True
+
+
+def _save_scan_pdf(document):
+    output = BytesIO()
+    document.save(output)
+    data = output.getvalue()
+    # 仅规范化新文档的元数据，保持对象长度和交叉引用偏移不变。
+    first_stream = data.find(b"stream")
+    if first_stream != -1:
+        header = re.sub(rb"(/CreationDate\(D:)\d{14}[+-]\d{2}'\d{2}'(\))",
+                        rb"\g<1>20000101000000+00'00'\2", data[:first_stream], count=1)
+        data = header + data[first_stream:]
+    trailer = data.rfind(b"\ntrailer")
+    if trailer != -1:
+        # PDFium 每次保存会生成不同的文档 ID。同源分段须有稳定的回执哈希。
+        identity = sha256(data[:trailer]).hexdigest()[:32].upper().encode("ascii")
+        suffix = re.sub(rb"(/ID\s*\[\s*<)[0-9A-Fa-f]{32}(>\s*<)[0-9A-Fa-f]{32}(>\s*\])",
+                        lambda match: match[1] + identity + match[2] + identity + match[3], data[trailer:])
+        data = data[:trailer] + suffix
+    return data
+
+
+def _scan_image_jpeg(image):
+    try:
+        width, height = image.get_px_size()
+        if not 0 < width * height <= MAX_IMAGE_PIXELS:
+            return None
+        original_size = len(image.get_data())
+        if original_size <= SCAN_IMAGE_TARGET_BYTES:
+            return None
+        # 保留扫描图片实际像素，避免整页固定 DPI 栅格化后损失嵌入截图中的细字。
+        bitmap = image.get_bitmap()
+        raster = bitmap.to_pil()
+        if raster.mode not in ("RGB", "L"):
+            return None
+        # 在合理的上传体积内优先保留更高的 JPEG 质量，尽量保留小字识别所需细节。
+        for quality in (100, 98, 95):
+            output = BytesIO()
+            raster.save(output, "JPEG", quality=quality, subsampling=0)
+            if output.tell() <= SCAN_IMAGE_TARGET_BYTES:
+                break
+        if output.tell() >= original_size:
+            return None
+        rendered = image.get_bitmap(render=True)
+        visible = rendered.to_pil()
+        if "A" in visible.getbands() and visible.getchannel("A").getextrema()[0] < 255:
+            return None
+        return output.getvalue()
+    except (pdfium.PdfiumError, OSError, ValueError):
+        return None
+
+
+def _scan_page(pdf, index):
+    from pypdfium2 import raw
+
+    with pdfium.PdfDocument.new() as copied:
+        copied.import_pages(pdf, [index])
+        page = copied[0]
+        try:
+            changed = False
+            for image in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=1):
+                data = _scan_image_jpeg(image)
+                if data is not None:
+                    # 只替换图像内容；原图矩阵、页面裁剪、旋转及其他图形继续使用原 PDF 定义。
+                    image.load_jpeg(BytesIO(data), pages=[page], inline=True)
+                    changed = True
+            if changed:
+                page.gen_content()
+        except (pdfium.PdfiumError, OSError, ValueError):
+            with pdfium.PdfDocument.new() as original:
+                original.import_pages(pdf, [index])
+                return _save_scan_pdf(original)
+        finally:
+            page.close()
+        if changed:
+            # 再导入一次只带走当前页仍引用的对象，避免旧图像流被保留在输出文件中。
+            with pdfium.PdfDocument.new() as cleaned:
+                cleaned.import_pages(copied, [0])
+                return _save_scan_pdf(cleaned)
+        return _save_scan_pdf(copied)
+
+
+def _scan_chunk(pdf, sizes, start, pages):
+    end = start + len(pages)
+    with pdfium.PdfDocument.new() as document:
+        for page in pages:
+            with pdfium.PdfDocument(page) as source:
+                document.import_pages(source, [0])
+        data = _save_scan_pdf(document)
+    if len(data) <= MAX_PDF_BYTES:
+        yield Crop(start + 1, FULL_PAGE, data, "application/pdf", *sizes[start]), sizes[start:end]
+    elif len(pages) == 1:
+        yield from _pdf_chunk(pdf, sizes, start, end)
+    else:
+        middle = len(pages) // 2
+        yield from _scan_chunk(pdf, sizes, start, pages[:middle])
+        yield from _scan_chunk(pdf, sizes, start + middle, pages[middle:])
+
+
+def _scan_chunks(pdf, sizes, limit):
+    start, byte_count = 0, 0
+    pages = []
+    for index in range(len(sizes)):
+        data = _scan_page(pdf, index)
+        if pages and (len(pages) >= limit or byte_count + len(data) > SCAN_CHUNK_BYTES):
+            yield from _scan_chunk(pdf, sizes, start, pages)
+            start, byte_count, pages = index, 0, []
+        pages.append(data)
+        byte_count += len(data)
+    if pages:
+        yield from _scan_chunk(pdf, sizes, start, pages)
+
+
+def _request_chunks(chunks, client, digest, *, workers):
+    def request(chunk, items):
+        if chunk is not None:
+            return client.request_document(chunk, expected_pages=len(items), source_sha256=digest, authorized=True)
+        return None
+
+    if workers == 1:
+        for chunk, items in chunks:
+            yield chunk, items, request(chunk, items)
+        return
+
+    chunks = iter(chunks)
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        def fill():
+            # 已返回但等待原页序合并的批次也占用有界缓冲，避免预先载入整份 PDF。
+            while (len(pending) < workers * 2
+                   and sum(not future.done() for _, _, future in pending) < workers):
+                item = next(chunks, None)
+                if item is None:
+                    return
+                chunk, items = item
+                pending.append((chunk, items, executor.submit(request, chunk, items)))
+
+        fill()
+        while pending:
+            # 任一网络请求完成就可递补下一批，业务回执按输入顺序交付。
+            while not pending[0][2].done():
+                active = [future for _, _, future in pending if not future.done()]
+                if active:
+                    wait(active, return_when=FIRST_COMPLETED)
+                fill()
+            chunk, items, future = pending.popleft()
+            receipt = future.result()
+            fill()
+            yield chunk, items, receipt
 
 
 def _headers(grid):
@@ -422,7 +613,7 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
         if value not in pending:
             pending.append(value)
 
-    def parse_chunks(sizes, chunks, pdf=None, source_image=None):
+    def parse_chunks(sizes, chunks, pdf=None, source_image=None, *, parallel=False):
         if not 1 <= len(sizes) <= max_pages:
             raise ValueError("原件物理页数超限")
         for number, (width, height) in enumerate(sizes, 1):
@@ -432,9 +623,9 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
             page_blocks[number] = []
         if progress:
             progress(0, len(sizes), "regions")
-        for chunk, part_sizes in chunks:
+        for chunk, part_sizes, receipt in _request_chunks(chunks, client, digest,
+                                                          workers=SCAN_PARALLEL_REQUESTS if parallel else 1):
             count = len(part_sizes)
-            receipt = client.request_document(chunk, expected_pages=count, source_sha256=digest, authorized=True)
             status = receipt["status"]
             request_id = receipt.get("request_id")
             receipts.append({"page": chunk.page, "page_count": count, "request_id": request_id, "status": status})
@@ -474,18 +665,24 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
             if progress:
                 progress(chunk.page + count - 1, len(sizes), "regions")
 
+    parallel_scan = False
     if path.suffix.lower() == ".pdf":
         with pdfium.PdfDocument(path) as pdf:
             if not 1 <= len(pdf) <= max_pages:
                 raise ValueError("原件物理页数超限")
             sizes = [pdf.get_page_size(i) for i in range(len(pdf))]
-            if not supplement and len(sizes) <= MAX_CHUNK_PAGES and path.stat().st_size <= MAX_PDF_BYTES:
+            scanned = _is_scan_pdf(pdf)
+            # 网关每账号最多六个分析任务，普通扫描主识别预留两个名额。
+            parallel_scan = scanned and not supplement
+            if scanned:
+                chunks = _scan_chunks(pdf, sizes, 1 if supplement else SCAN_CHUNK_PAGES)
+            elif not supplement and len(sizes) <= MAX_CHUNK_PAGES and path.stat().st_size <= MAX_PDF_BYTES:
                 chunks = [(Crop(1, FULL_PAGE, path.read_bytes(), "application/pdf", *sizes[0]), sizes)]
             else:
                 limit = 1 if supplement else MAX_CHUNK_PAGES
                 chunks = (chunk for start in range(0, len(sizes), limit)
                           for chunk in _pdf_chunk(pdf, sizes, start, min(len(sizes), start + limit)))
-            parse_chunks(sizes, chunks, pdf=pdf)
+            parse_chunks(sizes, chunks, pdf=pdf, parallel=parallel_scan)
     else:
         chunk = image_chunk(path)
         sizes = [(chunk.width, chunk.height)]
@@ -495,7 +692,8 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
     if edge_regions:
         if progress:
             progress(0, 0, "regions")
-        _append_edges(client, digest, edge_regions, page_blocks, receipts, raw_blocks, add_pending)
+        _append_edges(client, digest, edge_regions, page_blocks, receipts, raw_blocks, add_pending,
+                      workers=EDGE_PARALLEL_REQUESTS if parallel_scan else 1)
         if progress:
             progress(len(sizes), len(sizes), "regions")
     avatar_replacements = []

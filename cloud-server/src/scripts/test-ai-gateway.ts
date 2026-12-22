@@ -70,6 +70,7 @@ globalThis.fetch = async (input, init) => {
     assert.match(body.file, /^data:(?:image\/png|application\/pdf);base64,/)
     assert.equal(body.return_crop_images, false)
     assert.equal(body.need_layout_visualization, false)
+    if (chatGate) await chatGate
     const count = body.file.startsWith('data:application/pdf;') ? 2 : 1
     return Response.json({ layout_details: Array.from({length:count},()=>[]), data_info: { num_pages: count, pages: Array.from({length:count},()=>({})) } })
   }
@@ -538,16 +539,26 @@ try {
   let releaseChat!: () => void
   chatGate = new Promise(resolve => { releaseChat = resolve })
   const beforeParallel = upstreamCalls
-  const parallelIds = Array.from({ length: 3 }, () => randomUUID())
-  const concurrent = parallelIds.map(id => request('chat/completions', chat, session.token, id))
+  const parallelIds = Array.from({ length: 6 }, () => randomUUID())
+  const concurrent = parallelIds.map((id, index) => index < 4
+    ? request('ocr/document-parsing', documentRequest, session.token, id)
+    : request('chat/completions', chat, session.token, id))
+  const overLimitId = randomUUID()
   try {
-    for (let i = 0; i < 200 && upstreamCalls < beforeParallel + 3; i++) await new Promise(resolve => setTimeout(resolve, 10))
-    assert.equal(upstreamCalls - beforeParallel, 3)
-    assert.equal((await request('chat/completions', chat)).status, 429)
-    assert.equal(upstreamCalls - beforeParallel, 3)
+    for (let i = 0; i < 200 && upstreamCalls < beforeParallel + 6; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(upstreamCalls - beforeParallel, 6)
+    const limited = await request('ocr/document-parsing', documentRequest, session.token, overLimitId)
+    assert.equal(limited.status, 429)
+    assert.equal((await limited.json() as { error: { code: string } }).error.code, 'AI_CONCURRENCY_LIMIT')
+    assert.equal(upstreamCalls - beforeParallel, 6)
   } finally { releaseChat(); chatGate = undefined }
-  assert.deepEqual((await Promise.all(concurrent)).map(res => res.status), [200, 200, 200])
-  assert.equal((await billingFor(parallelIds)).length, 3)
+  assert.deepEqual((await Promise.all(concurrent)).map(res => res.status), Array(6).fill(200))
+  assert.deepEqual((await billingFor(parallelIds)).map(row => row.change_points), Array(6).fill(-2))
+  assert.deepEqual(await billingFor([overLimitId]), [])
+  assert.equal(await state(overLimitId), undefined)
+  for (const id of parallelIds) assert.equal(await state(id), 'succeeded')
+  assert.equal((await request('ocr/document-parsing', documentRequest, session.token, overLimitId)).status, 200)
+  assert.equal(await state(overLimitId), 'succeeded')
   console.log('PASS: A19 gateway concurrency limit and A24 failed success persistence')
 
   // 请求已进入供应商后客户端断连，供应商迟到结果只触发恢复。

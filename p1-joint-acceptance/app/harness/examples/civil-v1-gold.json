@@ -1,0 +1,37 @@
+{
+  "first_instance": {
+    "track": "litigation",
+    "stage": "first_instance",
+    "fragment": "被告称已支付甲设备货款。",
+    "evidence": "合成银行回单\n用途：甲设备货款",
+    "expected": "现有事实检查继续返回支持，两个新增专项字段均缺省"
+  },
+  "appeal": {
+    "number": "（2025）沪0101民初100号",
+    "principal": "第一项，合成甲向合成乙支付货款80,000元。",
+    "interest": "第二项，合成甲向合成乙支付利息3,000元。",
+    "dismissal": "第三项，驳回其余请求。",
+    "corrected": "第一项，合成甲向合成乙支付货款70,000元。",
+    "cases": {
+      "AP-01": {"quote": "原判第一项判合成甲支付货款80,000元。", "target": "p1", "expected": "MATCH"},
+      "AP-02": {"quote": "原判第一项驳回货款。", "request": "请求撤销第一项并改判驳回货款。", "expected": ["MISSTATEMENT", "CHANGE_REQUESTED"]},
+      "AP-03": {"quote": "请求撤销第一、二项。", "unidentified": "请求改判金额。", "expected": ["CHANGE_REQUESTED", "AMBIGUOUS_TARGET"]},
+      "AP-04": {"quote": "原判第一项判合成甲支付货款70,000元。", "expected": ["MISSING_DISPOSITION", "MATCH"]},
+      "AP-05": {"quote": "提交关于第一项的新银行回单。", "additional": "另请求支付仓储费2,000元。", "expected": ["NEW_EVIDENCE_LINKED", "NEW_REQUEST_REVIEW"]},
+      "AP-06": {"quote": "上诉人请求撤销第一项，被上诉人请求维持原判。", "expected": "OPPONENT_REQUEST_LINKED", "deadline": "2025-06-03"}
+    }
+  },
+  "arbitration": {
+    "agreement": "合成甲与合成乙同意将设备买卖争议提交合成仲裁委员会仲裁。",
+    "amendment": "合成甲与合成乙同意将设备买卖及仓储争议提交合成仲裁委员会仲裁。",
+    "alternate_agreement": "合成甲与合成乙同意将设备买卖争议提交另一仲裁委员会仲裁。",
+    "cases": {
+      "AR-01": {"quote": "合成甲请求合成仲裁委员会裁决合成乙支付设备买卖合同货款。", "expected": "AGREEMENT_MATCH"},
+      "AR-02": {"quote": "合成甲请求另一仲裁委员会裁决合成乙设备买卖合同货款争议。", "expected": ["AGREEMENT_MISSING", "INSTITUTION_MISMATCH"]},
+      "AR-03": {"quote": "合成乙反请求合成甲支付仓储费。", "expected": ["MATTER_OUTSIDE_REVIEWED_SCOPE", "AGREEMENT_MATCH"]},
+      "AR-04": {"quote": "答辩期限：待核验。", "expected": ["PERIOD_CALCULATED", "RULE_VERSION_UNCONFIRMED", "PROCEDURAL_SOURCE_MISSING"]},
+      "AR-05": {"quote": "被申请人对仲裁协议效力提出异议。", "expected": ["AGREEMENT_SCOPE_UNCONFIRMED", "OBJECTION_TIMING_REVIEW"]},
+      "AR-06": {"quote": "申请撤销仲裁裁决。", "expected": "OUTSIDE_COMMERCIAL_ARBITRATION_SCOPE"}
+    }
+  }
+}

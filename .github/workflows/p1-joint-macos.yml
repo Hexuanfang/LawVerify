@@ -1,0 +1,47 @@
+name: P1 joint document preparation and legal source macOS acceptance
+on:
+  push:
+    branches:
+      - codex/p1-joint-macos-20261222
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: P1 ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify candidate source and architecture
+        working-directory: p1-joint-acceptance
+        run: |
+          python -c "import platform; expected={'arm64':'arm64','x64':'x86_64'}['${{ matrix.arch }}']; assert platform.machine()==expected; print(platform.platform(), platform.machine())"
+          python -c "import pathlib,json,hashlib; root=pathlib.Path('.'); manifest=json.loads((root/'source-sha256.json').read_text()); assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==d for p,d in manifest.items()); print('verified source files',len(manifest))"
+      - name: Install existing locked test dependencies
+        working-directory: p1-joint-acceptance
+        run: |
+          python -m pip install --require-hashes -r app/harness/requirements-service.txt
+          python -m pip install --only-binary=:all: numpy==2.5.5
+      - name: Verify gateway recovery and independent preparation
+        working-directory: p1-joint-acceptance
+        run: |
+          export PYTHONPATH="$PWD/app:$PWD/app/harness:$PWD/app/document_review/tests:$PWD/app/harness/tests"
+          python -B -X utf8 -m unittest -v test_gateway_network test_single_slot_network test_claim_preparation_overlap test_ordinary_retrieval_overlap
+      - name: Verify legal source resource reuse
+        working-directory: p1-joint-acceptance
+        run: |
+          export PYTHONPATH="$PWD/app:$PWD/app/harness:$PWD/app/harness/tests"
+          python -B -X utf8 -m unittest -v test_statute_resource_reuse

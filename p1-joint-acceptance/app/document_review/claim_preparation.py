@@ -9,7 +9,7 @@ from .decomposition_review_rules import validate_structure
 
 
 # 真实整体性能、质量和计费门禁通过后才接入正常准备流程。
-_ENABLE_INDEPENDENT_CLAIM_OVERLAP = False
+_ENABLE_INDEPENDENT_CLAIM_OVERLAP = True
 
 
 class _PreparationMarker:

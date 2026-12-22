@@ -35,7 +35,7 @@ PKULAW_CASE_KEYWORD = "https://apim-gateway.pkulaw.com/mcp-case"
 PKULAW_STATUTE_HISTORY = "https://apim-gateway.pkulaw.com/pkulaw-statute-history/mcp"
 PKULAW_ARTICLE_DETAIL = "https://apim-gateway.pkulaw.com/mcp-fatiao"
 # 北大法宝同任务重复资源的真实成本及准确度验收通过前默认关闭。
-_ENABLE_STATUTE_RESOURCE_REUSE = False
+_ENABLE_STATUTE_RESOURCE_REUSE = True
 PKULAW_HISTORY_CACHE_SECONDS = 60
 PKULAW_HISTORY_CACHE_CAPACITY = 64
 SEMANTIC_CASE_PROVIDER_MAX_SECONDS = 18

@@ -30,7 +30,7 @@ MAX_FRAGMENT = 4000
 MAX_INITIAL = 20
 MAX_CATALOG = 500
 # 原段检索与独立模型等待重叠须通过真实完整性能及关联等价门禁。
-_ENABLE_ORDINARY_RETRIEVAL_OVERLAP = False
+_ENABLE_ORDINARY_RETRIEVAL_OVERLAP = True
 
 
 def json_bytes(value):

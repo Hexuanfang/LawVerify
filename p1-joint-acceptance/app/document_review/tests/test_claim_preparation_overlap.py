@@ -62,7 +62,8 @@ class IndependentPreparationTests(unittest.TestCase):
             marker.claim_batch_cache = ClaimBatchCache(folder, {"identity": "same"})
         expected = review_decomposition(structure, extract_decomposition(structure, baseline), baseline)
         progress = []
-        self.assertFalse(independent_overlap_allowed(structure, candidate))
+        with patch("document_review.claim_preparation._ENABLE_INDEPENDENT_CLAIM_OVERLAP", False):
+            self.assertFalse(independent_overlap_allowed(structure, candidate))
         with patch("document_review.claim_preparation._ENABLE_INDEPENDENT_CLAIM_OVERLAP", True):
             self.assertTrue(independent_overlap_allowed(structure, candidate))
             actual = prepare_independent_claims(structure, candidate, progress=lambda *event: progress.append(event))

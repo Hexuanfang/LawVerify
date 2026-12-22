@@ -52,7 +52,9 @@ class OrdinaryRetrievalOverlapTests(unittest.TestCase):
         baseline = Marker(specs)
         candidate = CandidateMarker(specs)
         document = original / "draft.docx"
-        associate(original, document, baseline, procedure, models={}, decomposition_context=context)
+        with (patch("document_review.association._ENABLE_ORDINARY_RETRIEVAL_OVERLAP", False),
+              patch("document_review.claim_preparation._ENABLE_INDEPENDENT_CLAIM_OVERLAP", False)):
+            associate(original, document, baseline, procedure, models={}, decomposition_context=context)
         with (patch("document_review.association._ENABLE_ORDINARY_RETRIEVAL_OVERLAP", True),
               patch("document_review.claim_preparation._ENABLE_INDEPENDENT_CLAIM_OVERLAP", True),
               patch("document_review.association.attach_evidence", side_effect=overlap_attach)):

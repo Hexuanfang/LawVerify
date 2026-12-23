@@ -3,10 +3,11 @@ import json
 import re
 
 from evidence_harness.core.contracts import Evidence, HarnessError, get_array, get_object, get_text, require
+from evidence_harness.core.transaction_record import project_transaction_record
 from .supplement_search import MAX_ROUNDS
 from evidence_harness.legal.legal_references import Reference
 from .facts import _Run
-from .direct_payment_recovery import recover_exact_payment
+from .direct_payment_recovery import numbered_record_references, recover_exact_payment, recover_numbered_record
 
 
 MAX_EVIDENCE_SPANS = 32
@@ -119,6 +120,10 @@ class BatchItem:
                     return completed
             recovered = recover_exact_payment(self.run, assessment_claims[row["claim_id"]],
                                                row, references, by_alias, anchors)
+            if recovered is not None:
+                return recovered
+            recovered = recover_numbered_record(self.run, assessment_claims[row["claim_id"]],
+                                               row, references, by_alias)
             if recovered is not None:
                 return recovered
             return {**row, "references": references}
@@ -310,13 +315,45 @@ def apply_reassessment(items, rows, error):
     return repair
 
 
+def deterministic_record_result(item):
+    """已分类凭证、明确交易流水身份及完整引文可直接进入现有正式回包校验。"""
+    run = item.run
+    record = project_transaction_record(item.fragment)
+    if record is None or record.label == "编号" or run.redactions or run.citation_spans:
+        return None
+    by_alias = item.by_alias()
+    references = numbered_record_references(run, record, by_alias, require_classified=True)
+    if not references:
+        return None
+    spans = {reference_key(anchor): span_id for group in item.anchors(by_alias).values()
+             for span_id, anchor in group.items()}
+    if any(reference_key(reference) not in spans for reference in references):
+        return None
+    support = any(reference["relation"] == "SUPPORT" for reference in references)
+    assessment = {"reviewed_evidence_ids": list(by_alias), "coverage": "FULL" if support else "NONE",
+                  "references": [{"span_id": spans[reference_key(reference)], "relation": reference["relation"],
+                                  "reason": reference["reason"]} for reference in references],
+                  "missing": [], "reason": "明确交易流水的原文与主张已完成本机逐字段核验。"}
+    return {"fragment_id": item.slot, "overflow": False, "excluded_spans": [],
+            "claims": [{"quote": item.fragment, "statement": item.fragment, "assessment": assessment}]}
+
+
 def verify_batch_evidence(coordinator, items):
     if not coordinator.settings.allow_model_transfer:
         for item in items:
             item.run.issue("MODEL_TRANSFER_NOT_ALLOWED", "split")
         return
 
-    rows, error = model_results(coordinator, items, initial=True)
+    local_rows = {}
+    semantic = []
+    for item in items:
+        row = deterministic_record_result(item)
+        if row is None:
+            semantic.append(item)
+        else:
+            local_rows[item.slot] = row
+    rows, error = model_results(coordinator, semantic, initial=True)
+    rows.update(local_rows)
     apply_initial(items, rows, error)
     # 保留已经确认的反证，避免首轮重做拆解时替换这些主张。
     repair, assessments = [], []

@@ -13,7 +13,7 @@ _ENABLE_INDEPENDENT_CLAIM_OVERLAP = True
 
 
 class _PreparationMarker:
-    """单次文书准备的独立模型轮次共用原两槽上限。"""
+    """单次文书准备的独立模型轮次共用运行时请求池。"""
 
     def __init__(self, marker, executor, cancelled):
         self._marker = marker
@@ -39,7 +39,7 @@ def prepare_independent_claims(structure, marker, *, progress=None):
     inputs = review_inputs(structure, blocks, regions)
     if not inputs:
         return review_decomposition(structure, extract_decomposition(structure, marker, progress=progress), marker, progress=progress)
-    width = min(2, max(1, getattr(marker, "claim_parallelism", 1)))
+    width = min(4, max(2, getattr(marker, "claim_run_parallelism", 2)))
     cancelled = Event()
     progress_lock = Lock()
     review_started = False

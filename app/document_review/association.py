@@ -366,7 +366,7 @@ def attach_evidence(blocks, index, scope, documents, workers, top_k, models, *, 
     return list(initial.values())
 
 
-def _ordinary_selection(report, screened, marker, previous_association, scope):
+def _ordinary_selection(report, screened, marker, previous_association, scope, *, optional_screening=False):
     previous_connections = None
     selection = None
     if previous_association is not None:
@@ -384,7 +384,8 @@ def _ordinary_selection(report, screened, marker, previous_association, scope):
         except (KeyError, TypeError, ValueError):
             pass
     if selection is None:
-        selection = marker.mark(screened)
+        mark = getattr(marker, "mark_optional", marker.mark) if optional_screening else marker.mark
+        selection = mark(screened)
     marked = {"sha256": report["sha256"], "ids": [row["id"] for row in selection["blocks"]],
               "paragraph_selection": selection.get("paragraph_selection")}
     blocks = [fragment for block in include_required(screened, selection) for fragment in fragment_blocks(block)]
@@ -459,6 +460,7 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
     screened = report if selected_kinds is None else {**report, "blocks": [block for block in report["blocks"] if block["kind"] in selected_kinds]}
     model_cache = {"rerank_cache": rerank_cache}
     own_cases = None
+    runtime_events = None
 
     def prepare_claims(structure):
         reviewed = None
@@ -480,7 +482,8 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
         return plan, reviewed
 
     def select_ordinary():
-        return _ordinary_selection(report, screened, marker, previous_association, scope)
+        return _ordinary_selection(report, screened, marker, previous_association, scope,
+                                   optional_screening=not defer_decomposition)
 
     def retrieve_ordinary(blocks, previous_connections, report_progress):
         return attach_evidence(blocks, index, scope, documents, workers, top_k, models,
@@ -500,18 +503,29 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
                     progress(*event)
                 else:
                     events.append(event)
-        with ThreadPoolExecutor(max_workers=1) as ordinary:
-            pending = ordinary.submit(retrieve_ordinary, blocks, previous_connections,
-                                      ordinary_progress if progress is not None else None)
-            decomposition, reviewed = prepare_claims(decomposition)
+        from harness.evidence_harness.runtime.task_runtime import Task, TaskExecutor
+
+        def prepare_task(_):
+            result = prepare_claims(decomposition)
             if progress is not None:
                 # D3/D5 阶段完成后按既有事件格式顺序发布已完成的普通关联进度。
+                nonlocal ordinary_visible
                 with progress_lock:
                     for event in events:
                         progress(*event)
                     events.clear()
                     ordinary_visible = True
-            initial = pending.result()
+            return result
+
+        executor = TaskExecutor(workers=2)
+        results = executor.run([
+            Task("claim-preparation", prepare_task),
+            Task("ordinary-retrieval", lambda _: retrieve_ordinary(blocks, previous_connections,
+                        ordinary_progress if progress is not None else None)),
+        ])
+        decomposition, reviewed = results["claim-preparation"]
+        initial = results["ordinary-retrieval"]
+        runtime_events = executor.events
     else:
         decomposition, reviewed = prepare_claims(decomposition)
         selection, marked, blocks, previous_connections = select_ordinary()
@@ -588,6 +602,8 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
         if reviewed is not None:
             put_json(folder / REVIEWED_FILE, reviewed)
         put_json(folder / "ordinary-selection.json", marked)
+        if runtime_events is not None:
+            put_json(folder / "runtime-trace.json", {"version": 1, "events": runtime_events})
         if upstream is not None:
             candidates = document_candidates(report, upstream, decomposition=decomposition)
             candidates["checks"] = check_candidates(review_plan, blocks, decomposition=decomposition, initial=initial,

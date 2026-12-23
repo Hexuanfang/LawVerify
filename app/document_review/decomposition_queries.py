@@ -210,8 +210,14 @@ def identified_totals(text):
 
 
 def candidate_features(check, evidence, requirement):
+    from harness.evidence_harness.core.transaction_record import project_transaction_record, transaction_record_spans
+
     raw = normalize("NFKC", evidence["text"])
     claim = normalize("NFKC", check["statement"])
+    claim_record = project_transaction_record(claim)
+    source_records = [record for _, _, record in transaction_record_spans(raw)] if claim_record is not None else []
+    matching_records = [record for record in source_records if record.identity == claim_record.identity]
+    exact_record = bool(matching_records)
     identifiers = identified_numbers(claim)
     evidence_ids = identified_numbers(raw)
     shared_kinds = identifiers.keys() & evidence_ids.keys()
@@ -231,8 +237,14 @@ def candidate_features(check, evidence, requirement):
     counter = exact_transaction and ((len(expected_amount) == len(amount) == 1 and not same_amount) or
                                      ((check["polarity"] == "NEGATE") != bool(NEGATIVE.search(raw))) or
                                      bool(accounts and evidence_accounts and not exact_account))
+    if exact_record:
+        # 同一完整编号记录的差额进入反证候选；正式证明关系仍由核验环节判断。
+        same_amount = any(record.amount == claim_record.amount for record in matching_records)
+        counter = counter or any(record.amount != claim_record.amount for record in matching_records)
     scope_conflict = not exact_transaction and (bool(shared_kinds - matched_kinds) or
                                                 bool(accounts and evidence_accounts and not exact_account))
+    if claim_record is not None and source_records and not exact_record:
+        scope_conflict = True
     # 合同或订单编号相同不等于同一付款事件。只有同一明确编号下的同类总额差异才作为待查反证。
     if not scope_conflict and matched_kinds & {"合同", "订单"}:
         claim_totals, evidence_totals = identified_totals(claim), identified_totals(raw)
@@ -240,7 +252,7 @@ def candidate_features(check, evidence, requirement):
                        len(claim_totals[kind]) == len(evidence_totals[kind]) == 1 and
                        claim_totals[kind] != evidence_totals[kind]
                        for kind in matched_kinds & {"合同", "订单"})
-    identity_match = 4 if exact_transaction else 0
+    identity_match = 4 if exact_transaction or exact_record else 0
     identity_match += 3 * len(matched_kinds & {"合同", "订单"})
     identity_match += 3 if exact_account else 0
     identity_match += 2 * sum(bool(hint in raw_key) for hint in hints)

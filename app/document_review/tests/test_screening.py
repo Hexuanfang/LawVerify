@@ -27,6 +27,22 @@ APP_ROOT = Path(__file__).resolve().parents[2]
 
 
 class ParallelScreeningTests(unittest.TestCase):
+    def test_mandatory_facts_use_coverage_and_one_screening_call(self):
+        from document_review.coverage import include_required
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        path = folder / "draft.docx"
+        second = "被告于2026年6月13日实际支付货款300元。"
+        docx(path, paragraph("事实与理由") + paragraph(PAYMENT) + paragraph(second))
+        report = read_document(path, include_structure=True)
+        marker = object.__new__(QwenParagraphMarker)
+        marker.gateway, marker.progress = True, None
+        with patch.object(marker, "classify", return_value=[]) as classify:
+            selected = marker.mark_optional(report)
+        classify.assert_called_once()
+        self.assertEqual(len(classify.call_args.args[0]), 1)
+        self.assertEqual([b["text"] for b in include_required(report, selected)], [PAYMENT, second])
+
     def test_resume_uses_validated_screening_with_same_authorization(self):
         from document_review.claim_batches import ClaimBatchCache
 

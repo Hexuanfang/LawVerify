@@ -91,6 +91,31 @@ class D6AssociationTests(unittest.TestCase):
         self.assertTrue(all(r["approval_state"] == "AWAITING_EXISTING_APPROVAL" for r in plan["dispatch_mapping"]))
         self.assertTrue(all(len(r["initial_evidence_ids"]) <= 20 for r in plan["association"]["fragment_allocations"]))
 
+    def test_single_claim_sentence_shares_successful_original_search(self):
+        quote = "公司实际支付服务费人民币1000元"
+        self.case("民事起诉状", [quote + "。"], [("回单.pdf", "bank", quote + "。")], [spec(quote)])
+        plan = self.associated()
+        self.integrity(plan)
+        query = next(row for row in plan["association"]["queries"] if row["text"] == quote)
+        self.assertTrue(query["reused_original"])
+        self.assertNotIn(quote, self.queries)
+        self.assertTrue(query["candidate_ids"])
+
+    def test_numbered_event_amount_mismatch_is_counter_candidate(self):
+        quote = "乙公司于2025年6月28日退还编号TX056的预付款人民币7328元"
+        self.case("民事起诉状", [quote + "。"], [
+            ("回单.pdf", "counter", "原件标题\n" + quote.replace("7328", "8 029") + "。"),
+            ("其他.pdf", "other", quote.replace("TX056", "TX057") + "。"),
+        ], [spec(quote)])
+        plan = self.associated()
+        self.integrity(plan)
+        association = plan["association"]
+        source = next(row for row in association["source_results"] if row["source_kind"] == "CASE_EVIDENCE")
+        by_id = {row["evidence_id"]: row for row in association["candidate_catalog"]}
+        roles = {by_id[eid]["document_id"]: detail["candidate_role"] for eid, detail in source["candidate_details"].items()}
+        self.assertEqual(roles.get("counter"), "POTENTIAL_COUNTEREVIDENCE")
+        self.assertNotEqual(roles.get("other"), "POTENTIAL_COUNTEREVIDENCE")
+
     def test_dc03_separate_agreement_and_delivery_queries(self):
         quotes = ["双方签订借款合同约定本金50万元", "原告随后实际转账交付50万元"]
         self.case("民事起诉状", ["事实与理由", "，".join(quotes)+"。"],

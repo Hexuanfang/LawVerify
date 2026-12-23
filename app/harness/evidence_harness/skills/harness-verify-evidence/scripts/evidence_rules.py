@@ -145,6 +145,9 @@ def missing_materials(claim):
 
 def compact_numbers(text):
     text = normalize("NFKC", text)
+    # 明示人民币单一金额内的 OCR 字内空格可恢复；保留换行、制表符及其他数值边界。
+    text = re.sub(r"人民币 *([0-9]+(?: +[0-9]+)+)(?= *元)",
+                  lambda match: "人民币" + match[1].replace(" ", ""), text)
     # OCR 将小数点、日期分隔符及三位分组拆开时，只恢复有明确格式的数值。
     text = re.sub(r"(?<=\d)[ \t]*([,./])[ \t]*(?=\d)", r"\1", text)
     text = re.sub(r"(?<!\d)([12])[ \t]+(\d{3})(?=[年/-])", r"\1\2", text)
@@ -173,6 +176,10 @@ def approximate_amount_keys(text):
 
 def factual_exclusion(text):
     """带明确事实数量的具体经过不能仅凭模型排除理由视为已覆盖。"""
+    from evidence_harness.core.transaction_record import project_transaction_record
+
+    if project_transaction_record(text) is not None:
+        return True
     text = compact_numbers(text)
     quantities = quantity_keys(text)
     if len(date_keys(text)) >= 2 and any(unit == "天" for _, unit in quantities):

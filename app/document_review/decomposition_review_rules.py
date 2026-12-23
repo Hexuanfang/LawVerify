@@ -7,7 +7,7 @@ from .decomposition import fingerprint, utf16_size
 from .decomposition_claims import (AMOUNT, CASE, CONDITION, CROSS, DATE, ERR, EVIDENCE, FOCUS, LAW, LEGAL,
                                     NEGATIVE, PROC, PURPOSE, RATE, REPORTER, SUBJECT, TERM, ADJUDICATOR_ROLE, IMPLICIT_AWARD,
                                     INDEPENDENT_SWITCH, RULE_VERSION, TEMPORAL_LEAD, AGREEMENT_TEMPORAL_LEAD, anchor, attribution_only, candidate, clauses,
-                                    derived_calculation, recorded_fact, reported_actor, select_elements, table_columns, text_ranges)
+                                    derived_calculation, numbered_record_candidate, recorded_fact, reported_actor, select_elements, table_columns, text_ranges)
 from .decomposition_normalization import anchor_key, fields_for, semantic_key, stable_id
 from .statement_patterns import IDENTIFIER
 
@@ -26,7 +26,7 @@ HISTORICAL_NOTICE = re.compile(r"(?:发出|致送|发送|发函|寄送|送达)[^
 def mechanical_inventory(blocks, regions):
     """仅确认原文直接表示的身份、独立请求、证据身份及引文编号。
 
-    请求拆分采用独立的请求区语法，事实、法律评价与复杂程序语义仍须语义复核。
+    请求拆分采用独立的请求区语法，单条完整编号事实从原文独立投影；复杂事实及法律评价仍进行语义复核。
     """
     headers = [block for block in blocks if block["kind"] == "table_header"]
     rows = []
@@ -36,6 +36,10 @@ def mechanical_inventory(blocks, regions):
         region = regions[block["region_id"]]
         allowed = region["allowed_elements"]
         text = block["text"]
+        record = numbered_record_candidate(block, region)
+        if record is not None:
+            rows.append(record)
+            continue
         if region["confidence"] == "HIGH" and "E-SUBJ" in allowed and SUBJECT.match(text):
             rows.append(candidate("E-SUBJ", region, [anchor(block, 0, len(text))], method="INDEPENDENT_RULE"))
             continue

@@ -305,6 +305,12 @@ def execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pa
         check, = block["checks"]
         if check["status"] == "no_results" or check["status"] == "candidates" and legacy_top_k >= QUERY_LIMIT:
             legacy[block["text"]] = block["citations"]["evidence"][:QUERY_LIMIT]
+    # 主张锚点常不包含原段最后一个句号。已有成功的完整原段查询可供同一语义视角共享；
+    # 保留各自原文锚点、身份及下面的索引回查。空结果仍独立补检，其他标点或上下文变化不合并。
+    for query in queries.values():
+        text = query["text"]
+        if text not in legacy and not text.endswith("。") and legacy.get(text + "。"):
+            legacy[text] = legacy[text + "。"]
     needed = [row["text"] for row in queries.values() if row["text"] not in legacy]
     try:
         found = retrieve(needed) if needed else {}

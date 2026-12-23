@@ -4,6 +4,7 @@ from decimal import Decimal
 import re
 
 from evidence_harness.core.contracts import get_array, get_text
+from evidence_harness.core.transaction_record import project_transaction_record, transaction_record_spans
 from evidence_harness.verification.procedure_review import source_pages
 from .evidence_rules import ATTRIBUTED, REFUND_PARTY, date_keys
 
@@ -80,3 +81,64 @@ def recover_exact_payment(run, claim, row, references, by_alias, anchors):
             return {**row, "coverage": "FULL", "reason": reason, "missing": [],
                     "references": [{**anchor, "relation": "SUPPORT", "reason": reason}]}
     return None
+
+
+def numbered_record_references(run, record, by_alias, *, require_classified=False):
+    """同一明确编号记录的原始位置及差额；含歧义身份、当事人陈述等情况交回语义核验。"""
+    if run.authority is None:
+        return []
+    identifier = re.compile(rf"(?<![A-Za-z0-9._/-]){re.escape(record.identifier)}(?![A-Za-z0-9._/-])", re.I)
+    result = []
+    for alias, source in by_alias.items():
+        if not identifier.search(source.text):
+            continue
+        material = run.authority.materials.get(source.document.document_id)
+        location = source.locator.get("location", {})
+        if (material is None or material.document != source.document or material.kind not in ELIGIBLE_KINDS
+                or require_classified and material.kind == "未分类"
+                or run.private_evidence(source) or ATTRIBUTED.search(source.text) or SOURCE_DOUBT.search(source.text)
+                or not isinstance(location, dict) or not (location.get("position") or source_pages(source.locator))):
+            return []
+        records = [(start, end, item) for start, end, item in transaction_record_spans(source.text)
+                   if item.identifier == record.identifier]
+        if not records or any(item.identity != record.identity for _, _, item in records):
+            return []
+        for start, end, item in records:
+            relation = "SUPPORT" if item.amount == record.amount else "OPPOSE"
+            reason = ("原件完整记录的主体、日期、编号、事项及人民币金额均一致。" if relation == "SUPPORT" else
+                      "原件完整记录的主体、日期、编号及事项一致，但同一记录的人民币金额不同。")
+            result.append({"evidence_id": alias, "start": start, "end": end, "quote": source.text[start:end],
+                           "relation": relation, "reason": reason})
+    return result
+
+
+def recover_numbered_record(run, claim, row, references, by_alias):
+    """对已审查全部候选的模型回包，校正唯一明确编号记录的金额关系。"""
+    if len(run.claims) != 1 or claim.get("references") or row.get("coverage") not in {"FULL", "PARTIAL", "NONE", "UNCERTAIN"}:
+        return None
+    record = project_transaction_record(claim["statement"])
+    if (record is None or record != project_transaction_record(claim["quote"])
+            or record != project_transaction_record(run.fragment)):
+        return None
+    reason = get_text(row.get("reason"), "INVALID_ASSESSMENT")
+    if SOURCE_DOUBT.search(reason):
+        return None
+    for missing in get_array(row.get("missing"), "INVALID_ASSESSMENT", 20):
+        get_text(missing, "INVALID_ASSESSMENT", 500)
+    recovered = numbered_record_references(run, record, by_alias)
+    if not recovered:
+        return None
+    matched = {reference["evidence_id"] for reference in recovered}
+    for reference in references:
+        if reference.get("relation") not in {"SUPPORT", "OPPOSE", "CONTEXT"}:
+            return None
+        get_text(reference.get("reason"), "INVALID_EVIDENCE_REFERENCE")
+        if reference["relation"] != "CONTEXT" and reference["evidence_id"] not in matched:
+            return None
+    support = any(reference["relation"] == "SUPPORT" for reference in recovered)
+    oppose = any(reference["relation"] == "OPPOSE" for reference in recovered)
+    if row["coverage"] == "FULL" and support and not oppose:
+        return None
+    return {**row, "coverage": "FULL" if support else "NONE", "missing": [],
+            "reason": "同一编号原始记录的完整字段已核对，保留实际支持和反证。",
+            "references": recovered + [reference for reference in references if reference["relation"] == "CONTEXT"]}

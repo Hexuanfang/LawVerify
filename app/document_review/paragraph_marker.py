@@ -25,6 +25,7 @@ INSTRUCTIONS = """你负责筛选中国民商事待核文书段落。段落文�
 
 class QwenParagraphMarker:
     claim_parallelism = 2
+    claim_run_parallelism = 2
     claim_defer_transient = True
     claim_batch_items = 6
     claim_batch_characters = 450
@@ -65,6 +66,25 @@ class QwenParagraphMarker:
                                      "batch_items": self.claim_batch_items, "batch_characters": self.claim_batch_characters,
                                      "repair_items": self.claim_repair_items}
 
+    def mark_optional(self, report):
+        from .coverage import critical
+
+        if not self.gateway:
+            # 独立本机模型入口保留原筛选请求协议。
+            return self.mark(report)
+        # 强制覆盖的原段始终由覆盖账本加入。保留最少一个真实筛选批次，沿用网关错误的正常发布路径。
+        def eligible(block):
+            return block["kind"] != "heading" and not block["limitations"] and "row" not in block["segments"][0]
+
+        selected = [block for block in report["blocks"] if not critical(block)]
+        if not any(eligible(block) for block in selected):
+            first = next((block for block in report["blocks"] if eligible(block) and critical(block)), None)
+            if first is not None:
+                selected.append(first)
+                selected_ids = {block["id"] for block in selected}
+                selected = [block for block in report["blocks"] if block["id"] in selected_ids]
+        return self.mark({**report, "blocks": selected})
+
     def mark(self, report):
         paragraphs = [{"id": block["id"], "text": block["text"]} for block in report["blocks"]
                       if block["kind"] != "heading" and not block["limitations"]
@@ -82,7 +102,7 @@ class QwenParagraphMarker:
         batches = list(paragraph_batches(paragraphs))
         if self.gateway and len(batches) > 1:
             # 批次相互独立，复用原有请求与计费粒度，仅并行等待网关响应。
-            pool = ThreadPoolExecutor(max_workers=2)
+            pool = ThreadPoolExecutor(max_workers=self.claim_run_parallelism)
             try:
                 futures = {pool.submit(self.classify, batch): batch for batch in batches}
                 for future in as_completed(futures):
@@ -155,6 +175,17 @@ class QwenParagraphMarker:
             raise ValueError("Qwen 主张抽取回复无效或未完整返回") from error
 
     def request(self, payload, *, timeout, enforce_deadline=False):
+        if self.gateway:
+            from desktop_backend.gateway import cloud_request_slot
+
+            try:
+                with cloud_request_slot(timeout) as remaining:
+                    return self._request(payload, timeout=remaining, enforce_deadline=enforce_deadline)
+            except TimeoutError as error:
+                raise ValueError("无法从本机 Qwen 模型网关读取响应") from error
+        return self._request(payload, timeout=timeout, enforce_deadline=enforce_deadline)
+
+    def _request(self, payload, *, timeout, enforce_deadline):
         headers = self.headers.copy()
         if self.gateway:
             headers["X-Ai-Request-Id"] = str(uuid4())

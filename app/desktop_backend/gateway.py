@@ -3,10 +3,34 @@
 import json
 import os
 import re
+from contextlib import contextmanager
 from http.client import HTTPException
+from threading import BoundedSemaphore
+from time import monotonic
 
 from .account import server_origin
 from .files import RequestError
+
+
+# 云端源码允许六槽，但当前真实账户四路试验出现大量 429。M1 沿用已验证的双槽容量，
+# 通过共享准入覆盖模型、OCR、MCP，优先消除重复工作；云端仍负责跨设备限制。
+CLOUD_REQUEST_LIMIT = 2
+_cloud_slots = BoundedSemaphore(CLOUD_REQUEST_LIMIT)
+
+
+@contextmanager
+def cloud_request_slot(timeout):
+    """等待共享请求槽也计入原请求期限，直到实际传输返回才释放。"""
+    deadline = monotonic() + timeout
+    if timeout <= 0 or not _cloud_slots.acquire(timeout=timeout):
+        raise TimeoutError("云端请求队列等待超时")
+    try:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("云端请求队列等待超时")
+        yield remaining
+    finally:
+        _cloud_slots.release()
 
 
 _HTTP_ERROR_PREFIX = "LAWVERIFY_AI_HTTP_ERROR"

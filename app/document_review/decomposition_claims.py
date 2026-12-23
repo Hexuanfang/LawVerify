@@ -390,6 +390,27 @@ def table_columns(block, headers):
     return None
 
 
+def numbered_record_candidate(block, region):
+    """完整编号事实可从原文独立确认，无条件、法律评价或其他检查项共同存在时保持语义路径。"""
+    from harness.evidence_harness.core.transaction_record import project_transaction_record
+
+    if (block["origin"] != "WORKING_DOCUMENT" or block["kind"] != "fact" or block["quality"] != "READABLE"
+            or not block["in_scope"] or region["confidence"] != "HIGH" or "E-FACT" not in region["allowed_elements"]):
+        return None
+    text = block["text"]
+    record = project_transaction_record(text)
+    if record is None or record.label in {"回单编号", "回单号"}:
+        return None
+    start = len(text) - len(text.lstrip())
+    phrase = text[start:].rstrip().removesuffix("。").removesuffix(".").rstrip()
+    source = anchor(block, start, start + len(phrase))
+    rows = local_candidates(block, region)
+    if (len(rows) != 1 or rows[0]["element_type"] != "E-FACT" or rows[0].get("continuation")
+            or rows[0]["anchors"] != [source] or project_transaction_record(rows[0]["statement"]) != record):
+        return None
+    return candidate("E-FACT", region, [source], method="INDEPENDENT_RULE")
+
+
 def extraction_inputs(blocks, regions, argument_units):
     units_by_block = defaultdict(list)
     for unit in argument_units:
@@ -398,6 +419,8 @@ def extraction_inputs(blocks, regions, argument_units):
         if not block["in_scope"] or block["quality"] != "READABLE":
             continue
         region = regions[block["region_id"]]
+        if numbered_record_candidate(block, region) is not None:
+            continue
         # D1 论证单元边界为绝对 UTF-16，转换后仅送入各单位中获准的实质原文。
         cuts = {unit["start"] for unit in units_by_block[block["block_id"]]}
         offset = block["snapshot_anchor"]["start"]
@@ -701,7 +724,7 @@ def extract_decomposition(plan, marker=None, *, progress=None):
         payload.update(input_identity=identity, run_key=fingerprint(identity),
                        extraction={"mode": "MODEL_AND_RULE" if extract else "RULE_ONLY", "rule_version": RULE_VERSION,
                                    "prompt_version": PROMPT_VERSION, "model_batches": runs,
-                                   "model_status": "ATTEMPTED" if extract else "UNAVAILABLE" if permitted else "NOT_AUTHORIZED"})
+                                   "model_status": "ATTEMPTED" if runs else "NOT_REQUIRED" if extract else "UNAVAILABLE" if permitted else "NOT_AUTHORIZED"})
         gaps = list(unresolved)
         if count < len(candidates):
             payload["extraction"]["output_limit"] = {"reason": "FIRST_PASS_SIDECAR_SIZE_LIMIT", "omitted_candidates": len(candidates) - count}

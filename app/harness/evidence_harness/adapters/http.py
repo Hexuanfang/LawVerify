@@ -1,5 +1,6 @@
 import json
 import os
+from contextlib import nullcontext
 from http.client import HTTPException, HTTPSConnection
 from functools import partial
 import socket
@@ -165,10 +166,16 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
         if gateway:
             diagnostics["request_id"] = headers["X-Ai-Request-Id"]
     result = Queue(maxsize=1)
+    deadline = monotonic() + timeout
 
     def exchange():
         try:
-            with build_opener(*handlers).open(request, timeout=timeout) as response:
+            if gateway:
+                from desktop_backend.gateway import cloud_request_slot
+                admission = cloud_request_slot(deadline - monotonic())
+            else:
+                admission = nullcontext(timeout)
+            with admission as remaining, build_opener(*handlers).open(request, timeout=remaining) as response:
                 if diagnostics is not None:
                     diagnostics["response_started"] = True
                 if on_output is not None:
@@ -182,6 +189,15 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
         except HTTPError as exc:
             if diagnostics is not None:
                 diagnostics["http_status"] = exc.code
+                if gateway:
+                    try:
+                        raw = exc.read(8193)
+                        code = json.loads(raw).get("error", {}).get("code") if len(raw) <= 8192 else None
+                        if code in {"AI_CONCURRENCY_LIMIT", "AI_UPSTREAM_FAILED", "POINTS_INSUFFICIENT", "INVALID_TOKEN",
+                                    "AI_MODEL_NOT_ALLOWED", "AI_GATEWAY_DISABLED"}:
+                            diagnostics["gateway_error_code"] = code
+                    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+                        pass
             exc.close()
             result.put((None, HarnessError(f"HTTP_{exc.code}", retryable=not gateway and (exc.code == 429 or 500 <= exc.code < 600))))
         except TimeoutError as exc:

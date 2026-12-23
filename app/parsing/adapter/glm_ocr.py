@@ -111,7 +111,7 @@ class GlmOcr:
 
     def _gateway_request(self, file, request_id, expected_pages=None):
         from desktop_backend.account import NoRedirect
-        from desktop_backend.gateway import gateway_origin
+        from desktop_backend.gateway import cloud_request_slot, gateway_origin
 
         endpoint = "document-parsing" if expected_pages is not None else "layout-parsing"
         payload = {"file": file}
@@ -121,7 +121,7 @@ class GlmOcr:
                           json.dumps(payload).encode("utf-8"),
                           {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
                            "X-Ai-Request-Id": str(request_id)}, method="POST")
-        with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
+        with cloud_request_slot(self.timeout) as remaining, build_opener(NoRedirect()).open(request, timeout=remaining) as response:
             data = response.read(8_000_001)
         if len(data) > 8_000_000:
             raise ValueError("云端区域识别响应过大")

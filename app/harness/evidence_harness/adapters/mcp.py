@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 import re
 from contextlib import suppress
 from copy import deepcopy
@@ -67,7 +68,12 @@ def exchange(url, headers, payload, deadline, method="POST"):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = Request(url, data=data, headers=headers, method=method)
     try:
-        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+        if "/api/ai/mcp/" in url and "X-Ai-Request-Id" in headers:
+            from desktop_backend.gateway import cloud_request_slot
+            admission = cloud_request_slot(deadline - monotonic())
+        else:
+            admission = nullcontext(timeout)
+        with admission as remaining, build_opener(NoRedirect()).open(request, timeout=remaining) as response:
             session = response.headers.get("Mcp-Session-Id")
             if payload is None or "id" not in payload:
                 require(monotonic() < deadline, "MCP_TIMEOUT")

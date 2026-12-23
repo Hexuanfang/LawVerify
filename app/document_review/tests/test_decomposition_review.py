@@ -72,6 +72,34 @@ class D5ReviewTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.count = 0
 
+    def test_numbered_record_is_independently_released_without_model(self):
+        quote = "乙公司于2025年6月28日退还编号TX056的预付款人民币7328元"
+        structure = self.structure("事实与理由", quote + "。", online=True)
+
+        class NoModel:
+            def extract_claims(self, *_):
+                raise AssertionError("完整编号原文无需重复模型抽取")
+
+            def review_claims(self, *_):
+                raise AssertionError("完整编号原文采用独立机械复核")
+
+        plan = self.reviewed(structure, NoModel())
+        self.assertEqual(len(plan["review"]["released_check_ids"]), 1)
+        self.assertEqual(plan["review"]["unresolved_ranges"], [])
+        self.assertEqual(plan["review"]["model_status"], "NOT_REQUIRED")
+        self.assertEqual(plan["checks"][0]["review_basis"], "INDEPENDENT_MECHANICAL")
+        self.assertEqual(plan["checks"][0]["anchors"][0]["quote"], quote)
+
+    def test_conditional_or_compound_numbered_record_stays_in_semantic_inputs(self):
+        from document_review.decomposition_claims import claim_source_blocks, extraction_inputs
+
+        direct = "乙公司于2025年6月28日退还编号TX056的预付款人民币7328元"
+        for text in ("如果" + direct, direct + "，但实际没有退款", "原告称" + direct):
+            with self.subTest(text=text):
+                structure = self.structure("事实与理由", text + "。", online=True)
+                blocks, regions = claim_source_blocks(structure)
+                self.assertTrue(list(extraction_inputs(blocks, regions, structure["argument_units"])))
+
     def test_work_remuneration_delivery_subcontract_and_controller_facts(self):
         rows = [
             ("王某按月领取报酬和值班补助", "AFFIRM"),

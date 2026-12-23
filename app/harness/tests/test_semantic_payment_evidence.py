@@ -48,6 +48,57 @@ def initial_receipt(run, sources, *, statement=PAYMENT, coverage="NONE", reason=
 
 
 class ExactPaymentOmissionTests(unittest.TestCase):
+    def test_missing_evidence_does_not_exclude_an_explicit_numbered_fact(self):
+        statement = "甲公司于2025年6月17日支付编号TX045的货款人民币6085元"
+        run = run_for([], statement=statement)
+        run.initialize_claims(run.fragment, {"overflow":False,"claims":[],
+            "excluded_spans":[{"quote":run.fragment,"reason":"待证事实，无对应证据支持或反驳"}]})
+        self.assertEqual(len(run.unprocessed), 1)
+        run.recover_unprocessed()
+        self.assertEqual(len(run.claims), 1)
+        self.assertFalse(run.claims[0]["assessment_complete"])
+        self.assertEqual(run.claims[0]["quote"], run.fragment)
+        self.assertEqual(run.excluded, [])
+
+    def test_classified_transaction_record_uses_formal_local_assessment(self):
+        statement = "甲公司于2025年7月2日支付交易编号TX123的货款人民币7893元"
+        source = evidence(statement.replace("7893", "7 893") + "。")
+        run = run_for([source], statement=statement, kind="银行流水")
+        item = batch.BatchItem("fixture", "b1", run, run.fragment, [source])
+        result = batch.deterministic_record_result(item)
+        self.assertIsNotNone(result)
+        batch.apply_initial([item], {"b1": result}, {})
+        self.assertEqual(run.claims[0]["verdict"], "SUPPORTED")
+        reference, = run.claims[0]["references"]
+        self.assertEqual(source.text[reference["start"]:reference["end"]], reference["quote"])
+        for kind in ("未分类", "民事起诉状"):
+            run = run_for([source], statement=statement, kind=kind)
+            self.assertIsNone(batch.deterministic_record_result(batch.BatchItem("fixture", "b1", run, run.fragment, [source])))
+
+    def test_numbered_record_recovers_amount_mismatch_from_reviewed_original(self):
+        statement = "乙公司于2025年6月28日退还编号TX056的预付款人民币7328元"
+        source = evidence("财务凭证\n" + statement.replace("7328", "8 029") + "。")
+        run = run_for([source], statement=statement)
+        result = initial_receipt(run, [source], statement=statement)
+        self.assertEqual(result["verdict"], "CONTRADICTED")
+        reference, = result["references"]
+        self.assertEqual(reference["relation"], "OPPOSE")
+        self.assertEqual(reference["quote"], source.text[reference["start"]:reference["end"]])
+        self.assertIn("8 029", reference["quote"])
+
+    def test_numbered_record_does_not_recover_unrelated_or_disputed_records(self):
+        statement = "甲公司于2025年7月2日支付编号TR123的货款人民币7893元"
+        for text in (statement.replace("甲公司", "乙公司"), statement.replace("TR123", "TR124"),
+                     statement.replace("7月2日", "7月3日"), "原告自称" + statement):
+            with self.subTest(text=text):
+                source = evidence(text + "。")
+                result = initial_receipt(run_for([source], statement=statement), [source], statement=statement)
+                self.assertEqual(result["verdict"], "INDETERMINATE")
+                self.assertEqual(result["references"], [])
+        source = evidence(statement + "。")
+        result = initial_receipt(run_for([source], statement=statement, kind="民事起诉状"), [source], statement=statement)
+        self.assertEqual(result["verdict"], "INDETERMINATE")
+
     def test_complete_direct_span_in_multi_slot_response_is_recovered(self):
         source = evidence(PAYMENT + "。", index=7)
         other = evidence(OTHER, index=8)

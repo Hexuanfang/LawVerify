@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from .decomposition import fingerprint
 from .decomposition_claims import (EXTRACTION_INSTRUCTIONS, RULE_VERSION as CLAIM_RULE_VERSION, PROMPT_VERSION as CLAIM_PROMPT_VERSION, anchor, claim_source_blocks,
-                                   extraction_inputs, local_candidates, model_batches, model_failure_reason, read_model_candidates, table_columns)
+                                   extraction_inputs, local_candidates, model_batches, model_failure_reason, numbered_record_candidate, read_model_candidates, table_columns)
 from .claim_batches import TRANSIENT_FAILURES, PriorBatchUnresolved, checkpoint_key, evaluate_batch, execute_batches
 from .decomposition_normalization import FIELD_RULES, anchor_key, competing_anchor_overlap, contains, normalize_claims, overlaps, stable_id, values
 from .decomposition_review_rules import (SEMANTIC_FIELDS, canonical_row, check_signature, mechanical_inventory, original_semantics_supported,
@@ -597,7 +597,10 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
     else:
         model_rows, model_gaps, calls, field_observations = run_model(inputs, regions, getattr(marker, "review_claims", None),
                                                                      marker=marker, progress=progress) if permitted else ([], [], [], [])
-    independent_plan = normalized(structure, identity, model_rows, model_gaps, blocks)
+    # 已由独立编号记录投影覆盖的范围不应在残余语义轮次被误记为漏拆。
+    record_rows = [record for block in blocks
+                   if (record := numbered_record_candidate(block, regions[block["region_id"]])) is not None]
+    independent_plan = normalized(structure, identity, model_rows + record_rows, model_gaps, blocks)
     independent_model, independent_invalid = validate_inventory(independent_plan, indexed, regions)
     independent = {**mechanical, **independent_model}
     supported = {key for key, row in independent_model.items() if semantic_evidence(independent_plan, row, independent_plan["review"]["unresolved_ranges"], indexed, regions)}
@@ -719,7 +722,8 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
                           bound_run_key=plan["run_key"], bound_snapshot=plan["snapshot"],
                           first_pass_ref=first_ref, first_pass_digest=first["plan_digest"], independent_pass_ref=independent_ref,
                           first_pass=inventory_audit(first, first_ref), independent_pass=independent_audit,
-                          differences=differences, repair_history=repair_history, model_status="NOT_AUTHORIZED" if not permitted else "ATTEMPTED" if calls else "UNAVAILABLE",
+                          differences=differences, repair_history=repair_history,
+                          model_status="NOT_AUTHORIZED" if not permitted else "ATTEMPTED" if calls else "NOT_REQUIRED" if not inputs else "UNAVAILABLE",
                           repair_limit_per_block=MAX_REPAIRS,
                           repair_budget=[{"block": list(key), "attempts": count} for key, count in sorted(attempts_by_block.items()) if count])
     result = {**plan, "plan_digest": fingerprint(plan)}

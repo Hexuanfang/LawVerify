@@ -1,8 +1,8 @@
 from dataclasses import asdict, dataclass
+from importlib import import_module
 import re
-from unicodedata import category
 
-from evidence_harness.legal.citation_policy import CONFLICT_RULES, FORMAL_KINDS, https_url, known_anchor
+from evidence_harness.legal.citation_policy import known_anchor
 from evidence_harness.legal.citations import parse_date
 from evidence_harness.core.contracts import HarnessError, get_array, get_object, get_text, require
 from evidence_harness.legal.legal_egress import identity_text
@@ -11,7 +11,7 @@ from evidence_harness.verification.procedure_review import (
     APPEAL_PRIVATE_KINDS, ARBITRATION_PRIVATE_KINDS, FIRST_INSTANCE_PRIVATE_KINDS, select_profile,
 )
 from evidence_harness.core.service_contracts import fields, require_snapshot_fragment, reviewed_request, snapshot_ref
-from evidence_harness.runtime.skill_runtime import skill_handler
+from evidence_harness.runtime.skill_runtime import invoke_skill
 from evidence_harness.verification.verified_facts import verified_fact
 from evidence_harness.verify import _ReviewedRun
 
@@ -35,7 +35,7 @@ class DirectionReview:
 
     def result(self, scheduled=None, procedure=None):
         procedure_checks = [check for group in self.procedural.values() for check in group["checks"]]
-        result = skill_handler("harness-verify-evidence", "reviewed")(self.runner, procedure_checks)
+        result = invoke_skill("S1", "reviewed", self.runner, procedure_checks)
         for check in result["checks"]:
             check["issue_id"] = self.owners[check["check_id"]]
             for anchor in check["anchors"]:
@@ -68,7 +68,7 @@ class DirectionReview:
                     status = "REVIEW_REQUIRED"
             if issue["argument_id"] is not None:
                 try:
-                    reasoning = skill_handler("harness-review-legal-elements", "reasoning")(
+                    reasoning = invoke_skill("S6", "reasoning",
                         self.context, issue["argument_id"], scoped_result, issue_result.get("applicability", []), procedure)
                 except HarnessError as error:
                     reasoning = {"status": "REVIEW_REQUIRED", "reasons": [error.code]}
@@ -77,7 +77,7 @@ class DirectionReview:
                     status = "REVIEW_REQUIRED"
             if issue["case_search"]:
                 try:
-                    cases = skill_handler("harness-compare-related-cases", "comparison")(
+                    cases = invoke_skill("S8", "comparison",
                         self.context, key, scoped_result, issue_result.get("applicability", []), scheduled,
                         locally_held_numbers=self.private_numbers)
                 except HarnessError as error:
@@ -104,18 +104,17 @@ class DirectionReview:
             issue["citation_display_order"] = [citation_id for citation_id in display if citation_id in linked]
 
     def applicability(self, rule_id, scoped_result, scheduled):
-        statute_review = skill_handler("harness-verify-statute-citation", "citation")
 
         def verify_citation(value):
             if self.context.legal_sources is None:
-                return statute_review(self.context, value)
+                return invoke_skill("S5", "citation", self.context, value)
             require(self.context.egress.statutes, EGRESS_DENIED)
             day = parse_date(value["event_date"], CODE)
             task = scheduled.query("statute", value["name"], value["provision"], value["version"], day)
-            return statute_review(self.context, value, source_task=task)
+            return invoke_skill("S5", "citation", self.context, value, source_task=task)
 
         try:
-            ruling = skill_handler("harness-verify-statute-citation", "applicability")(
+            ruling = invoke_skill("S5", "applicability",
                 self.context, rule_id, scoped_result, verify_citation=verify_citation, evidence_bound_dates=True)
         except HarnessError as error:
             return {"rule_id": rule_id, "status": "INCOMPLETE", "reason": error.code}
@@ -126,10 +125,9 @@ class DirectionReview:
         return ruling
 
 
-def scoped_ids(value, code, limit):
-    values = [get_text(key, code, 160) for key in get_array(value, code, limit)]
-    require(len(values) == len(set(values)), code)
-    return values
+_conflicts = import_module("..skills.harness-review-legal-elements.scripts.conflicts", __package__)
+scoped_ids, conflict_rules = _conflicts.scoped_ids, _conflicts.conflict_rules
+effective_rule, conflict_reason = _conflicts.effective_rule, _conflicts.conflict_reason
 
 
 def bind_review(context, authority, verifier, clock_run, data, fragment, evidence, procedure, *, start=None, explicit_anchor=False):
@@ -189,7 +187,7 @@ def bind_review(context, authority, verifier, clock_run, data, fragment, evidenc
         filing = select_profile(context, "first_instance", ids, ())
         if filing is not None:
             anchor_by_check = {key: runner.anchors[key][0]["codepoints"] for key in filing["checks"]}
-            procedural["first_instance"] = skill_handler("harness-verify-document-consistency", "first_instance")(
+            procedural["first_instance"] = invoke_skill("S2", "first_instance",
                 authority, {item.evidence_id: item for item in evidence}, filing, anchor_by_check)
             runner.private_documents |= {key for key, item in authority.materials.items()
                                         if item.kind in FIRST_INSTANCE_PRIVATE_KINDS}
@@ -197,7 +195,7 @@ def bind_review(context, authority, verifier, clock_run, data, fragment, evidenc
         appeal = select_profile(context, "appeal_comparison", ids, ("original_number", "decision"))
         if appeal is not None:
             anchor_by_check = {key: runner.anchors[key][0]["codepoints"] for key in appeal["checks"]}
-            procedural["appeal_comparison"] = skill_handler("harness-verify-document-consistency", "appeal")(
+            procedural["appeal_comparison"] = invoke_skill("S2", "appeal",
                 authority, {item.evidence_id: item for item in evidence}, appeal, anchor_by_check)
             runner.private_documents |= {key for key, item in authority.materials.items() if item.kind in APPEAL_PRIVATE_KINDS}
             private_numbers = frozenset({identity_text(appeal["original_number"])})
@@ -205,7 +203,7 @@ def bind_review(context, authority, verifier, clock_run, data, fragment, evidenc
         arbitration = select_profile(context, "arbitration", ids, ("agreements", "rules"))
         if arbitration is not None:
             anchor_by_check = {key: runner.anchors[key][0]["codepoints"] for key in arbitration["checks"]}
-            procedural["arbitration"] = skill_handler("harness-verify-document-consistency", "arbitration")(
+            procedural["arbitration"] = invoke_skill("S2", "arbitration",
                 authority, {item.evidence_id: item for item in evidence}, arbitration, anchor_by_check)
             runner.private_documents |= {key for key, item in authority.materials.items()
                                         if item.kind in ARBITRATION_PRIVATE_KINDS}
@@ -219,81 +217,12 @@ def has_unchecked_text(fragment, spans, references):
     for heading in LEGAL_HEADING.finditer(fragment):
         if heading.end() in citation_starts:
             covered.update(range(heading.start(), heading.end()))
-    return any(index not in covered and not char.isspace() and not category(char).startswith("P")
-               for index, char in enumerate(fragment))
-
-
-def conflict_rules(profile, issues):
-    seen, entries = set(), []
-    for row in get_array(profile.get("conflicts", []), CODE, 50):
-        rule = fields(row, CODE, ("issue_id", "left_rule", "right_rule", "rule", "basis", "url"))
-        issue, left, right, operation = (get_text(rule[key], CODE, 160) for key in
-                                         ("issue_id", "left_rule", "right_rule", "rule"))
-        configured = get_object(issues.get(issue), CODE).get("rule_ids", [])
-        pair = (issue, frozenset({left, right}))
-        require(pair not in seen and left != right and operation in CONFLICT_RULES
-                and {left, right} <= set(scoped_ids(configured, CODE, 5)), CODE)
-        seen.add(pair)
-        entries.append(rule | {"basis": get_text(rule["basis"], CODE, 1500), "url": https_url(rule["url"])})
-    return entries
-
-
-def effective_rule(rulings):
-    available = {}
-    for item in rulings:
-        if item["status"] != "REVIEWED_RULE_MATCH":
-            continue
-        citation = item["citation"]
-        period = item["period"]
-        key = (citation["name"], citation["provision"], citation["source"]["version"], period["first"], period["last"])
-        available[key] = item
-    return next(iter(available.values())) if len(available) == 1 else None
+    remaining = "".join(char for index, char in enumerate(fragment) if index not in covered)
+    return bool(invoke_skill("F2", "substance", remaining))
 
 
 def shared_conflicts(context, results):
-    grouped = {}
-    for result in results:
-        for issue in result.get("review", {}).get("issues", ()):
-            grouped.setdefault(issue["issue_id"], []).append((result, issue))
-    if not grouped:
-        return
-    profile = context.profile_section("direction_review")
-    for rule in conflict_rules(profile, profile["issues"]):
-        group = grouped.get(rule["issue_id"], ())
-        left, right = rule["left_rule"], rule["right_rule"]
-        pairs = [(result, issue) for result, issue in group
-                 if any(row["rule_id"] in {left, right} for row in issue.get("applicability", ()))]
-        if not pairs:
-            continue
-        evaluations = [row for _, issue in pairs for row in issue["applicability"]]
-        first = effective_rule(row for row in evaluations if row["rule_id"] == left)
-        second = effective_rule(row for row in evaluations if row["rule_id"] == right)
-        reason = conflict_reason(context.citation_policy, rule["rule"], first, second)
-        report = {**rule, "status": "REVIEW_REQUIRED" if reason else "PRIORITY_CONFIRMED",
-                  **({"reason": reason} if reason else {"preferred_rule_id": left})}
-        for result, issue in pairs:
-            issue.setdefault("conflicts", []).append(report)
-            if reason and result["review"]["status"] == "COMPLETE":
-                result["review"]["status"] = "REVIEW_REQUIRED"
-                if result["conclusion"]["status"] != "INCOMPLETE":
-                    result["conclusion"]["status"] = "REVIEW_REQUIRED"
-
-
-def conflict_reason(policy, rule, first, second):
-    if not first or not second or policy is None:
-        return "CONFLICT_PREREQUISITES_UNCONFIRMED"
-    left_range, right_range = first["period"], second["period"]
-    if max(left_range["first"], right_range["first"]) > min(left_range["last"], right_range["last"]):
-        return "CONFLICT_PERIODS_DISTINCT"
-
-    def side(ruling):
-        citation = ruling["citation"]
-        identity = {"name": citation["name"]}
-        category = policy.category(identity)
-        return ({"identity": identity, "verification": citation},
-                {"category": category, "role": "BASIS_ELIGIBLE" if category in FORMAL_KINDS else "REVIEW_REQUIRED"})
-
-    return policy.conflict_reason(rule, side(first), side(second))
+    return invoke_skill("S6", "conflicts", context, results)
 
 
 def coverage_status(statuses):

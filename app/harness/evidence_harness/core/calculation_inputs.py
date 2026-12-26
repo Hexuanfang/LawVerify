@@ -1,37 +1,5 @@
-import re
+"""兼容已有导入路径，业务实现由 F1 维护。"""
+from importlib import import_module
+import sys
 
-
-DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
-DECIMAL_TEXT = re.compile(r"\d{1,16}(?:\.\d{1,8})?\Z")
-
-
-def field_anchor(text, label):
-    matches = list(re.finditer(rf"(?m)^[ \t]*{re.escape(label)}[ \t]*[：:][ \t]*([^\r\n]+)", text))
-    if len(matches) != 1:
-        return None
-    match = matches[0]
-    return {"value": match[1].strip(), "quote": match[0], "start": match.start(), "end": match.end()}
-
-
-def field_value(text, label):
-    match = field_anchor(text, label)
-    return match["value"] if match else ""
-
-
-def checked_line(text, line, start=None):
-    if start is None:
-        return text.splitlines().count(line) == 1
-    end = start + len(line)
-    return (0 <= start < end <= len(text) and text[start:end] == line
-            and (start == 0 or text[start - 1] in "\r\n")
-            and (end == len(text) or text[end] in "\r\n"))
-
-
-def anchored_reference(item, anchor, relation, reason):
-    source = {key: value for key, value in item.public().items() if key != "text"}
-    return {**source, **{key: anchor[key] for key in ("start", "end", "quote")},
-            "relation": relation, "reason": reason}
-
-
-def evidence_reference(item, label, relation, reason):
-    return anchored_reference(item, field_anchor(item.text, label), relation, reason)
+sys.modules[__name__] = import_module("evidence_harness.skills.harness-source-projection.scripts.calculation_inputs")

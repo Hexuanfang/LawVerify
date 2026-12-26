@@ -7,7 +7,7 @@ import { priorityItem, progress, needsSupply } from '../lib/review.js';
 import { accountRequest, checkSystemUpdate, currentAppVersion, nativeAvailable, openAccountWebsite } from '../lib/native.js';
 import { pendingReviewDocuments, reviewCaseCause } from '../lib/harness.js';
 import { caseDocuments, caseProcedureLabel, caseReferenceNumbers, caseStageLabel } from '../lib/case-documents.js';
-import { supplementTaskState } from '../lib/supplement-tasks.js';
+import { taskOverview } from '../lib/audit-tasks.js';
 
 export function Auth({onEnter}){
   const native=nativeAvailable();
@@ -79,16 +79,8 @@ export function AccountPage({profile,session,onSave,onBack,onLogout,backLabel='�
   const loginEmail=accountEmail.includes('@')&&!accountEmail.toLowerCase().endsWith('@phone.lawverify.invalid')?accountEmail:'';
   const accountPhone=cloudProfile?.user?.maskedPhone||profile.phone||(!accountEmail.includes('@')?accountEmail:'');
   const loginPhone=accountPhone.replace(/^(\d{3})\d{4}(\d{4})$/,'$1****$2');
-  const summaryIdentity=native?(online?loginEmail||loginPhone||'手机号账号':'离线工作台'):`${identity} · ${signedIn?'演示账号':'离线演示'}`;
+  const summaryIdentity=native?(online?loginEmail||loginPhone||'手机号账号':'离线工作台'):signedIn?identity:`${identity} · 离线演示`;
   const balance=native?(online?profile.pointsBalance:null):2860;
-
-  function loginSection(label,value,hint){
-    return <section className="account-section account-security">
-      <h2>账号安全</h2>
-      <label className="account-row"><span>登录{label}</span><span className="account-readonly"><input aria-label={label} readOnly tabIndex={-1} value={value}/><small>不可修改</small></span></label>
-      {hint&&<p className="account-hint">{hint}</p>}
-    </section>;
-  }
 
   function saveProfile(event){
     event.preventDefault();
@@ -114,69 +106,31 @@ export function AccountPage({profile,session,onSave,onBack,onLogout,backLabel='�
     setPasswordError('');setPasswordMessage('密码修改演示成功，正式账号密码需通过账号服务更新。');
   }
 
-  return <div className="account-screen">
-    <WorkflowBrandBar/>
-    <main className="account-scroll" aria-label="账号设置"><div className="account-content">
-      <header className="account-page-heading"><div><h1>账号设置</h1><p className="muted">查看账号资料、登录状态和积分。</p></div><Button className="account-back" icon="left" autoFocus onClick={onBack}>{backLabel}</Button></header>
-      <header className="account-summary">
-        <span className="profile-avatar" aria-hidden="true">{Array.from(displayName)[0]}</span>
-        <div className="account-identity"><h2>{displayName}</h2>{displayOrganization&&<small>{displayOrganization}</small>}<div className="account-identity-status"><small title={summaryIdentity}>{summaryIdentity}</small><span className={'workflow-tag '+(online||signedIn?'success':'')}>{online||signedIn?'已登录':'离线使用'}</span></div></div>
-        {balance!=null&&<div className="account-credit"><small>可用积分{native?'':' · 示例'}</small><strong>{balance.toLocaleString('zh-CN')}</strong></div>}
-      </header>
-      {native?<>
-        <section className="account-section account-primary">
-          <h2>{online?'基本资料':'账号管理'}</h2>
-          {online?<>
-            <label className="account-row"><span>显示名称</span><input readOnly value={displayName}/></label>
-            <label className="account-row"><span>律所 / 单位</span><input readOnly value={displayOrganization}/></label>
-            {loginEmail&&loginPhone&&<label className="account-row"><span>绑定手机号</span><input readOnly value={loginPhone}/></label>}
-          </>:<p className="account-hint">登录后可使用云端核验。</p>}
-          <div className="account-actions"><Button primary onClick={()=>{setProfileMessage('');openAccountWebsite('account').catch(issue=>setProfileMessage(issue.message||String(issue)));}}>前往账户中心</Button></div>
-          {profileMessage&&<p className="account-error" role="alert">{profileMessage}</p>}
-        </section>
-        {online&&(loginEmail||loginPhone)&&loginSection(loginEmail?'邮箱':'手机号',loginEmail||loginPhone,loginEmail?'邮箱为登录凭证，如需变更请联系管理员。':'')}
-        <section className="account-section account-session" aria-label="登录状态"><div><h2>登录状态</h2><p className="muted">{online?'已登录，当前案卷保存在本机。':'当前使用离线工作台。'}</p></div><Button onClick={onLogout}>{online?'退出登录':'登录账号'}</Button></section>
-      </>:<>
-      <section className="account-section account-primary">
-        <h2>基本资料</h2>
-        <form onSubmit={saveProfile}>
-          <label className="account-row"><span>显示名称</span><input required maxLength={24} value={name} onChange={event=>{setName(event.target.value);setProfileMessage('');}}/></label>
-          <label className="account-row"><span>律所 / 单位</span><input maxLength={48} value={organization} onChange={event=>{setOrganization(event.target.value);setProfileMessage('');}} placeholder="如：北京某某律师事务所"/></label>
-          <div className="account-actions"><Button primary type="submit" disabled={!changed||!name.trim()}>保存资料</Button>{(changed||profileMessage)&&<small role="status" className={changed?'warn':'ok'}>{changed?'有未保存的修改':profileMessage}</small>}</div>
-        </form>
-      </section>
-      <div className="account-security-column">{loginSection(loginLabel,identity,`${loginLabel}为账号登录凭证，如需变更请联系管理员。${!signedIn?'当前显示示例账号。':''}`)}
-      <details className="account-section account-password">
-        <summary>修改密码 <Icon name="down" size={15}/></summary>
-        <p className="account-hint">当前为演示环境，请使用示例密码进行操作。</p>
-        <form onSubmit={savePassword} autoComplete="off">
-          {[
-            ['current','当前密码'],
-            ['next','新密码','至少 8 位'],
-            ['confirmation','确认新密码'],
-          ].map(([field,label,placeholder])=><label className="account-row" key={field}><span>{label}</span><input type="password" autoComplete="off" value={passwords[field]} placeholder={placeholder} onChange={event=>changePassword(field,event.target.value)}/></label>)}
-          {passwordError&&<p className="account-error" role="alert">{passwordError}</p>}
-          <div className="account-actions"><Button primary type="submit" disabled={Object.values(passwords).some(value=>!value)}>修改密码</Button>{passwordMessage&&<small className="ok" role="status">{passwordMessage}</small>}</div>
-        </form>
-      </details></div>
-      <section className="account-section account-session" aria-label="登录状态">
-        <div><h2>登录状态</h2><p className="muted">{signedIn?'演示账号已登录。':'当前使用离线演示。'}</p></div><Button onClick={onLogout}>{signedIn?'退出登录':'登录 LawVerify 账号'}</Button>
-      </section>
-      </>}
-    </div></main>
-  </div>;
+  const contactLabel=native?(loginEmail?'邮箱':'手机号'):loginLabel;
+  const contact=native?(loginEmail||loginPhone):identity;
+  return <div className="account-screen"><WorkflowBrandBar demo={!native&&signedIn}/>
+    <main className="page account-page" aria-label="账号设置">
+      <header className="heading"><div><h1>账号设置</h1><p>管理当前账号及服务状态。</p></div><div className="actions"><Button className="light" icon="left" autoFocus onClick={onBack}>{backLabel}</Button></div></header>
+      <section className="panel account-profile-summary"><span className="profile-avatar" aria-hidden="true">{Array.from(displayName)[0]}</span><div className="profile-identity"><h2>{displayName}</h2><p>{displayOrganization||'未设置律所 / 单位'}</p><p>{summaryIdentity} · <span className={'status '+(online||signedIn?'green':'amber')}>{online||signedIn?'已登录':'离线使用'}</span></p></div>{balance!=null&&<div className="account-points"><small>可用积分{native?'':' · 示例'}</small><strong>{balance.toLocaleString('zh-CN')}</strong></div>}</section>
+      <div className="account-grid">
+        <section className="panel"><header className="panel-head"><h2>基本资料</h2></header><div className="pad">
+          {native?<><form><label className="field">显示名称<input readOnly value={displayName}/></label><label className="field">律所 / 单位<input readOnly value={displayOrganization}/></label>{loginEmail&&loginPhone&&<label className="field">绑定手机号<input readOnly value={loginPhone}/></label>}<div className="actions"><Button primary onClick={()=>{setProfileMessage('');openAccountWebsite('account').catch(issue=>setProfileMessage(issue.message||String(issue)));}}>前往账户中心</Button></div>{profileMessage&&<p className="account-message error" role="alert">{profileMessage}</p>}</form></>:<form onSubmit={saveProfile}><label className="field">显示名称<input required maxLength={24} value={name} onChange={event=>setName(event.target.value)}/></label><label className="field">律所 / 单位<input maxLength={48} value={organization} onChange={event=>setOrganization(event.target.value)} placeholder="请输入律所或单位名称"/></label><div className="actions"><Button primary type="submit" disabled={!changed||!name.trim()}>保存资料</Button>{(changed||profileMessage)&&<small role="status" className={changed?'warn':'ok'}>{changed?'有未保存的修改':profileMessage}</small>}</div></form>}
+        </div></section>
+        <div className="stack"><section className="panel"><header className="panel-head"><h2>账号安全</h2></header><div className="pad"><div className="account-identity-row"><span>登录{contactLabel}</span><div><b>{contact||'未登录'}</b><small>登录凭证 · 不可修改</small></div></div>
+          {native?<details className="options account-password"><summary><span>修改密码</span><Icon name="down" size={15}/></summary><div className="stack"><p className="small-text">正式账号密码由账户中心管理。</p><Button className="light" onClick={()=>openAccountWebsite('account').catch(issue=>setProfileMessage(issue.message||String(issue)))}>前往账户中心</Button></div></details>:<details className="options account-password"><summary><span>修改密码</span><Icon name="down" size={15}/></summary><div><form onSubmit={savePassword} autoComplete="off"><p className="small-text">当前为示例密码修改流程，请使用虚构数据。</p>{[['current','当前密码'],['next','新密码','至少 8 位'],['confirmation','确认新密码']].map(([field,label,placeholder])=><label className="field" key={field}>{label}<input type="password" autoComplete="off" value={passwords[field]} placeholder={placeholder} onChange={event=>changePassword(field,event.target.value)}/></label>)}<Button type="submit" primary disabled={Object.values(passwords).some(value=>!value)}>修改密码</Button>{passwordError&&<p className="account-message error" role="alert">{passwordError}</p>}{passwordMessage&&<p className="account-message ok" role="status">{passwordMessage}</p>}</form></div></details>}
+        </div></section><section className="panel"><header className="panel-head"><h2>本地资源与积分</h2></header><div className="pad"><div className="service-row"><span>本地检索资源</span><span className="status green">已准备</span></div><div className="service-row"><span>{native?'账户积分':'本示例实际扣费'}</span><b>{native?(balance==null?'待查询':balance.toLocaleString('zh-CN')):0}</b></div></div></section></div>
+      </div>
+      <section className="panel account-footer"><div><b>登录状态</b><p>{online?'已登录，退出后可重新登录并继续已有案件。':native?'当前使用离线工作台。':signedIn?'示例账号已登录。':'当前使用离线演示。'}</p></div><Button className="light" icon="left" onClick={onLogout}>{online||signedIn?'退出登录':'登录账号'}</Button></section>
+    </main></div>;
+
 }
 
 function recentTaskDescription(record,next,total){
   if(nativeAvailable()&&!record.demo&&pendingReviewDocuments(record).length)return '按已保存的材料与核验回执继续处理。';
   if(record.documents.some(doc=>doc.phase==='awaiting'))return '文书或材料已更新，请重新核验当前保存版本。';
-  if(!next)return total.total?'核验事项已完成，可以查看报告并导出 Word。':record.documents.length?(nativeAvailable()?'打开案件并启动智能深度核验，随后逐句复核。':'导入核验回执后，即可开始逐句核验。'):'先导入待核文书，再关联案卷中的原始材料。';
+  if(!next)return total.total?'核验事项已完成，可以查看报告并导出 Word。':record.documents.length?(nativeAvailable()?'打开案件并启动智能深度核验，随后逐句复核。':'打开案件并查看待核文书。'):'先导入待核文书，再关联案卷中的原始材料。';
   if(next.materialChange||next.materialChanges?.length)return '原材料解析已修正，复核受影响的正文和已有结论。';
   if(next.supplement?.pending)return '补充已核实的材料原文，继续复核受影响的事项。';
-  if(record.demo&&next.id==='due'){
-    if(next.status==='waiting'&&next.step==='receipt')return '补齐可核实的收票回执，再继续核对付款期限。';
-    return {receipt:'核实收票日，关联复核付款期限和损失起算日。',impact:'核对两项日期候选，采纳后同步关联正文。',references:'集中核对尚未确认的引用用途，沿用已有结论。',whole:'日期和引用用途已核对，最后确认整句。'}[next.step]||'确认本句的付款条件与日期依据。';
-  }
   if(needsSupply(next))return next.reason?.trim()||'补齐当前主张所需的材料，继续核验有关依据。';
   return next.reason?.trim()||'核对本句引用的事实与依据，沿用已完成的独立结论。';
 }
@@ -197,60 +151,38 @@ function PointsBalanceWarning({balance,onClose}){
   </Modal>;
 }
 
-export function CaseLibrary({cases,active,onOpen,onCreate,onDelete,busy=false,onAccount,onTasks,notice,pointsWarning,onDismissPointsWarning}){
-  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[modal,setModal]=useState(false);
-  const [deleteId,setDeleteId]=useState(null),[deleting,setDeleting]=useState(false),[deleteError,setDeleteError]=useState('');
-  const deleteTarget=cases.find(row=>row.id===deleteId);
-  function requestDelete(record){setDeleteId(record.id);setDeleteError('');}
-  function closeDelete(){if(!deleting){setDeleteId(null);setDeleteError('');}}
-  async function confirmDelete(){
-    if(deleting||!deleteTarget)return;
-    setDeleting(true);setDeleteError('');
-    try{await onDelete(deleteTarget.id);setDeleteId(null);}
-    catch(issue){setDeleteError(issue.message||String(issue));}
-    finally{setDeleting(false);}
-  }
-  const entries=cases.map(record=>{const docs=caseDocuments(record,nativeAvailable());const count=progress(docs.filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items));const machine=docs.some(row=>row.state==='machine'),review=docs.some(row=>row.state==='review');return {record:{...record,type:reviewCaseCause(record)},count,state:machine||review?'pending':docs.some(row=>row.state==='complete')?'complete':'intake',label:machine?'待核验':review?'待律师复核':docs.some(row=>row.state==='complete')?'复核完成':record.documents.length?'专项对照':'待入卷'};});
+export function CaseLibrary({cases,active,onOpen,onCreate,busy=false,onAccount,onTasks,taskCount=0,notice,pointsWarning,onDismissPointsWarning}){
+  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[modal,setModal]=useState(false),[example,setExample]=useState(false);
+  const entries=cases.map(record=>{const docs=caseDocuments(record,nativeAvailable());const count=progress(docs.filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items));const machine=docs.some(row=>row.state==='machine'),review=docs.some(row=>row.state==='review');return {record:{...record,type:reviewCaseCause(record)},count,state:machine||review?'pending':docs.some(row=>row.state==='complete')?'complete':'intake',label:machine?'待核验':review?'待复核':docs.some(row=>row.state==='complete')?'复核完成':record.documents.length?'专项对照':'待入卷'};});
   const filters=[['all','全部'],['pending','待处理'],['complete','已完成'],['intake','待入卷']];
   const shown=entries.filter(({record,state})=>(filter==='all'||state===filter)&&(record.title+' '+record.id+' '+record.type+' '+caseReferenceNumbers(record)).includes(query.trim())),activeItems=caseDocuments(active,nativeAvailable()).filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items),total=progress(activeItems),next=priorityItem(activeItems);
-  const intakeState=active.documents.length?(nativeAvailable()?'待核验':'待导入核验回执'):'待导入文书';
+  const intakeState=active.documents.length?(nativeAvailable()?'待核验':'待核验'):'待导入文书';
   const machinePending=nativeAvailable()&&!active.demo&&pendingReviewDocuments(active).length>0;
   const activeReviewPending=caseDocuments(active,nativeAvailable()).some(row=>row.state==='review');
   const nextDescription=!next&&activeReviewPending?'继续查看独立主张和待核范围，完成律师复核。':recentTaskDescription(active,next,total);
   const activeDocs=caseDocuments(active,nativeAvailable()).filter(row=>row.state!=='reference');
   const completedDocs=activeDocs.filter(row=>row.state==='complete').length;
-  const supplementCount=cases.reduce((sum,record)=>sum+(record.supplementTasks||[]).filter(task=>supplementTaskState(record,task)!=='done').length+record.items.filter(item=>needsSupply(item)&&!(record.supplementTasks||[]).some(task=>task.documentId===item.docId&&task.fragmentId===item.fragmentId)).length,0);
-  return <div className="library-screen"><WorkflowBrandBar onAccount={onAccount} onTasks={onTasks}/>
-    <main className="library-content"><div className="between library-heading"><div><h1>案件库</h1><p>按最近办理和待办状态恢复工作。</p></div><Button primary icon="plus" disabled={busy} onClick={()=>setModal(true)}>新建案件</Button></div>
-    {notice&&<p className="notice" role="status">{notice.message}</p>}
-    {active.id&&<section className="recent-case" aria-label="最近打开的案件">
-      <div className="recent-copy">
-        <p className="recent-label">最近办理 · <span>{caseReferenceNumbers(active)||active.id}</span></p>
-        <h2>{active.title}</h2>
-        <p className="recent-meta">{active.type} · {caseStageLabel(active.stage)} · {active.documents.length} 份文书 · {active.materials.length} 份材料</p>
-      </div>
-      <div className="recent-work">
-        <div className="recent-progress">
-          <span className={'case-status '+(machinePending||activeReviewPending||total.pending?'is-pending':total.total?'is-complete':'is-idle')}>{machinePending?'待核验':activeReviewPending||total.pending?'待律师复核':total.total?'复核完成':intakeState}</span>
-          <b>{completedDocs} / {activeDocs.length} 份文书完成</b>
-          <progress aria-label="文书复核进度" value={completedDocs} max={activeDocs.length||1}/>
-          <p className="recent-next-description" title={nextDescription}>{next?.title||nextDescription}</p>
-        </div>
-        <div className="recent-next-footer">
-          <Button className="recent-open" primary disabled={busy} onClick={()=>onOpen(active.id,next?.id,true)}>{machinePending?'继续核验':activeReviewPending?'继续复核':caseDocuments(active,nativeAvailable()).some(row=>row.state==='complete')?'查看报告':'案件工作台'}<Icon name="right"/></Button>
-        </div>
-      </div>
-    </section>}
-    <div className="library-metrics"><span><b>{entries.filter(row=>row.state==='pending').length}</b> 宗待办理</span><span><b>{supplementCount}</b> 项待补证</span><span><b>{entries.filter(row=>row.state==='complete').length}</b> 宗复核完成</span></div>
-    <section className="case-directory"><div className="between"><h2>全部案件 <small>{query.trim()||filter!=='all'?`${shown.length} / ${cases.length}`:cases.length} 宗</small></h2><label className="search-box"><Icon name="search"/><input aria-label="搜索案件" placeholder="搜索案件、案号或案由" value={query} onChange={event=>setQuery(event.target.value)}/>{query&&<button type="button" className="icon-btn" aria-label="清空搜索" onClick={()=>setQuery('')}><Icon name="close" size={15}/></button>}</label></div>
-      <div className="case-table"><div className="case-filters" role="group" aria-label="案件状态筛选">{filters.map(([value,label])=><button key={value} data-case-filter={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}<strong>{value==='all'?entries.length:entries.filter(row=>row.state===value).length}</strong></button>)}</div><div className="case-columns"><span>案件名称 / 案号</span><span>程序与立场</span><span>文书 / 材料</span><span>办理状态</span><span>待办</span><span>操作</span></div>
-       {shown.map(({record,count,state,label})=><div className={'case-row '+(record.id===active.id?'recent-row':'')} key={record.id}><button type="button" className="case-name case-open" disabled={busy} onClick={()=>onOpen(record.id)}><span className="case-icon"><Icon name="archive" size={21}/></span><span><b>{record.title}</b><small>{caseReferenceNumbers(record)||record.id} · {record.type}</small><small className="case-mobile-meta">{caseProcedureLabel(record)} · {record.documents.length} 份文书</small></span></button><span className="case-number">{caseProcedureLabel(record)}</span><span className="case-doc-count">{record.documents.length} / {record.materials.length} 份</span><span className="case-review-progress"><span className={'case-status '+(state==='pending'?'is-pending':state==='complete'?'is-complete':'is-idle')}>{label}</span>{count.total>0&&<span className="case-mini-progress"><progress value={count.done} max={count.total}/><small>{count.done}/{count.total}</small></span>}</span><span className="case-todo-count">{count.pending?count.pending+' 项':state==='intake'?'待入卷':state==='pending'?'待核验':'—'}</span><div className="case-actions">{state!=='intake'&&<Button className="case-resume" disabled={busy} onClick={()=>onOpen(record.id,undefined,true)}>{state==='complete'?'报告':'继续'}<Icon name="right" size={13}/></Button>}{onDelete&&!record.demo&&!record.sample&&<Button className="case-delete" disabled={busy} aria-label={`删除案件 ${record.title}`} onClick={()=>requestDelete(record)}>删除</Button>}</div></div>)}{!shown.length&&<p className="empty">{cases.length?'没有找到匹配的案件。':'暂无案件，可新建案件开始办理。'}</p>}</div></section></main>
-    <BatchIntakeDialog open={modal} create onSubmit={onCreate} onClose={()=>setModal(false)}/>
-    {deleteTarget&&<Modal open title="删除案件" className="case-delete-modal" descriptionId="case-delete-description" onClose={closeDelete}>
-      <div className="case-delete-info"><b>{deleteTarget.title}</b><p>{caseReferenceNumbers(deleteTarget)||deleteTarget.id} · {deleteTarget.documents.length} 份文书 · {deleteTarget.materials.length} 份材料</p></div>
-      <p id="case-delete-description">此操作将永久删除这个案件的文书、核验记录及独占的案卷材料。导入前的原始文件和已导出的文件继续保留。</p>
-      {deleteError&&<p className="error" role="alert">{deleteError}</p>}
-      <div className="dialog-actions"><Button autoFocus disabled={deleting} onClick={closeDelete}>取消</Button><Button className="case-delete-confirm" disabled={busy||deleting} onClick={confirmDelete}>{deleting?'正在删除…':'确认删除'}</Button></div>
-    </Modal>}
+  const supplementCount=cases.reduce((sum,record)=>sum+taskOverview(record).count,0);
+  return <div className="library-screen"><WorkflowBrandBar onAccount={onAccount} onTasks={onTasks} taskCount={taskCount} demo={active.demo===true}/>
+    <main className="page library-page">
+      <header className="heading"><div><h1>案件库</h1><p>按最近办理和待办状态恢复工作。</p></div><Button primary icon="plus" disabled={busy} onClick={()=>{setExample(false);setModal(true);}}>新建案件</Button></header>
+      {notice&&<p className="notice" role="status">{notice.message}</p>}
+      {active.id&&<section className="recent-strip" aria-label="最近打开的案件">
+        <div className="recent-main"><small>最近办理 · {caseReferenceNumbers(active)||active.id}</small><h2>{active.title}</h2><p>{active.type} · {active.documents.length} 份待核文书 · {active.materials.length} 份证据</p></div>
+        <div className="recent-progress"><span><span className={'status '+(machinePending?'amber':activeReviewPending||total.pending?'blue':total.total?'green':'amber')}>{machinePending?'待核验':activeReviewPending||total.pending?'待复核':total.total?'复核完成':intakeState}</span></span><b>{completedDocs} / {activeDocs.length} 份文书完成</b><progress className="prototype-native-progress" aria-label="文书复核进度" value={completedDocs} max={activeDocs.length||1}/></div>
+        <div className="actions"><Button primary icon="arrow" disabled={busy} onClick={()=>onOpen(active.id,next?.id,true)} title={nextDescription}>继续办理</Button><Button className="light" icon="plus" disabled={busy} onClick={()=>{setExample(true);setModal(true);}}>从头体验</Button></div>
+      </section>}
+      <div className="library-summary"><span><b>{entries.filter(row=>row.state==='pending').length}</b> 宗待办理</span><span><b>{supplementCount}</b> 项待补证</span><span><b>{entries.filter(row=>row.state==='complete').length}</b> 宗复核完成</span></div>
+      <section className="panel prototype-case-table"><header className="panel-head between"><h2>全部案件 <small>{query.trim()||filter!=='all'?`${shown.length} / ${cases.length}`:cases.length} 宗</small></h2><label className="search" aria-label="搜索案件"><Icon name="search"/><input aria-label="搜索案件" placeholder="搜索案件、案号或案由" value={query} onChange={event=>setQuery(event.target.value)}/>{query&&<button type="button" className="icon-btn" aria-label="清空搜索" onClick={()=>setQuery('')}><Icon name="close" size={15}/></button>}</label></header>
+        <div className="tabs" role="group" aria-label="案件状态筛选">{filters.map(([value,label])=><button type="button" key={value} className={filter===value?'active':''} data-case-filter={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{value==='pending'?'待办理':label}</button>)}</div>
+        <div className="table-wrap"><table><thead><tr><th>案件名称 / 案号</th><th>程序与立场</th><th>文书 / 材料</th><th>办理状态</th><th>待办</th><th>操作</th></tr></thead><tbody>{shown.map(({record,count,state,label})=><tr className="prototype-case-row" key={record.id}>
+          <td><div className="file"><span className="file-icon"><Icon name="folder" size={17}/></span><span><button className="link case-open" disabled={busy} onClick={()=>onOpen(record.id)}><b>{record.title}</b></button><small>{caseReferenceNumbers(record)||record.id} · {record.type}</small></span></div></td>
+          <td>{caseProcedureLabel(record)}</td><td>{record.documents.length} / {record.materials.length} 份</td><td><span className={'status '+(state==='complete'?'green':state==='pending'?'blue':'amber')}>{label}</span></td>
+          <td>{count.pending>0?`${count.pending} 项`:state==='intake'?'待入卷':state==='pending'?'待核验':'—'}</td>
+          <td><div className="actions prototype-case-actions"><Button className="light case-resume" icon="arrow" disabled={busy} onClick={()=>onOpen(record.id,undefined,true)}>{state==='complete'?'报告':'继续'}</Button></div></td>
+        </tr>)}{!shown.length&&<tr><td className="empty" colSpan={6}>{cases.length?'没有找到匹配的案件。':'暂无案件，可新建案件开始办理。'}</td></tr>}</tbody></table></div></section>
+      <p className="footer-note">案件原件及核验回执保存在本机，办理进度可随时恢复。</p>
+    </main>
+    <BatchIntakeDialog open={modal} create example={example} onSubmit={onCreate} onClose={()=>setModal(false)}/>
     {pointsWarning!=null&&<PointsBalanceWarning balance={pointsWarning} onClose={onDismissPointsWarning}/>}</div>;
 }

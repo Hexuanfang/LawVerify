@@ -15,6 +15,7 @@ class Verification:
         self.model = model
         self.retrieval = retrieval
         self.clock = clock
+        self.payment_proofs = {}
 
     def verify(self, value):
         return _Run(self, value).execute()

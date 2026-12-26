@@ -234,11 +234,12 @@ class DocumentRagTests(unittest.TestCase):
     def test_parallel_rerank_preserves_exact_batch_scores(self):
         from doclingrag.neural import Reranker, MODEL_DIR
 
-        pairs = [(f"交易记录{i}号", f"项目{i}付款金额为{i * 10}元。") for i in range(256)]
+        pairs = [(f"交易记录{i}号", f"项目{i}付款金额为{i * 10}元。") for i in range(200)]
         serial, parallel = dict.fromkeys(pairs), dict.fromkeys(pairs)
         model = Reranker(MODEL_DIR / "rerank", threads=2, batch_workers=2)
         score_pairs(model, serial)
-        score_pairs(model, parallel, parallel=True)
+        with patch("doclingrag.neural.Reranker", side_effect=AssertionError("重复初始化排序会话")):
+            score_pairs(model, parallel, parallel=True)
         self.assertEqual(serial, parallel)
 
     def test_rerank_resumes_completed_batches_with_exact_inputs(self):

@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from desktop_backend.files import RequestError
@@ -30,6 +31,155 @@ class HistoryTests(unittest.TestCase):
     def save(self, revision, snapshot):
         return self.workspace.handle({"op": "saveDocumentProjection", "caseId": "case-1", "revision": revision, "snapshot": snapshot})
 
+    def test_export_blocks_stale_or_incomplete_guard_and_serializes_publication(self):
+        from desktop_backend.review_history import publish
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "run-1", self.receipt(), self.dependency(), {})
+        snapshot = self.case | {"harnessReceipts": {"doc-1": {"historyRunId": "run-1"}}}
+        self.save(1, snapshot)
+        request = {"name": "报告.docx", "file": "word-1.bin",
+                   "guard": {"caseId": "case-1", "revision": 2, "reviews": {"run-1": []}}}
+        (self.workspace.staging / request["file"]).write_bytes(b"PK\x03\x04fixture")
+        for invalid in ({"name": "../报告.docx"}, {"file": "input-1.bin"},
+                        {"guard": request["guard"] | {"reviews": {}}},
+                        {"guard": request["guard"] | {"reviews": {"run-1": [{"decision_id": "stale"}]}}}):
+            with self.assertRaises(RequestError):
+                self.history.publish_word(request | invalid, downloads)
+        self.assertFalse(list(downloads.iterdir()))
+        original = self.history.publish_word(request, downloads)
+        self.assertEqual(Path(original).read_bytes(), b"PK\x03\x04fixture")
+        started, release, competing = Event(), Event(), Event()
+
+        def paused_publish(path, data):
+            started.set()
+            self.assertTrue(release.wait(5))
+            publish(path, data)
+
+        def change():
+            competing.set()
+            return self.save(2, snapshot | {"name": "updated"})
+
+        with patch("desktop_backend.review_history.publish", side_effect=paused_publish):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                exporting = pool.submit(self.history.publish_word, request, downloads)
+                try:
+                    self.assertTrue(started.wait(5))
+                    modifying = pool.submit(change)
+                    self.assertTrue(competing.wait(5))
+                    self.assertFalse(modifying.done())
+                finally:
+                    release.set()
+                self.assertEqual(Path(exporting.result()).name, "报告 (1).docx")
+                self.assertEqual(modifying.result(), 3)
+        with self.assertRaisesRegex(RequestError, "案卷在导出期间已更新"):
+            self.history.publish_word(request, downloads)
+        self.assertEqual(len(list(downloads.iterdir())), 2)
+        legacy = self.case | {"harnessReceipts": {"doc-1": {"document": {"sha256": self.sha}}}}
+        self.save(3, legacy)
+        legacy_request = request | {"guard": {"caseId": "case-1", "revision": 4, "reviews": {}}}
+        self.assertEqual(Path(self.history.publish_word(legacy_request, downloads)).name, "报告 (2).docx")
+
+    def test_review_and_export_require_registered_original_bytes(self):
+        source = self.workspace.staging / "input-2.bin"
+        source.write_bytes(b"material")
+        material = self.workspace.handle({"op": "storeWorkspaceBlob", "caseId": "case-1", "file": source.name})
+        snapshot = self.case | {"materials": [{"id": "material-1", "file": {"hash": material, "name": "source.docx"}}]}
+        self.save(1, snapshot)
+        self.history.save("case-1", "doc-1", 2, "run-1", self.receipt(2), self.dependency(),
+                          {"material-1": {"sha256": material, "document_version": "1"}})
+        self.save(2, snapshot | {"harnessReceipts": {"doc-1": {"historyRunId": "run-1"}}})
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        request = {"name": "报告.docx", "file": "word-1.bin",
+                   "guard": {"caseId": "case-1", "revision": 3, "reviews": {"run-1": []}}}
+        (self.workspace.staging / request["file"]).write_bytes(b"PK\x03\x04fixture")
+        decision = {"checkId": "payment", "decision": "CONFIRMED", "reviewer": "测试", "reason": "核对原件"}
+        for value in (material, self.sha):
+            path = self.workspace.root / "blobs" / value
+            original = path.read_bytes()
+            for content in (None, b"corrupt"):
+                with self.subTest(value=value, content=content):
+                    if content is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(content)
+                    self.assertEqual(self.history.read("case-1", "run-1")["status"], "COMPLETE")
+                    with self.assertRaisesRegex(RequestError, "原件缺失或损坏"):
+                        self.history.append_decision("case-1", "run-1", decision)
+                    with self.assertRaisesRegex(RequestError, "原件缺失或损坏"):
+                        self.history.publish_word(request, downloads)
+                    self.assertFalse(list(downloads.iterdir()))
+                    self.assertFalse(self.history.decisions("case-1", "run-1"))
+            path.write_bytes(original)
+        self.assertTrue(Path(self.history.publish_word(request, downloads)).is_file())
+
+    def test_native_export_and_check_reject_stale_inputs_even_with_current_revision(self):
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        (self.workspace.staging / "word-1.bin").write_bytes(b"PK\x03\x04fixture")
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "run-1", self.receipt(), self.dependency(), {})
+        current = self.case | {"harnessReceipts": {"doc-1": {"historyRunId": "run-1"}}}
+        self.save(1, current)
+        changed = current | {"materials": [current["materials"][0] | {"evidenceScope": "exclude"}]}
+        self.save(2, changed)
+        request = {"name": "报告.docx", "file": "word-1.bin",
+                   "guard": {"caseId": "case-1", "revision": 3, "reviews": {"run-1": []}}}
+        with self.assertRaises(RequestError):
+            self.history.publish_word(request, downloads)
+        self.assertFalse(list(downloads.iterdir()))
+        with self.workspace.lock():
+            with self.assertRaises(RequestError):
+                self.history.append_decision("case-1", "run-1", {"checkId": "payment", "decision": "CONFIRMED",
+                                                                 "reviewer": "复核人", "reason": "已读材料"})
+            self.assertEqual(self.history.read("case-1", "run-1")["status"], "COMPLETE")
+        self.save(3, current | {"name": "另一个案卷名称"})
+        request["guard"]["revision"] = 4
+        self.assertTrue(Path(self.history.publish_word(request, downloads)).is_file())
+
+    def test_saved_case_budget_applies_to_online_jobs_and_rejects_unsafe_changes(self):
+        from desktop_backend.task_audit import execute
+        from desktop_backend.task_cost import BudgetError, paid_request
+        from uuid import uuid4
+
+        request = {"caseId": "case-1", "review": {"allowOnline": True}}
+        job = {"run_id": "budget", "identity": {"kind": "preparation"}, "cancelled": Event()}
+        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
+            self.assertEqual(self.save(1, {**self.case, "maxPoints": 0}), 2)
+            with self.assertRaises(RequestError):
+                self.save(2, self.case)
+            with self.assertRaises(RequestError):
+                self.save(2, {**self.case, "maxPoints": 1})
+
+            def send(request, job):
+                with paid_request("evidence_summary", str(uuid4())):
+                    self.fail("Zero points must block dispatch")
+
+            with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
+                execute(self.workspace, request, job, "compatibility", send)
+            self.assertEqual(job["audit"].replay()["budget"]["maxPoints"], 0)
+            self.assertEqual(job["audit"].replay()["budget"]["reservedPoints"], 0)
+
+    def test_reject_budget_before_saving_if_history_has_unpriced_requests(self):
+        from desktop_backend.task_audit import execute
+        from desktop_backend.task_cost import paid_request
+        from uuid import uuid4
+
+        request = {"caseId": "case-1", "review": {"allowOnline": True}}
+        job = {"run_id": "old", "identity": {"kind": "preparation"}, "cancelled": Event()}
+
+        def send(request, job):
+            with paid_request("evidence_summary", str(uuid4())):
+                return {}
+
+        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
+            execute(self.workspace, request, job, "candidate", send)
+            with self.assertRaisesRegex(RequestError, "未核价"):
+                self.save(1, {**self.case, "maxPoints": 10})
+            self.assertEqual(self.workspace.latest("case-1")["revision"], 1)
+
     def receipt(self, revision=1):
         scope = {"case_id": "case-1", "snapshot_id": f"app-{revision}", "index_generation": "generation"}
         return {"document": {"sha256": self.sha}, "snapshot": {"case_id": "case-1", "snapshot_id": scope["snapshot_id"],
@@ -42,6 +192,45 @@ class HistoryTests(unittest.TestCase):
 
     def dependency(self):
         return {"schema_version": 1, "fragments": {"b1": {"eligible": True}}, "profile_sha256": "profile", "runtime_sha256": "runtime"}
+
+    def test_audit_projection_and_uncovered_units_block_publication(self):
+        receipt = self.receipt()
+        receipt["coverage"] = {"status": "COMPLETE"}
+        receipt["recheck"] = {"tasks": [], "uncovered": [{"unit_id": "b2", "status": "UNPROCESSED"}]}
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "run-1", receipt, self.dependency(), {})
+        record = self.history.read("case-1", "run-1")
+        cached = {"historyRunId": "run-1", "recheck": receipt["recheck"]}
+        snapshot = self.case | {"harnessReceipts": {"doc-1": cached}}
+        for altered in ({"historyRunId": "run-1"}, cached | {"recheck": {"tasks": [], "uncovered": []}}):
+            with self.assertRaisesRegex(RequestError, "已变化"):
+                self.history.current_review(record, snapshot | {"harnessReceipts": {"doc-1": altered}},
+                                            require_projection=True)
+        self.history.current_review(record, snapshot, require_projection=True)
+        with self.assertRaisesRegex(RequestError, "未覆盖原文"):
+            self.history.require_export_approval(record, cached, [])
+
+    def test_field_decision_requires_current_complete_coverage_and_explicit_reason(self):
+        receipt = self.receipt()
+        receipt["coverage"] = {"status": "COMPLETE"}
+        receipt["claim_review"] = {"status": "PARTIAL", "checks": [], "diagnostics": [
+            {"kind": "MISSING_FIELD", "field": "主体信息", "field_id": "missing-1"},
+            {"kind": "DECOMPOSITION_UNRESOLVED", "field_id": "gap-1"}]}
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "run-1", receipt, self.dependency(), {})
+        self.save(1, self.case | {"harnessReceipts": {"doc-1": {
+            "historyRunId": "run-1", "claimReview": receipt["claim_review"]}}})
+        decision = {"targetType": "FIELD", "checkId": "missing-1", "decision": "NOT_APPLICABLE",
+                    "reviewer": "合成验收", "reason": "仅核验单笔付款"}
+        with self.workspace.lock():
+            for invalid in ({"reason": " "}, {"checkId": "gap-1"}, {"decision": "CONFIRMED"}):
+                with self.assertRaises(RequestError):
+                    self.history.append_decision("case-1", "run-1", decision | invalid)
+            saved = self.history.append_decision("case-1", "run-1", decision)
+            self.assertEqual(saved["run_id"], "run-1")
+        self.save(2, self.case)
+        with self.workspace.lock(), self.assertRaises(RequestError):
+            self.history.append_decision("case-1", "run-1", decision)
 
     def test_p2_manual_edit_blocks_legacy_and_stale_claim_approval(self):
         old = self.receipt()
@@ -99,6 +288,27 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaises(RequestError):
                 self.history.list("case-1")
 
+    def test_history_respects_material_version_and_withdrawn_evidence_scope(self):
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "run-1", self.receipt(), self.dependency(),
+                              {"material-1": {"sha256": self.sha, "document_version": "1"}})
+        (self.workspace.staging / "input-2.bin").write_bytes(b"replacement")
+        replacement = self.workspace.handle({"op": "storeWorkspaceBlob", "file": "input-2.bin", "caseId": "case-1"})
+        revision = 1
+        for change in ({"evidenceScope": "exclude"}, {"evidenceExcludedPages": [1]},
+                       {"parseRevision": 2}, {"file": {"hash": replacement, "name": "source.docx"}}):
+            with self.subTest(change=change):
+                snapshot = self.case | {"materials": [self.case["materials"][0] | change]}
+                revision = self.save(revision, snapshot)
+                with self.workspace.lock():
+                    self.assertEqual(self.history.list("case-1")[0]["run_id"], "run-1")
+                    with self.assertRaises(RequestError):
+                        self.history.read("case-1", "run-1")
+                    self.assertIsNone(self.history.select("case-1", "doc-1", revision))
+        revision = self.save(revision, self.case)
+        with self.workspace.lock():
+            self.assertEqual(self.history.select("case-1", "doc-1", revision)["run_id"], "run-1")
+
     def test_d7_claim_review_requires_current_run_binding_and_supported_result(self):
         receipt = self.receipt()
         binding = "a" * 64
@@ -123,6 +333,26 @@ class HistoryTests(unittest.TestCase):
         with self.workspace.lock():
             with self.assertRaises(RequestError):
                 self.history.append_decision("case-1","run-claim",decision)
+
+    def test_opposite_reviewers_keep_history_until_their_latest_opinions_agree(self):
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "run-1", self.receipt(), self.dependency(), {})
+            payload = {"checkId": "payment", "decision": "CONFIRMED", "reviewer": "甲", "reason": "已查原件"}
+            one = self.history.append_decision("case-1", "run-1", payload)
+            two = self.history.append_decision("case-1", "run-1", payload | {
+                "reviewer": "乙", "decision": "NEEDS_REVIEW", "reason": "需核对金额"})
+        reviews = Reviews(self.workspace)
+        self.addCleanup(reviews.close)
+        request = {"op": "getEvidenceReview", "caseId": "case-1", "review": {"runId": "run-1"}}
+        result = reviews.handle(request)
+        self.assertEqual(result["decisions"], [one, two])
+        self.assertEqual(result["decisionConflicts"], [{"targetType": "CHECK", "checkId": "payment",
+                                                        "decisionIds": [one["decision_id"], two["decision_id"]]}])
+        with self.workspace.lock():
+            self.history.append_decision("case-1", "run-1", payload | {"reviewer": "乙", "reason": "复核金额一致"})
+        result = reviews.handle(request)
+        self.assertEqual(len(result["decisions"]), 3)
+        self.assertEqual(result["decisionConflicts"], [])
 
     def test_reused_claim_inherits_only_verified_current_history_decision(self):
         binding = "a"*64
@@ -153,6 +383,10 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(inherited[0]["inheritedFrom"]["decisionId"],decision["decision_id"])
             self.assertEqual(inherited[0]["run_id"],"new-reuse")
             self.assertEqual(self.history.decisions("case-1","new-reuse"),inherited)
+            self.history.append_decision("case-1", "old-reuse", {"targetType": "CLAIM", "checkId": "payment",
+                "claimBinding": binding, "decision": "NEEDS_REVIEW", "reviewer": "另一律师", "reason": "原件待核"})
+            self.history.save("case-1", "doc-1", 3, "conflict", new, self.dependency(), {})
+            self.assertEqual(self.history.inherit_claim_decisions("case-1", "doc-1", "conflict", current, new), [])
             affected = {**new,"reuse":{**new["reuse"],"claimSelection":{"affected_check_ids":["payment"]}}}
             self.assertEqual(self.history.inherit_claim_decisions("case-1","doc-1","new-reuse",current,affected),[])
             changed = new | {"claim_review":new["claim_review"] | {"checks":[claim | {"source_results":[{"changed":True}]}]}}
@@ -195,7 +429,7 @@ class HistoryTests(unittest.TestCase):
             (folder / "review" / "review-dependencies.json").write_text(json.dumps(self.dependency()), encoding="utf-8")
             return json.dumps(self.receipt()).encode("utf-8")
 
-        def restore(_workspace, _request, folder, _cancelled):
+        def restore(_workspace, _request, folder, _cancelled, *, audit=None):
             associated = folder / "review" / "associated"
             associated.mkdir(parents=True)
             (associated / "connections.json").write_text(json.dumps({"blocks": [{}] * 59}), encoding="utf-8")
@@ -203,7 +437,9 @@ class HistoryTests(unittest.TestCase):
 
         with patch("desktop_backend.review.preparation.restore", side_effect=restore), \
                 patch("desktop_backend.review.python_module", side_effect=process):
-            first = reviews.run(request, run_id("run-first"))
+            first_job = run_id("run-first")
+            first = reviews.run(request, first_job)
+            self.assertEqual(first_job["progress"].read(0)["phase"], {"stage": "history_save", "done": 1, "total": 1})
             second = reviews.run(request, run_id("run-second"))
             self.assertEqual(first["history_run_id"], "run-first")
             self.assertEqual(second["history_run_id"], "run-second")
@@ -211,6 +447,10 @@ class HistoryTests(unittest.TestCase):
             full = request | {"review": request["review"] | {"forceFull": True}}
             reviews.run(full, run_id("run-full"))
             self.assertFalse(received_prior[-1])
+            with patch.object(reviews.history, "save", side_effect=OSError("interrupted")):
+                interrupted = reviews.run(full, run_id("run-interrupted"))
+                self.assertFalse(interrupted["summary"]["complete"])
+                self.assertNotIn("history_run_id", interrupted)
 
         def late(python, cwd, module, command, folder, *args, **options):
             self.assertEqual(command, "finish")
@@ -238,6 +478,23 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(self.history.select("case-1", "doc-1", 2)["run_id"], "run-complete")
             self.assertEqual(self.history.select("case-1", "doc-1", 2, include_partial=True)["run_id"], "run-partial")
 
+    def test_earlier_payment_history_must_still_be_authorized_and_match_current_source(self):
+        source = {"document_id": "material-1", "sha256": self.sha, "document_version": "1"}
+        manifest = {"documents": [source]}
+        dependencies = self.dependency() | {"fragments": {"b1": {"eligible": True, "payment_claim": "payment"}}}
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "older", self.receipt(), dependencies, {"material-1": source})
+        self.save(1, self.case)
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 2, "current", self.receipt(2), dependencies, {"material-1": source})
+            current = self.history.read("case-1", "current")
+            self.assertEqual(self.history.earlier_payment_review(current, manifest)["run_id"], "older")
+            self.assertIsNone(self.history.earlier_payment_review(current, {"documents": []}))
+            self.assertIsNone(self.history.earlier_payment_review(current, {"documents": [source | {"document_version": "2"}]}))
+        self.save(2, self.case | {"materials": [self.case["materials"][0] | {"evidenceScope": "exclude"}]})
+        with self.workspace.lock():
+            self.assertIsNone(self.history.earlier_payment_review(current, manifest))
+
     def test_p1_c04_corrupt_history_is_explicit(self):
         with self.workspace.lock():
             self.history.save("case-1", "doc-1", 1, "run-1", self.receipt(), self.dependency(), {})
@@ -248,6 +505,182 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RequestError, "损坏"):
                 self.history.read("case-1", "run-1")
             self.assertEqual(self.history.list("case-1")[0]["status"], "INVALID")
+
+    def test_duplicate_submission_and_full_incremental_competition(self):
+        reviews = Reviews(self.workspace)
+        self.addCleanup(reviews.close)
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+        request = {"op": "startEvidenceReview", "caseId": "case-1", "revision": 1,
+                   "review": {"documentId": "doc-1", "hash": self.sha, "stage": "first_instance",
+                              "forceFull": True, "maxPoints": 4}}
+
+        def run(request, job):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return {"summary": {"complete": True}}
+
+        with patch.object(reviews, "run", side_effect=run) as action, \
+                patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
+            with ThreadPoolExecutor(8) as pool:
+                started = list(pool.map(lambda _: reviews.handle(request), range(8)))
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(len({row["jobId"] for row in started}), 1)
+            self.assertEqual(len({row["identity"]["runId"] for row in started}), 1)
+            other = Reviews(Workspace(self.workspace.root, self.workspace.staging))
+            self.addCleanup(other.close)
+            with patch.object(other, "run") as competing:
+                separate = other.handle(request | {"review": request["review"] | {"forceFull": False}})
+                with self.assertRaisesRegex(RequestError, "同一案卷"):
+                    other.jobs[separate["jobId"]]["future"].result(timeout=5)
+                competing.assert_not_called()
+            for change in ({"forceFull": False}, {"allowOnline": True}, {"maxPoints": 6}):
+                with self.assertRaisesRegex(RequestError, "同一案卷"):
+                    reviews.handle(request | {"review": request["review"] | change})
+            with self.assertRaisesRegex(RequestError, "同一案卷"):
+                reviews.handle(request | {"revision": 2})
+            job_id = started[0]["jobId"]
+            with self.assertRaisesRegex(RequestError, "版本不符"):
+                reviews.handle({"op": "cancelEvidenceReview", "caseId": "other", "review": {"jobId": job_id}})
+            self.assertFalse(reviews.jobs[job_id]["cancelled"].is_set())
+            reviews.handle({"op": "cancelEvidenceReview", "review": {"jobId": job_id}})
+            with self.assertRaisesRegex(RequestError, "取消中"):
+                reviews.handle(request)
+            release.set()
+            reviews.jobs[job_id]["future"].result(timeout=5)
+            action.assert_called_once()
+            audit = reviews.handle({"op": "getEvidenceTaskAudit", "caseId": "case-1",
+                                    "review": {"runId": started[0]["identity"]["runId"]}})
+            self.assertEqual(audit["runEvents"], ["running", "cancelled"])
+
+    def test_restart_audit_read_distinguishes_live_interrupted_and_published_work(self):
+        from desktop_backend.task_audit import TaskAudit
+
+        reviews = Reviews(self.workspace)
+        self.addCleanup(reviews.close)
+        path = self.workspace.root / "cases" / "case-1" / "task-audit-v1.sqlite"
+        for run_id, expected in (("saved", "interrupted"), ("registered", "completed"),
+                                 ("damaged", "interrupted"), ("unfinished", "interrupted")):
+            with self.subTest(run=run_id):
+                audit = TaskAudit(path, run_id, "candidate")
+                request = {"op": "getEvidenceTaskAudit", "caseId": "case-1", "review": {"runId": run_id}}
+                state_request = request | {"review": {"runId": run_id, "stateOnly": True}}
+                with self.workspace.task_lock("case-1"):
+                    audit.start("case")
+                    flow = audit.flow()
+                    flow.checkpoint("D7.publish", "result", "completed")
+                    self.history.save("case-1", "doc-1", 1, run_id, self.receipt() | {"history_run_id": run_id},
+                                      self.dependency(), {})
+                    if run_id != "saved":
+                        flow.checkpoint("D7.history", run_id, "completed", previous=audit.published("D7.publish"))
+                    if run_id == "damaged":
+                        (self.history.folder("case-1") / "damaged.json").write_text("{}", encoding="utf8")
+                    if run_id == "unfinished":
+                        flow.checkpoint("F7.prepare", "pending", "started")
+                    self.assertEqual(reviews.handle(request)["runEvents"], ["running"])
+                    self.assertEqual(reviews.handle(state_request), {"runId": run_id, "state": "running"})
+                self.assertEqual(reviews.handle(state_request), {"runId": run_id, "state": expected})
+                result = reviews.handle(request)
+                self.assertEqual(result["runEvents"], ["running", expected])
+                self.assertEqual(reviews.handle(request), result)
+                self.assertEqual(reviews.handle(request | {"review": {"runId": run_id, "stateOnly": False}}), result)
+                with self.assertRaisesRegex(RequestError, "任务审计读取参数无效"):
+                    reviews.handle(request | {"review": {"runId": run_id, "stateOnly": "true"}})
+
+    def test_unregistered_history_is_readable_but_not_eligible_for_reuse_or_decisions(self):
+        from desktop_backend.task_audit import TaskAudit
+
+        path = self.workspace.root / "cases" / "case-1" / "task-audit-v1.sqlite"
+        source = {"document_id": "material-1", "sha256": self.sha, "document_version": "1"}
+        deps = self.dependency() | {"fragments": {"b1": {"eligible": True, "payment_claim": "payment"}}}
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "legacy", self.receipt(), deps, {"material-1": source})
+            audit = TaskAudit(path, "orphan", "candidate")
+            audit.start("case")
+            audit.flow().checkpoint("D7.publish", "result", "completed")
+            self.history.save("case-1", "doc-1", 1, "orphan", self.receipt() | {"history_run_id": "orphan"},
+                              deps, {"material-1": source})
+            with self.workspace.task_lock("case-1"):
+                audit.recover_abandoned(self.history)
+            self.assertEqual(audit.replay()["state"], "interrupted")
+            self.assertEqual(self.history.read("case-1", "orphan")["status"], "COMPLETE")
+            self.assertEqual(self.history.select("case-1", "doc-1", 1, include_partial=True)["run_id"], "legacy")
+            with self.assertRaisesRegex(RequestError, "未完成发布"):
+                self.history.append_decision("case-1", "orphan", {"checkId": "payment", "decision": "CONFIRMED",
+                                                                  "reviewer": "甲", "reason": "核对原文"})
+        self.save(1, self.case)
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 2, "current", self.receipt(2), deps, {"material-1": source})
+            current = self.history.read("case-1", "current")
+            selected = self.history.earlier_payment_review(current, {"documents": [source]})
+            self.assertEqual(selected["run_id"], "legacy")
+
+    def test_restart_closes_abandoned_dispatch_without_repeating_external_request(self):
+        from desktop_backend.task_audit import TaskAudit
+        from desktop_backend.task_cost import paid_request
+        from document_review.task_flow import bind
+        from uuid import uuid4
+
+        audit = TaskAudit(self.workspace.root / "cases" / "case-1" / "task-audit-v1.sqlite", "old", "candidate")
+        audit.start("case", max_points=4, account="a" * 64)
+        request_id = str(uuid4())
+        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64), \
+                patch("desktop_backend.task_cost.quote", return_value=2):
+            with bind(audit.flow()):
+                dispatch = paid_request("document_parse", request_id)
+                dispatch.__enter__()
+            reviews = Reviews(self.workspace)
+            self.addCleanup(reviews.close)
+            request = {"op": "startEvidenceReview", "caseId": "case-1", "revision": 1,
+                       "review": {"documentId": "doc-1", "hash": self.sha, "stage": "first_instance"}}
+            def run(request, job):
+                with paid_request("document_parse", str(uuid4())):
+                    self.fail("abandoned dispatch was repeated")
+            with patch.object(reviews, "run", side_effect=run):
+                job_id = reviews.handle(request)["jobId"]
+                with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+                    reviews.jobs[job_id]["future"].result(timeout=5)
+            dispatch.__exit__(None, None, None)
+            record = audit.replay()
+            self.assertEqual(record["state"], "interrupted")
+            self.assertEqual(record["budget"]["unknownRequests"], [request_id])
+            self.assertEqual(record["budget"]["reservedPoints"], 2)
+
+    def test_interrupted_history_publication_can_be_retried_without_duplicate_record(self):
+        args = ("case-1", "doc-1", 1, "first", self.receipt(), self.dependency(), {})
+        with patch("desktop_backend.files.os.fsync", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.history.save(*args)
+        folder = self.history.folder("case-1")
+        self.assertEqual(list(folder.iterdir()), [])
+        with patch("desktop_backend.files.sync_directory", side_effect=OSError("lost acknowledgement")):
+            with self.assertRaises(OSError):
+                self.history.save(*args)
+        restarted = ReviewHistory(Workspace(self.workspace.root, self.workspace.staging))
+        self.assertEqual(restarted.save(*args), "first")
+        self.assertEqual(len(restarted.list("case-1", "doc-1")), 1)
+        with self.assertRaises(RequestError):
+            restarted.save(*args[:4], self.receipt(2), *args[5:])
+
+    def test_task_read_rejects_wrong_case_and_revoked_snapshot_even_for_legacy_polling(self):
+        reviews = Reviews(self.workspace)
+        self.addCleanup(reviews.close)
+        request = {"op": "startEvidenceReview", "caseId": "case-1", "revision": 1,
+                   "review": {"documentId": "doc-1", "hash": self.sha, "stage": "first_instance"}}
+        with patch.object(reviews, "run", return_value={"summary": {"complete": True}}):
+            job = reviews.handle(request)["jobId"]
+            reviews.jobs[job]["future"].result(timeout=5)
+        poll = {"op": "readEvidenceReview", "review": {"jobId": job, "after": 0}}
+        for mismatch in ({"caseId": "other"}, {"revision": 2}, {"revision": True}):
+            with self.assertRaisesRegex(RequestError, "版本不符"):
+                reviews.handle(poll | mismatch)
+        self.assertTrue(reviews.handle(poll)["done"])
+        changed = self.case | {"materials": [self.case["materials"][0] | {"evidenceScope": "exclude"}]}
+        self.save(1, changed)
+        with self.assertRaisesRegex(RequestError, "案卷已更新"):
+            reviews.handle(poll)
+        with self.assertRaisesRegex(RequestError, "已失效"):
+            reviews.handle(poll | {"caseId": "case-1", "revision": 1})
 
     def test_p1_c03_repeated_completed_jobs_do_not_consume_active_slots(self):
         reviews = Reviews(self.workspace)

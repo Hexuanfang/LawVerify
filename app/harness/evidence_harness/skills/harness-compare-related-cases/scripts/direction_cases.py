@@ -10,6 +10,7 @@ from evidence_harness.legal.legal_mcp import PKULAW_CASE_REVISION, unresolved
 from evidence_harness.legal.legal_references import CASE_NUMBER, EGRESS_DENIED, SOURCE_FAILURES
 from evidence_harness.core.service_contracts import fields
 from evidence_harness.verification.verified_facts import verified_fact
+from evidence_harness.runtime.skill_runtime import invoke_skill
 
 
 CODE = "INVALID_DIRECTION_CASE_PROFILE"
@@ -89,7 +90,7 @@ def search_issue_cases(context, issue_id, run, applicable, scheduled, *, locally
     for direction in DIRECTIONS:
         if direction in queries:
             try:
-                searches[direction] = scheduled.query("search_cases", queries[direction])
+                searches[direction] = scheduled.query("search_cases", queries[direction], issue_id=issue_id)
             except HarnessError as error:
                 searches[direction] = error
     reports = {direction: direction_search(searches.get(direction), private_numbers, detail_hints)
@@ -121,7 +122,7 @@ def geographic_match(plan, record):
     return "OTHER" if record.get("region") and plan.get("region") else "UNCONFIRMED"
 
 
-def schedule_candidate(plan, number, annotation, facts, scheduled, detail_hints):
+def schedule_candidate(plan, issue_id, number, annotation, facts, scheduled, detail_hints):
     court = get_text(annotation["court"], CODE, 256)
     version = get_text(annotation["version"], CODE, 160)
     kind = get_text(annotation["kind"], CODE, 40)
@@ -138,7 +139,7 @@ def schedule_candidate(plan, number, annotation, facts, scheduled, detail_hints)
     else:
         operation = ("case", *args)
     return partial(candidate_review, plan, number, court, version, kind, annotation, facts,
-                   scheduled.query(*operation))
+                   scheduled.query(*operation, issue_id=issue_id))
 
 
 def candidate_review(plan, number, court, version, kind, annotation, facts, source_task):
@@ -163,6 +164,8 @@ def candidate_review(plan, number, court, version, kind, annotation, facts, sour
     excerpt = get_text(annotation["decision_quote"], CODE, 4000)
     if text.count(excerpt) != 1:
         return report | {"status": "CASE_REASONING_QUOTE_UNVERIFIED"}, None
+    start = text.index(excerpt)
+    invoke_skill("F9", "quote", text, {"spans": [{"start": start, "end": start + len(excerpt), "quote": excerpt}]})
     candidate = fields(annotation, CODE, ("court", "version", "kind", "direction", "legal_question",
                                          "decision_quote", "facts"),
                        ("limitations", "region", "level", "guiding_status"))
@@ -212,7 +215,7 @@ def finish_comparison(context, plan, issue_id, facts, scheduled, result, detail_
             continue
         used[direction] += 1
         try:
-            task = schedule_candidate(plan, number, annotation, facts, scheduled, detail_hints)
+            task = schedule_candidate(plan, issue_id, number, annotation, facts, scheduled, detail_hints)
         except HarnessError as error:
             pending.append((check | {"status": error.code}, None))
         else:

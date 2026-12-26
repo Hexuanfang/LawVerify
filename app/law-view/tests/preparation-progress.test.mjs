@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {preparationProgressGroups} from '../src/lib/preparation-progress.js';
+import {preparationFailure} from '../src/lib/task-ledger.js';
 
 test('all planned stages are shown and groups settle from actual phase transitions',()=>{
   const stage=(stage,done=0,total=0)=>({stage,done,total});
@@ -34,4 +35,33 @@ test('material pages and material counts can be active together; stopped and reu
   const cached=preparationProgressGroups(null,{reused:true,indexOnly:true});
   assert.deepEqual(cached.map(group=>group.id),['index','save']);
   assert.ok(cached.every(group=>group.state==='reused'));
+});
+
+test('preparation failure keeps the original error after the active ref is cleared',()=>{
+  const active={current:true};
+  const failure=preparationFailure(active.current,new Error('本机文书关联任务异常退出（退出码 2）。'));
+  const apply=value=>({...value,...failure.preparation});
+  active.current=false; // React may apply the queued update after the finally block.
+  assert.deepEqual(failure.task,{state:'failed',message:'本机文书关联任务异常退出（退出码 2）。'});
+  assert.deepEqual(apply({state:'running',cancellable:true}),{
+    state:'error',error:failure.task.message,cancellable:false
+  });
+  const paused=preparationFailure(active.current,new Error('当前任务已取消。'));
+  assert.equal(paused.task.state,'paused');
+  assert.equal(paused.preparation.state,'paused');
+  assert.match(paused.preparation.error,/已保存/);
+});
+
+test('failed preparation progress remains distinct from a user pause',()=>{
+  const reused={stage:'index_reused',done:1,total:1};
+  const screening={stage:'paragraph_screening',done:1,total:8};
+  const snapshot={phase:screening,phases:[reused,screening]};
+  const failed=preparationProgressGroups(snapshot,{failed:true});
+  assert.equal(failed[0].state,'done');
+  assert.equal(failed[1].state,'failed');
+  assert.equal(failed[1].steps.find(step=>step.stage==='paragraph_screening').state,'failed');
+  assert.equal(preparationProgressGroups(snapshot,{stopped:true})[1].state,'stopped');
+  const earlyFailure=preparationProgressGroups({phase:reused,phases:[reused]},{failed:true});
+  assert.equal(earlyFailure[0].state,'done');
+  assert.ok(earlyFailure.every(group=>group.state!=='stopped'));
 });

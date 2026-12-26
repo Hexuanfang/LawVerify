@@ -1,4 +1,5 @@
 import { closed } from './review.js';
+import { sourceCoverageReady } from './harness.js';
 
 export function reportGateTarget(record,rows,claimRows,index,native){
   const docTarget=(row,stage)=>row?{documentId:row.document.id,stage}:null;
@@ -8,9 +9,18 @@ export function reportGateTarget(record,rows,claimRows,index,native){
   });
   if(index===0||invalid)return docTarget(invalid||rows[0],4);
   if(index===1){
-    const row=rows.find(({document})=>{const receipt=record.harnessReceipts?.[document.id];return receipt?.claimReview&&receipt.coverage?.status!=='COMPLETE';})||rows[0];
+    const row=rows.find(({document})=>!sourceCoverageReady(record.harnessReceipts?.[document.id]))||rows[0];
     if(!row)return null;
     const receipt=record.harnessReceipts?.[row.document.id],items=row.items||[];
+    const gaps=receipt?.recheck?.uncovered;
+    if(Array.isArray(gaps)&&gaps.length){
+      const fragments=gaps[0]?.fragment_ids;
+      if(Array.isArray(fragments)&&fragments.length===1){
+        const anchored=items.filter(item=>item.fragmentId===fragments[0]);
+        if(anchored.length===1)return {documentId:row.document.id,stage:5,itemId:anchored[0].id,claimId:''};
+      }
+      return docTarget(row,3);
+    }
     for(const diagnostic of receipt?.claimReview?.diagnostics||[]){
       const claim=receipt.claimReview.checks?.find(value=>value.check_id===diagnostic.check_id);
       const quotes=(diagnostic.anchor_refs||[]).filter(anchor=>!anchor.origin||anchor.origin==='WORKING_DOCUMENT').map(anchor=>anchor.quote?.trim()).filter(Boolean);

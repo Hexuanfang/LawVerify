@@ -18,8 +18,8 @@ from .workspace import Workspace
 
 
 STORAGE_OPERATIONS = {"listWorkspaceCases", "loadWorkspaceCase", "saveDocumentProjection", "deleteWorkspaceCase",
-                      "storeWorkspaceBlob", "stageWorkspaceBlob"}
-REVIEW_OPERATIONS = {"startEvidenceReview", "startEvidencePreparation", "getEvidencePreparation", "readEvidenceReview", "cancelEvidenceReview", "listEvidenceReviews",
+                      "storeWorkspaceBlob", "stageWorkspaceBlob", "loadClaimApprovalDraft", "saveClaimApprovalDraft"}
+REVIEW_OPERATIONS = {"reconcileEvidenceTaskCharge", "getEvidenceTaskAudit", "startEvidenceReview", "startEvidencePreparation", "getEvidencePreparation", "readEvidenceReview", "cancelEvidenceReview", "listEvidenceReviews",
                      "getEvidenceReview", "appendEvidenceReviewDecision", "getClaimDecompositionPage", "previewClaimEdit", "commitClaimEdit"}
 LEGAL_OPERATIONS = {"startLegalSearch", "startLegalDetail", "readLegalJob", "cancelLegalJob"}
 
@@ -43,13 +43,13 @@ def listen(stream, messages, cancelled):
         messages.put(None)
 
 
-def serve(staging, *, root=None):
+def serve(staging, *, root=None, downloads=None):
     messages = Queue(maxsize=1)
     cancelled = Event()
     directory(staging)
     workspace = Workspace(root, staging) if root else None
     reviews = Reviews(workspace) if workspace else None
-    legal = Legal() if workspace else None
+    legal = Legal(workspace) if workspace else None
     parser = MaterialParser() if not workspace else None
     Thread(target=listen, args=(sys.stdin.buffer, messages, cancelled), daemon=True).start()
     serial = 0
@@ -68,6 +68,10 @@ def serve(staging, *, root=None):
                         require_models()
                     result = process_material(staging, request, request_id, cancelled,
                                               lambda done, total, phase: write({"pageProgress": [done, total, phase]}), parser=parser)
+                elif op == "publishCheckedWord":
+                    if downloads is None:
+                        raise RequestError("无法定位下载目录。")
+                    result = reviews.history.publish_word(request, downloads)
                 elif op in STORAGE_OPERATIONS:
                     result = workspace.handle(request)
                 elif op in REVIEW_OPERATIONS:
@@ -75,7 +79,9 @@ def serve(staging, *, root=None):
                         require_models()
                     result = reviews.handle(request)
                 elif op in LEGAL_OPERATIONS:
-                    result = legal.handle(op, request.get("legal", {}))
+                    keys = ("caseId", "revision", "documentId")
+                    binding = tuple(request.get(key) for key in keys) if any(key in request for key in keys) else None
+                    result = legal.handle(op, request.get("legal", {}), binding=binding)
                 else:
                     raise RequestError("无效的工作区请求。")
                 response = {"result": result}
@@ -107,6 +113,7 @@ def main():
     workspace = commands.add_parser("workspace")
     workspace.add_argument("root", type=Path)
     workspace.add_argument("staging", type=Path)
+    workspace.add_argument("--downloads", type=Path)
     materials = commands.add_parser("materials")
     materials.add_argument("staging", type=Path)
     args = parser.parse_args()
@@ -119,7 +126,7 @@ def main():
         elif args.mode == "check-release":
             write(latest_release_version(args.platform, args.arch))
         elif args.mode == "workspace":
-            serve(args.staging, root=args.root)
+            serve(args.staging, root=args.root, downloads=args.downloads)
         else:
             serve(args.staging)
     except RequestError as error:

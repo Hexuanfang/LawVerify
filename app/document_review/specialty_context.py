@@ -458,6 +458,11 @@ class SpecialtyCompiler:
             statuses.append(status)
             if item.get("requested") is not True:
                 continue
+            categories = self.profile.get("review_categories", ("facts", "amounts", "legal"))
+            category = ("amounts" if kind in CALCULATIONS or kind in {"arbitration_period", "arbitration_objection"}
+                        else "legal" if kind in {"rule_applicability", "structured_argument", "case_comparison"} else "facts")
+            if category not in categories:
+                continue
             if obj(self.selected.get("caseDetails")).get("documentPurpose") in {"historical", "opponent"}:
                 status.update(state="NEEDS_APPROVAL", reason="当前文书仅作专项对照")
                 continue

@@ -23,7 +23,7 @@ const phases={staging:'准备案卷',index_materials:'材料建库',index_materi
   decomposition_repair_1:'补充核对（第 1 轮）',decomposition_repair_2:'补充核对（第 2 轮）',
   paragraph_screening:'筛选可核验段落',recall_candidates:'逐段查找相关证据',rerank_pairs:'重排候选证据',
   rank_features:'核对候选证据相关性',semantic_support:'核对证据支持情况',association:'生成文书关联',
-  index_reused:'复用已保存的材料索引',prepared:'核验准备结果已保存',load_prepared:'读取已保存的核验信息',harness_start:'启动智能深度核验',verification:'逐段核验'};
+  index_reused:'复用已保存的材料索引',prepared:'核验准备结果已保存',load_prepared:'读取已保存的核验信息',harness_start:'启动智能深度核验',verification:'逐段核验',history_save:'保存核验回执'};
 const units={index_materials:'份材料',index_material_pages:'页',index_vectors:'个证据片段',index_projection_vectors:'个原文片段',paragraph_screening:'段',
   decomposition_extract:'批',decomposition_review:'批',decomposition_repair_1:'批',decomposition_repair_2:'批',
   recall_candidates:'段',rerank_pairs:'对候选',rank_features:'段',semantic_support:'段'};
@@ -34,7 +34,7 @@ const details={staging:'整理本轮文件与版本清单',index_materials:'解�
   paragraph_screening:'识别需要核验的原文段落',recall_candidates:'按原文检索相关证据',rerank_pairs:'按相关性调整候选顺序',
   rank_features:'计算检索与原文匹配特征',semantic_support:'评估候选证据的语义支持',association:'整理文书、候选证据与定位关系',
   index_reused:'读取已有材料索引',prepared:'保存本轮材料索引与文书关联结果',load_prepared:'读取当前版本的核验准备结果',
-  harness_start:'初始化核验服务',verification:'核验待检查的文书片段'};
+  harness_start:'初始化核验服务',verification:'核验待检查的文书片段',history_save:'核对案卷版本并保存核验记录'};
 export function preparationPhaseName(stage){return phases[stage]||'准备案卷';}
 export function preparationPhaseAmount(row){
   if(!row||!(row.total>0)||(row.total===1&&!units[row.stage]))return null;
@@ -70,8 +70,8 @@ export function ProgressStep({name,state,amount,detail}){
   </div>;
 }
 
-export function PreparationPhaseProgress({snapshot,stopped=false,finished=false,reused=false,indexOnly=false}){
-  const groups=preparationProgressGroups(snapshot,{stopped,finished,reused,indexOnly});
+export function PreparationPhaseProgress({snapshot,stopped=false,failed=false,finished=false,reused=false,indexOnly=false}){
+  const groups=preparationProgressGroups(snapshot,{stopped,failed,finished,reused,indexOnly});
   return <div className="preparation-phases" aria-label="准备阶段输出">{groups.map(group=>{
     const settled=group.steps.filter(step=>finishedStates.has(step.state)).length;
     return <ProgressGroup key={group.id} title={group.title} state={group.state} count={`${settled} / ${group.steps.length} 步`}>

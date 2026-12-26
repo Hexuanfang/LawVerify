@@ -15,7 +15,7 @@ def main(index, ready):
     if os.name == "nt":
         import_module("numpy")
 
-    with create_server(Path(index), os.environ["LOCAL_SEARCH_TOKEN"], 0) as server:
+    with create_server(Path(index), os.environ["LOCAL_SEARCH_TOKEN"], 0, preload=True) as server:
         ready = Path(ready)
         pending = ready.with_suffix(".tmp")
         pending.write_text(str(server.server_port), encoding="ascii")
@@ -25,7 +25,7 @@ def main(index, ready):
             server.shutdown()
 
         Thread(target=shutdown_on_parent_exit, daemon=True).start()
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.05)
 
 
 if __name__ == "__main__":

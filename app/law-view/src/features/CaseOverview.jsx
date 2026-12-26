@@ -1,48 +1,75 @@
+import { hasUsableMaterial } from '../lib/material-scope.js';
+import { taskOverview } from '../lib/audit-tasks.js';
 import { useState } from 'react';
 import { Button, FileBadge, Icon } from '../components/ui.jsx';
 import { BatchIntakeDialog } from './BatchIntake.jsx';
-import { caseDocuments, documentWorkAction } from '../lib/case-documents.js';
-import { downloadFile, loadFile } from '../lib/files.js';
-import { countReviewFindings, reviewFindings } from '../lib/review-findings.js';
+import { caseDocuments, documentWorkAction, workingDocumentLabel } from '../lib/case-documents.js';
+import { pendingEditReview } from '../lib/claim-adjustment.js';
+import { pendingSupplementTasks, supplementStates, supplementTaskState } from '../lib/supplement-tasks.js';
 import './review-findings.css';
 
-const filters=[['all','全部文书'],['machine','待核验'],['review','待律师复核'],['complete','复核完成'],['reference','专项对照']];
-
-export function CaseOverview({record,native,busy,notice,preparation,run,requestCount=0,onDocument,onMaterials,onReport,onRequests,onImport}) {
-  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[intake,setIntake]=useState(false),[message,setMessage]=useState('');
+export function CaseOverview({record,native,busy,notice,preparation,run,restoredRun,requestCount=0,preferredDocumentId,onDocument,onMaterials,onReport,onRequests,onImport,onPrepareMaterials}) {
+  const [intake,setIntake]=useState(false),[message,setMessage]=useState('');
   const rows=caseDocuments(record,native),targets=rows.filter(row=>row.state!=='reference');
   const count=state=>rows.filter(row=>row.state===state).length;
-  const riskCounts=countReviewFindings(reviewFindings(record,targets));
-  const shown=rows.filter(row=>(filter==='all'||row.state===filter)&&`${row.document.title} ${row.document.name}`.toLowerCase().includes(query.trim().toLowerCase()));
-  const next=targets.find(row=>row.state==='machine')||targets.find(row=>row.state==='review');
+  const pendingChanges=targets.map(row=>row.document).filter(doc=>pendingEditReview(record,doc)||
+    pendingSupplementTasks(record,doc).some(task=>supplementTaskState(record,task)==='recheck'));
+  const {audit,rows:tasks,legacy:legacyRequests,missing}=taskOverview(record);
+  const conflicts=audit.filter(row=>row.action==='REVIEW_CONFLICT');
+  const requests=[
+    ...audit.filter(row=>row.action!=='SUPPLEMENT').map(row=>({id:row.id,title:row.title,status:row.label})),
+    ...tasks.filter(row=>row.state!=='done').map(({task,state})=>({id:task.id,title:task.requirement,status:supplementStates[state]})),
+    ...missing.map(row=>({id:row.id,title:row.title,status:'待补证'})),
+    ...legacyRequests.map(item=>({id:item.id,title:item.reason||item.title,status:'待补证'}))
+  ];
+  const next=targets.find(row=>row.document.id===preferredDocumentId&&row.state!=='complete')||targets.find(row=>row.state!=='complete');
   const complete=count('complete');
-  const parsedMaterials=record.materials.filter(row=>row.status==='ready'||(!row.status&&Boolean(row.parsedText||row.pages?.some(page=>page?.length)))).length;
+  const inventory=preparation?.caseId===record.id&&preparation.state==='ready'
+    ?preparation.results?.[0]?.result?.materialInventory:null;
+  const parsedMaterials=record.materials.filter(row=>hasUsableMaterial(row)||row.status==='ready'&&row.parseRevision>0).length;
+  const quality={indexed:'已建索引',partial:'已建索引 · 待补录',excluded:'已排除',missing:'暂无可检索原文'};
 
   async function add(_data,batch,updateProgress){
     const result=await onImport(batch,updateProgress);
-    setMessage(result.message);setFilter('all');setQuery('');
+    setMessage(result.message);
     return result;
   }
-  async function download(document){
-    try{downloadFile(await loadFile(document),document.name);}
-    catch(issue){setMessage(issue.message||String(issue));}
-  }
   return <div className="case-overview-screen">
-    <main className="case-overview-content case-workbench-content">
-      <header className="case-overview-heading"><div><h1>案件工作台</h1><p>按当前文书和材料状态继续办理。</p></div><div className="top-actions"><Button icon="clipboard" disabled={busy||!targets.length} onClick={onReport}>核验报告</Button><Button primary icon="upload" disabled={busy} onClick={()=>setIntake(true)}>批量入卷</Button></div></header>
-      <div className="workbench-metrics" aria-label="案件办理进度"><span><b>{targets.length}</b> 份待核文书</span><span><b>{complete}</b> 份复核完成</span><span><b>{record.materials.length}</b> 份材料</span><span><b>{requestCount}</b> 项补证待办</span></div>
-      <section className="case-document-directory" aria-label="文书管理"><div className="case-document-heading"><div><h2>案卷文书 <small>{rows.length} 份</small></h2>{!rows.length&&<p className="muted">可批量导入待核文书及材料。</p>}</div>{next&&<span className="workflow-tag">建议继续办理</span>}</div>
-        {(message||notice)&&<p role="status" className="case-directory-notice">{message||notice.message}</p>}
-        {!!rows.length&&<><div className="case-document-controls"><div className="case-filters" role="group" aria-label="文书状态筛选">{filters.map(([value,label])=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}<strong>{value==='all'?rows.length:count(value)}</strong></button>)}</div><label className="search-box"><Icon name="search"/><input aria-label="搜索文书" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索文书名称"/></label></div>
-          <div className="case-document-table"><div className="case-document-columns"><span>文件及工作稿</span><span>核验状态</span><span>独立主张</span><span>律师复核</span><span>下一步</span></div>{shown.map(row=>{
-            const {document,counts,claims,confirmed,stale,diagnostics,state}=row;
-            const action=documentWorkAction(record,row,{native,preparation,run}),recommended=next?.document.id===document.id;
-            return <article key={document.id} className={`case-document-row${recommended?' workbench-recommended':''}`}><div className="case-document-name"><FileBadge name={document.name} kind={document.kind}/><span><b title={document.title}>{document.title||document.name}</b><small>{document.name&&document.name!==document.title?document.name+' · ':''}{document.reviewContext?.documentType||document.documentType||'待识别'}{document.workingFileId||document.workingFile?' · 工作稿':''}</small></span></div><span className={'document-state '+state}><i/>{action.label}</span><span className="case-doc-claims">{stale?(claims?'待更新':'—'):claims?`${confirmed} / ${claims} 项`:'—'}{!stale&&diagnostics>0&&<small className="warn">{diagnostics} 处待核范围</small>}</span><span className="case-doc-metric">{stale||!counts.total?'—':<><small>{counts.done}/{counts.total} 项</small><progress max={counts.total} value={counts.done} aria-label="本份文书复核进度"/></>}</span><div className="case-doc-actions"><Button primary={recommended} disabled={busy} onClick={()=>onDocument(document.id)}>{action.button}</Button><button type="button" className="icon-btn" disabled={busy} title="下载原件" aria-label={`下载 ${document.name} 原件`} onClick={()=>download(document)}><Icon name="download"/></button></div></article>;
-          })}</div></>}
-        {!shown.length&&<div className="case-document-empty"><Icon name={rows.length?'search':'file'} size={32}/><h3>{rows.length?'未找到匹配文书':'还没有待核文书'}</h3><p>{rows.length?'调整搜索词或文书状态筛选。':'通过上方批量入卷添加材料或待核 DOCX 文书。'}</p></div>}
+    <main className="page case-overview">
+      <header className="heading"><div><h1>案件工作台</h1><p>跟踪各文书的当前版本、核验进度和补证事项。</p></div><div className="actions"><Button className="light" icon="book" disabled={busy||!targets.length} onClick={onReport}>查看核验报告</Button><Button primary icon="upload" disabled={busy} onClick={()=>setIntake(true)}>批量入卷</Button></div></header>
+      {(rows.length>0||record.materials.length>0)&&<div className="library-summary workbench-summary" aria-label="案件办理进度"><span><b>{targets.length}</b> 份待核文书</span><span><b>{complete}</b> 份复核完成</span><span><b>{record.materials.length}</b> 份材料</span><span><b>{requestCount}</b> 项补证待办</span></div>}
+      <section className="panel workbench-docs" aria-label="文书管理"><header className="panel-head between"><div><h2>待核文书 <small>{rows.length} 份</small></h2><p>根据各文书当前状态继续对应办理事项。</p></div>{next?<span className="status blue">建议继续办理</span>:rows.length>0&&complete===targets.length?<span className="status green">全部复核完成</span>:null}</header>
+        {(message||notice)&&<p role="status" className="notice">{message||notice.message}</p>}
+        {rows.length>0?<div className="table-wrap workbench-table"><table><thead><tr><th>文件及工作稿</th><th>核验状态</th><th>批准进度</th><th>律师复核</th><th>下一步</th></tr></thead><tbody>{rows.map(row=>{
+          const {document,counts,claims,stale,diagnostics,state}=row;
+          const approvals=Object.values(document.reviewContext?.claimApproval||{}),approved=approvals.filter(row=>['approved','confirmed'].includes(row.decision)).length;
+          const action=documentWorkAction(record,row,{native,preparation,run:run?.documentId===document.id?run:restoredRun?.(document)}),recommended=next?.document.id===document.id;
+          const versionLabel=workingDocumentLabel(document).split(' · ').at(-1);
+          return <tr key={document.id} className={recommended?'workbench-next':''}><td className="workbench-file"><div className="file"><FileBadge name={document.name} kind={document.kind}/><span><b className="file-name" title={document.title}>{document.name||document.title}</b><small>{versionLabel==='工作稿'?'当前工作稿':`工作稿 ${versionLabel}`} · {state==='reference'?'专项对照文书':'待核文书'}</small></span></div></td><td data-label="核验状态"><div className="doc-state-stack"><span className={'status '+(state==='complete'?'green':state==='reference'?'purple':'blue')}>{action.label}</span>{recommended&&<small className="recommend-next">建议继续</small>}</div></td><td data-label="批准进度">{stale?(claims?'待更新':'—'):approvals.length?approved+'/'+approvals.length:'—'}{!stale&&diagnostics>0&&<small className="warn"> · {diagnostics} 处待核范围</small>}</td><td data-label="律师复核">{stale||!counts.total?'待更新':counts.done+'/'+counts.total}</td><td className="workbench-action"><div className="actions"><Button className={recommended?'':'light'} primary={recommended} icon="right" disabled={busy} onClick={()=>onDocument(document.id)}>{action.button}</Button></div></td></tr>;
+        })}</tbody></table></div>:<div className="empty"><Icon name="file" size={28}/><h3>暂无待核文书</h3><p>通过上方批量入卷添加 DOCX 待核文书、证据及对照材料。</p></div>}
       </section>
-      <div className="workbench-panels"><section className="workbench-panel"><div className="between"><div><h2>证据材料</h2><p className="muted">{record.materials.length} 份材料 · {record.materials.filter(row=>row.requiresManualInput||row.unparsedRegions?.length).length} 份待补录</p></div><Button icon="file" disabled={busy} onClick={onMaterials}>整理材料</Button></div><div className="material-progress-summary">{record.materials.length>0&&<progress aria-label="材料解析进度" value={parsedMaterials} max={record.materials.length}/>}<p className="muted">{record.materials.length?`${parsedMaterials} / ${record.materials.length} 份已有解析结果`:'尚未入卷证据材料。'}</p></div></section>
-      <section className="workbench-panel"><div className="between"><div><h2>补证与待重核</h2><p className="muted">{requestCount} 项补证待办</p></div>{rows.length>0&&<Button icon="clipboard" disabled={busy} onClick={onRequests}>查看待办</Button>}</div>{targets.some(row=>row.items.length)?<div className="workbench-risks">{[['conflict','证据冲突'],['missing','缺少必要依据'],['legal','法源待核'],['incomplete','核验未完成']].map(([key,label])=><span key={key}>{label} <b>{riskCounts[key]}</b> 项</span>)}</div>:<p className="muted">当前暂无核验结果。</p>}</section></div>
+      {native&&!rows.length&&record.materials.length>0&&!inventory&&<section className="panel">
+        <header className="panel-head between"><h2>材料清单与事实线索</h2>
+          <Button disabled={busy} onClick={onPrepareMaterials}>{preparation?.state==='running'?'正在建立本地索引…':'准备材料索引'}</Button>
+        </header>
+      </section>}
+      {!rows.length&&inventory?.length>0&&<section className="panel">
+        <header className="panel-head"><h2>材料清单与事实线索</h2></header>
+        <div className="pad">{inventory.map(item=>{
+          const material=record.materials.find(row=>row.id===item.materialId);
+          if(!material||material.file?.hash!==item.sha256)return null;
+          return <div key={item.materialId} className="list-row"><div>
+            <b>{material.title||material.name||material.file?.name||'未命名材料'}</b>
+            <p>{quality[item.quality]} · {item.fragments} 个片段</p>
+            {item.paymentFacts?<><p>识别到 {item.paymentFacts.count} 条付款记录，待核对原件</p>
+              {item.paymentFacts.examples.map(fact=><div key={fact.fragmentId+'-'+fact.span[0]}>
+                <small>{fact.position}</small><p>{fact.text}</p>
+              </div>)}</>:item.lead&&<><small>{item.lead.position}</small><p>{item.lead.text}</p></>}
+          </div></div>;
+        })}</div>
+      </section>}
+      {(rows.length>0||record.materials.length>0)&&<><div className="gap"/><div className="cols equal workbench-cards"><section className="panel"><header className="panel-head between"><div><h2>证据材料</h2><p>{record.materials.filter(row=>row.evidenceScope!=='exclude').length} 份已纳入 · {record.materials.filter(row=>row.requiresManualInput||row.unparsedRegions?.length).length} 份待补录</p></div><Button className="link" icon="right" disabled={busy} onClick={onMaterials}>整理材料</Button></header><div className="pad">{record.materials.length>0&&<progress className="prototype-native-progress" aria-label="材料解析进度" value={parsedMaterials} max={record.materials.length}/>}<p className="muted">{record.materials.length?parsedMaterials+' / '+record.materials.length+' 份已有解析结果。':'暂无证据材料，请从批量入卷添加。'}</p></div></section>
+      <section className="panel"><header className="panel-head between"><div><h2>补证与待重核</h2><p>{conflicts.length>0&&<>{conflicts.length} 项反证 · </>}{requestCount} 项补证待办 · {pendingChanges.length} 份待确认重核</p></div>{(audit.length>0||requests.length>0||pendingChanges.length>0)&&<Button className="link" icon="right" disabled={busy} onClick={onRequests}>查看待办</Button>}</header><div className="pad">{pendingChanges.slice(0,2).map(doc=><div className="list-row" key={doc.id}><span>{doc.name||doc.title} · 待确认重核</span><span className="status amber">待确认</span></div>)}{requests.slice(0,Math.max(0,2-pendingChanges.length)).map(request=><div className="list-row" key={request.id}><span>{request.title}</span><span className="status amber">{request.status}</span></div>)}{!pendingChanges.length&&!requests.length&&<p className="muted">当前没有待补证或待重核事项。</p>}</div></section></div></>}
     </main>
     <BatchIntakeDialog open={intake} record={record} onSubmit={add} onClose={()=>setIntake(false)}/>
   </div>;

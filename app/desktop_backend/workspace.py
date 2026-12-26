@@ -5,24 +5,30 @@ import stat
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 
 from .files import MAX_FILE, MAX_MESSAGE, STAGED, RequestError, directory, encode, is_digest, is_id, publish, read_file, sync_directory
 
 
 @contextmanager
-def exclusive_lock(path):
+def exclusive_lock(path, *, blocking=True):
     if path.is_symlink() or path.is_junction():
         raise ValueError("invalid workspace lock")
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags, 0o600), "r+b", buffering=0) as stream:
-        if os.name == "nt":
-            from msvcrt import LK_LOCK, locking
+        try:
+            if os.name == "nt":
+                from msvcrt import LK_LOCK, LK_NBLCK, locking
 
-            locking(stream.fileno(), LK_LOCK, 1)
-        else:
-            from fcntl import LOCK_EX, flock
+                locking(stream.fileno(), LK_LOCK if blocking else LK_NBLCK, 1)
+            else:
+                from fcntl import LOCK_EX, LOCK_NB, flock
 
-            flock(stream.fileno(), LOCK_EX)
+                flock(stream.fileno(), LOCK_EX if blocking else LOCK_EX | LOCK_NB)
+        except OSError as error:
+            if blocking:
+                raise
+            raise RequestError("同一案卷已有任务正在运行，请等待结束后再提交。") from error
         yield
 
 
@@ -49,17 +55,29 @@ class Workspace:
         root.parent.mkdir(parents=True, exist_ok=True)
         self.root = directory(root, create=True)
         self.staging = directory(Path(staging))
+        self._workspace_lock = Lock()
         for name in ("cases", "blobs", "trash", "deleted"):
             directory(root / name, create=True)
 
+    @contextmanager
     def lock(self):
-        return exclusive_lock(self.root / ".workspace-lock")
+        # Windows 的阻塞文件锁按秒重试。同一实例的线程先在进程内等待，
+        # 取得文件锁后才进入临界区，其他进程仍通过同一文件互斥。
+        with self._workspace_lock, exclusive_lock(self.root / ".workspace-lock"):
+            yield
+
+    def task_lock(self, case_id):
+        if not is_id(case_id):
+            raise RequestError("案卷标识无效。")
+        # 独立于可归档的案卷目录，进程异常退出时由操作系统释放。
+        return exclusive_lock(self.root / (".task-" + case_id.lower() + ".lock"), blocking=False)
 
     def cases(self, folder="cases"):
         return sorted(path.name for path in directory(self.root / folder).iterdir()
                       if is_id(path.name) and stat.S_ISDIR(path.lstat().st_mode) and not path.is_junction())
 
-    def versions(self, folder):
+    @staticmethod
+    def versions(folder):
         return sorted(version_of(file.name) for file in directory(folder).iterdir()
                       if version_of(file.name) and stat.S_ISREG(file.lstat().st_mode))
 
@@ -166,6 +184,11 @@ class Workspace:
                         or value.get("decision") not in {"approved", "deferred", "confirmed"}
                         for cid, value in context["claimApproval"].items())):
                     raise ValueError("invalid claim approval binding")
+                if "originalApproval" in context and (not isinstance(context["originalApproval"], dict) or any(
+                        not isinstance(cid, str) or not 0 < len(cid) <= 160 or not isinstance(value, dict) or not isinstance(value.get("binding"), str)
+                        or value.get("decision") not in {"approved", "deferred"}
+                        for cid, value in context["originalApproval"].items())):
+                    raise ValueError("invalid original approval binding")
             titles = document.get("claimTitles")
             if titles is not None and (not isinstance(titles, dict) or any(not is_id(cid) or not isinstance(value, dict)
                     or not is_digest(value.get("binding")) or not isinstance(value.get("title"), str)
@@ -192,6 +215,22 @@ class Workspace:
         if revision != expected:
             raise RequestError("VERSION_CONFLICT")
         self.validate_snapshot(case_id, snapshot)
+        cap = snapshot.get("maxPoints")
+        prior_cap = current["snapshot"].get("maxPoints") if current else None
+        if cap is not None and (type(cap) is not int or not 0 <= cap <= 2**31):
+            raise RequestError("案卷积分上限无效。")
+        if prior_cap is not None and prior_cap != cap:
+            raise RequestError("案卷积分上限已设定，不能修改或删除。")
+        if cap is not None and prior_cap is None:
+            # 仅在首次设置时检查历史。调用方已持有工作区锁，非阻塞获取同案锁。
+            from .task_audit import TaskAudit, _DB
+            from .task_cost import account_identity, validate_budget
+            with self.task_lock(case_id):
+                path = self.root / "cases" / case_id / _DB
+                if path.is_file():
+                    audit = TaskAudit(path, "budget-check", "candidate")
+                    with audit.connect() as db:
+                        validate_budget(db, cap, account_identity())
         previous_docs = {row["id"]: row for row in (current or {}).get("snapshot", {}).get("documents", [])}
         if not claim_edit and any(row.get("claimEdits") and key not in {doc["id"] for doc in snapshot["documents"]}
                                   for key, row in previous_docs.items()):
@@ -275,6 +314,43 @@ class Workspace:
         self.purge(case_id, unused)
         return True
 
+    def approval_draft(self, case_id, current, request):
+        document_id = request.get("documentId")
+        if not is_id(document_id) or not current:
+            raise RequestError("当前主张批准文书不存在。")
+        document = next((row for row in current["snapshot"]["documents"] if row["id"] == document_id), None)
+        context = (document or {}).get("reviewContext") or {}
+        if context.get("confirmed") is not True or context.get("claimConfirmationPending") is not True:
+            raise RequestError("当前文书没有待保存的主张批准。")
+        working_file = document.get("workingFile") or document.get("file") or {}
+        expected = [case_id, document_id, working_file.get("hash"), context.get("sourceKey"), context.get("confirmedAt") or context]
+
+        def matches(draft):
+            try:
+                identity = json.loads(draft["identity"])
+                return isinstance(identity, list) and len(identity) == 6 and identity[:5] == expected
+            except (KeyError, ValueError, TypeError):
+                return False
+
+        case = directory(self.root / "cases" / case_id)
+        path = directory(case / "approval-drafts", create=True) / f"{document_id}.json"
+        if request["op"] == "loadClaimApprovalDraft":
+            try:
+                draft = json.loads(read_file(path, MAX_MESSAGE))
+            except FileNotFoundError:
+                return None
+            return draft if matches(draft) else None
+        draft = request.get("draft")
+        if not matches(draft) or not isinstance(draft.get("entries"), dict) or any(
+                not isinstance(key, str) or not 0 < len(key) <= 160 or not isinstance(entry, dict) or not isinstance(entry.get("binding"), str)
+                or entry.get("decision") not in {"approved", "deferred", "editing"} or not isinstance(entry.get("choice"), dict)
+                for key, entry in draft["entries"].items()):
+            raise RequestError("主张批准记录与当前方案不一致。")
+        from document_review.review import publish_receipt
+
+        publish_receipt(path, draft, replace_existing=True)
+        return True
+
     def handle(self, request):
         op, case_id = request["op"], request.get("caseId", "")
         if op == "loadWorkspaceCase":
@@ -303,4 +379,6 @@ class Workspace:
                 return self.save(case_id, revision, request["snapshot"], current)
             if op == "deleteWorkspaceCase":
                 return self.delete(case_id, revision, current)
+            if op in {"loadClaimApprovalDraft", "saveClaimApprovalDraft"}:
+                return self.approval_draft(case_id, current, request)
         raise ValueError("invalid workspace operation")

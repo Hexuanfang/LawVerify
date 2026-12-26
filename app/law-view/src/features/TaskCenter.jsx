@@ -1,18 +1,42 @@
-import { useState } from 'react';
-import { Button, Icon } from '../components/ui.jsx';
-import { taskStatusLabels } from '../lib/task-ledger.js';
-import { caseDocuments, caseProcedureLabel, documentStateLabels } from '../lib/case-documents.js';
-import { WorkflowSourceDrawer } from '../components/WorkflowSourceDrawer.jsx';
+import {useState} from 'react';
+import {evidenceTaskAudit,reconcileEvidenceTaskCharge} from '../lib/native.js';
+import {Button,Modal} from '../components/ui.jsx';
+import {taskStatusLabels} from '../lib/task-ledger.js';
 
-export function TaskCenter({tasks,cases,activeCase,busy,onClose,onResume,onPause,onOpenCase}){
-  const [selected,setSelected]=useState(activeCase),[filter,setFilter]=useState('active'),[preview,setPreview]=useState(null);
-  const record=cases.find(row=>row.id===selected);
-  const rows=Object.values(tasks).filter(row=>cases.some(record=>record.id===row.identity.caseId)&&(filter==='all'||(filter==='complete'?row.state==='complete':row.state!=='complete'))).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
-  return <section className="task-center" aria-label="任务中心">
-    <header className="task-center-heading"><div><h1>任务中心</h1><p className="muted">查看准备、智能核验与待确认重核的进度</p></div><Button icon="close" onClick={onClose}>返回工作台</Button></header>
-    <div className="task-center-layout"><main className="task-center-list"><div className="between"><h2>办理任务</h2><div className="claim-directory-filters" role="group" aria-label="任务筛选">{[['active','待办理'],['complete','已完成'],['all','全部']].map(([value,label])=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}</button>)}</div></div>
-      {rows.map(task=>{const identity=task.identity,owner=cases.find(row=>row.id===identity.caseId),doc=owner.documents.find(row=>row.id===identity.documentId),running=task.state==='running';return <article className="task-center-row" key={task.key}><div className="between"><b>{identity.kind==='preparation'?'材料及文书准备':task.state==='confirmation'?'定向重核确认':'智能核验'}</b><span className={task.state==='complete'?'ok':running?'muted':'warn'}>{taskStatusLabels[task.state]||task.state}</span></div><p>{owner.title} · {doc?.name||'材料索引'}</p>{running&&task.progress?.total>0&&<progress value={task.progress.done||0} max={task.progress.total}/>}<small className="muted">{task.message|| (task.state==='restoring'?'继续时检查任务身份及已保存检查点。':task.state==='complete'?'已保存本轮结果。':task.state==='confirmation'?'需确认当前影响范围后继续。':'可从已保存的准备或核验结果继续。')}</small><div className="top-actions"><button className="link" onClick={()=>setSelected(owner.id)}>查看案卷</button>{running&&identity.caseId===activeCase&&<Button onClick={()=>onPause(task)}>暂停</Button>}<Button primary disabled={busy&&!running} onClick={()=>onResume(task)}>{running?'返回进度':task.state==='complete'?'查看结果':task.state==='confirmation'?'确认范围':'继续任务'}</Button></div></article>;})}
-      {!rows.length&&<p className="empty">当前没有该状态的任务。</p>}</main><aside className="task-center-case"><h2>案件目录</h2><label className="field">选择案件<select aria-label="查看案件" value={selected||''} onChange={event=>{setSelected(event.target.value);setPreview(null);}}>{cases.map(row=><option key={row.id} value={row.id}>{row.title}</option>)}</select></label>{record&&<><h3>{record.title}</h3><p className="muted">{[record.number||caseProcedureLabel(record),`${record.documents.length} 份文书、${record.materials.length} 份材料`].filter(Boolean).join(' · ')}</p><h3>文书</h3>{caseDocuments(record,true).map(row=><div className="task-case-entry" key={row.document.id}><Icon name="file" size={15}/><button className="link" onClick={()=>setPreview({...row.document,file:row.document.workingFile||row.document.file})}>{row.document.name||row.document.title}</button><small>{documentStateLabels[row.state]}</small></div>)}{!record.documents.length&&<small className="muted">尚未入卷文书</small>}<h3>材料</h3>{record.materials.map(row=><div className="task-case-entry" key={row.id}><Icon name="file" size={15}/><button className="link" onClick={()=>setPreview(row)}>{row.name||row.title}</button><small>{row.status==='ready'?'已解析':'待整理'}</small></div>)}{!record.materials.length&&<small className="muted">尚未入卷材料</small>}<Button disabled={busy} onClick={()=>onOpenCase(record.id)}>打开案件工作台</Button>{busy&&<p className="muted">当前任务执行期间可查阅其他案卷及原件。暂停或完成后可进入其他案件办理。</p>}</>}</aside></div>
-    {preview&&<WorkflowSourceDrawer key={preview.id} material={preview} onClose={()=>setPreview(null)}/>}
-  </section>;
+export function TaskCenter({tasks,cases,busy,onClose,onResume}){
+  const [checking,setChecking]=useState(false);
+  const [feedback,setFeedback]=useState({});
+  async function checkCharges(task){
+    const {caseId,runId}=task.identity;
+    setChecking(true);
+    let settled=0;
+    try{
+      const audit=await evidenceTaskAudit(caseId,runId);
+      const pending=audit.budget?.unknownAttempts||[];
+      for(const attempt of pending){
+        await reconcileEvidenceTaskCharge(caseId,attempt.runId,attempt.requestId);
+        settled++;
+      }
+      setFeedback(previous=>({...previous,[task.key]:settled
+        ?'已核对 '+settled+' 笔请求。继续核验前请确认剩余预算。':'当前案卷没有待对账请求。'}));
+    }catch{
+      setFeedback(previous=>({...previous,[task.key]:'已核对 '+settled+' 笔。其余账务尚未确认，请稍后核对。'}));
+    }finally{setChecking(false);}
+  }
+  const rows=Object.values(tasks).filter(task=>task.state!=='complete'&&cases.some(row=>row.id===task.identity.caseId)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+  return <Modal open title="任务中心" className="prototype-task-modal" onClose={onClose}>
+    <div className="body">
+      {rows.map(task=>{
+        const owner=cases.find(row=>row.id===task.identity.caseId);
+        const document=owner.documents.find(row=>row.id===task.identity.documentId);
+        const progress=task.progress;
+        const canCheck=task.identity.allowOnline&&task.identity.runId&&['failed','partial','paused','restoring'].includes(task.state);
+        return <div className="list-row" key={task.key}><div><b>{owner.title} · {document?.name||'材料索引'}</b><p>{taskStatusLabels[task.state]||task.state}{progress?.total>0?` · 已保存 ${Math.round(100*(progress.done||0)/progress.total)}%`:''}</p>{task.message&&<small>{task.message}</small>}{feedback[task.key]&&<p role="status">{feedback[task.key]}</p>}</div>
+          {canCheck&&<Button disabled={busy||checking} onClick={()=>checkCharges(task)}>核对扣费</Button>}
+          <Button icon="arrow" disabled={checking||busy&&task.state!=='running'} onClick={()=>onResume(task)}>打开</Button></div>;
+      })}
+      {!rows.length&&<p className="muted">当前没有进行中、暂停或待确认重核的任务。</p>}
+    </div>
+    <footer><Button onClick={onClose}>取消</Button></footer>
+  </Modal>;
 }

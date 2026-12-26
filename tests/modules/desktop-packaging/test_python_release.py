@@ -14,6 +14,31 @@ VENDOR = Path("parsing/adapter/_glm_sdk")
 
 
 class PythonReleaseTests(unittest.TestCase):
+    def test_precompile_parsing_uses_staged_checked_hash_cache(self):
+        work = ROOT / ".work/app"
+        work.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work) as temporary:
+            source = Path(temporary) / "source"
+            target = Path(temporary) / "target"
+            package = source / "Lib/site-packages/pandas"
+            package.mkdir(parents=True)
+            (source / "python.exe").touch()
+            module = package / "__init__.py"
+            module.write_text("value = 1\n", encoding="utf8")
+            (package / "tests").mkdir()
+            (package / "tests/example.py").write_text("value = 2\n", encoding="utf8")
+            subprocess.run([sys.executable, "-I", "-B", str(RUNTIME_SCRIPT), str(source),
+                            str(target), "--precompile-parsing"], check=True)
+            staged = target / module.relative_to(source)
+            cache = Path(importlib.util.cache_from_source(str(staged)))
+            self.assertEqual(list(target.rglob("*.pyc")), [cache])
+            self.assertEqual(cache.read_bytes()[4:16], b"\x03\0\0\0" + importlib.util.source_hash(module.read_bytes()))
+            self.assertFalse(list(source.rglob("*.pyc")))
+            staged.write_text("value = 3\n", encoding="utf8")
+            subprocess.run([sys.executable, "-I", "-B", "-c",
+                            "import sys; sys.path.insert(0, sys.argv[1]); import pandas; assert pandas.value == 3",
+                            str(staged.parent.parent)], check=True)
+
     def test_runtime_stage_omits_retired_models_and_preserves_shared_packages(self):
         work = ROOT / ".work/app"
         work.mkdir(parents=True, exist_ok=True)
@@ -117,6 +142,19 @@ class PythonReleaseTests(unittest.TestCase):
                             "from desktop_backend.platform_tls import configure_bundled_ca; assert callable(configure_bundled_ca); "
                             "assert importlib.util.find_spec('document_review.desktop').origin.endswith('.pyc')",
                             str(target)], check=True)
+
+            # 完整版和轻量版均使用此字节码结构；检索解释器隔离启动时须能加载 HTTPS 适配器。
+            subprocess.run([sys.executable, "-I", "-B", "-c",
+                            "import os, sys; from pathlib import Path; sys.path.insert(0, os.getcwd()); "
+                            "os.environ.update(LAWVERIFY_DESKTOP_GATEWAY='1', "
+                            "LAWVERIFY_CLOUD_URL='https://lawverify.zhijing.fun', "
+                            "LAWVERIFY_CLOUD_TOKEN='packaging-regression-test'); "
+                            "from document_review.paragraph_marker import QwenParagraphMarker; "
+                            "marker = QwenParagraphMarker('', ''); "
+                            "from evidence_harness.adapters import http; "
+                            "assert marker.connection is http.PreSendHTTPSConnection; "
+                            "assert Path(http.__file__).resolve().is_relative_to(Path.cwd() / 'harness'); "
+                            "assert http.__file__.endswith('.pyc')"], cwd=target, check=True)
 
             # 重跑必须拒绝可能混有旧源码的发布目录。
             marker = target / "desktop_backend/__main__.py"

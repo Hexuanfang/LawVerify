@@ -1,6 +1,7 @@
 import { SuperDoc } from 'superdoc';
 import { loadFile, saveWorkingFile } from './files.js';
 import { dateLabel, referenceMark } from './review.js';
+import { businessLabel } from './harness.js';
 
 const user = { name:'LawVerify', email:'review@example.invalid' };
 export const editorOptions = { user, telemetry:{enabled:false}, ui:{toolbar:false,ruler:false,comments:false,loading:false,contextMenu:false} };
@@ -97,9 +98,15 @@ function conclusion(item) {
   if(item.dateChecks)parts.push(`付款到期日 ${dateLabel(item.dateChecks.due)}；损失起算日 ${dateLabel(item.dateChecks.loss)}`);
   if(item.linkedDate)parts.push('关联起算日 '+dateLabel(item.linkedDate));
   if(item.supplement)parts.push('补充依据 '+item.supplement.title+' · '+item.supplement.detail);
-  for(const ref of item.refs||[])parts.push(`${ref.title||'引用材料'} · ${ref.position||''} · 第 ${ref.page||1} 页 · ${referenceMark(item,ref)||'待核对'}`);
+  for(const ref of item.refs||[]){
+    const candidate=ref.source?.status==='CANDIDATE_ONLY';
+    const mark=referenceMark(item,ref);
+    const role=candidate?'检索候选':ref.source?.relation==='SUPPORT'?'支持依据':'引用材料';
+    const decision=mark||(candidate?'未单独标记':ref.source?.relation==='SUPPORT'?'系统支持':'待核对');
+    parts.push(`${role} · ${ref.title||'引用材料'} · ${ref.position||''} · 第 ${ref.page||1} 页 · ${decision}`);
+  }
   if(item.note)parts.push('核验备注 '+item.note);
-  if(item.harnessResult)parts.push('系统初核 '+item.harnessResult.conclusion?.status);
+  if(item.harnessResult)parts.push('系统初核 '+businessLabel(item.harnessResult.conclusion?.status));
   return parts.join('；');
 }
 
@@ -121,6 +128,9 @@ export async function exportReviewedWord(entry,items,format,coverage=[]) {
         if(result.success===false)throw new Error('无法写入核验批注。');
       }
     }else{
+      // 文末是表格时，直接插入 OOXML 会落在最后一个单元格内。先在正文末尾建立独立段落。
+      const boundary=await api.create.paragraph({at:{kind:'documentEnd'}});
+      if(!boundary.success)throw new Error('无法在正文末尾添加核验报告。');
       const receipt=await api.insert({type:'ooxml',value:report,namespaces:{w:'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}});
       if(receipt.success===false)throw new Error(receipt.failure?.message||'无法附加核验报告。');
     }

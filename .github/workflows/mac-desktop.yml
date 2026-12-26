@@ -3,7 +3,7 @@ name: Package Mac desktop 0.4.1
 on:
   push:
     branches:
-      - 'codex/release-0.4.1-macos-abed065'
+      - 'build/mac-desktop-0.4.1-harness-w436'
   workflow_dispatch:
 
 permissions:
@@ -51,12 +51,10 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
         working-directory: app/src-tauri
-      - uses: actions/download-artifact@v4
-        with:
-          name: exact-model-assets-0.4.1
-          path: .work/app/macos-release/model-assets
-          github-token: ${{ github.token }}
-          run-id: '51008043619'
+      - name: Fetch and verify exact retrieval assets
+        run: python3 scripts/desktop/fetch-macos-models.py .work/app/macos-release/model-assets
+      - name: Verify desktop source syntax
+        run: python3 -m compileall -q app/desktop_backend app/document_review app/harness/evidence_harness
       - name: Assemble and verify DMG
         shell: bash
         run: bash scripts/desktop/package-macos.sh ${{ matrix.arch }}

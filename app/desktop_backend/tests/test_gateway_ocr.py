@@ -12,6 +12,21 @@ from parsing.adapter.glm_ocr import Crop, GlmOcr
 
 
 class GatewayOCRTests(unittest.TestCase):
+    def test_preflight_rejection_does_not_create_an_unknown_ocr_receipt(self):
+        from desktop_backend.task_cost import BudgetError
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+                "LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_URL": "https://gateway.invalid"}), \
+                patch("desktop_backend.task_cost.paid_request", side_effect=BudgetError("CASE_BUDGET_EXCEEDED")), \
+                patch("parsing.adapter.glm_ocr.build_opener") as opener:
+            result = GlmOcr("account-token", Path(folder)).request_document(
+                Crop(1, (0., 0., 1., 1.), b"%PDF-synthetic", "application/pdf", 100, 200),
+                expected_pages=2, source_sha256="b" * 64, authorized=True)
+            self.assertEqual(result["status"], "not_sent")
+            self.assertIsNone(result["request_id"])
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            opener.assert_not_called()
+
     def test_full_document_uses_versioned_gateway_and_one_request_for_multiple_pages(self):
         calls = []
 

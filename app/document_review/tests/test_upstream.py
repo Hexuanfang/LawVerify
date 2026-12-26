@@ -35,7 +35,7 @@ class UpstreamTests(unittest.TestCase):
         document = {**self.document, "reviewContext": confirmed} if confirmed is not None else self.document
         return context_input(self.snapshot, document, self.manifest, "source-1", "first_instance")
 
-    def prepare_folder(self, name, upstream):
+    def prepare_folder(self, name, upstream, provisional=False):
         folder = self.root / name
         folder.mkdir()
         work = folder / "review"
@@ -55,9 +55,26 @@ class UpstreamTests(unittest.TestCase):
         scope, _ = source_catalog(index)
         put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
         put_json(folder / "upstream.json", upstream)
-        with patch("document_review.desktop.associate", side_effect=lambda *args, **kwargs: associate(*args, **(kwargs | {"models": {}}))):
-            prepare_document(folder, "first_instance", None)
+        policy = None
+        if provisional:
+            put_json(folder / "decomposition-input.json", {
+                **upstream["decompositionContext"], "defer_decomposition": True, "policy_mode": "online"})
+            policy = folder / "policy.toml"
+            policy.write_text("[case]\nallow_model_transfer = true\n", encoding="utf-8")
+        with patch("document_review.association.associate", side_effect=lambda *args, **kwargs: associate(*args, **(kwargs | {"models": {}}))):
+            prepare_document(folder, "first_instance", policy)
         return folder
+
+    def test_online_unconfirmed_plan_is_available_without_gateway(self):
+        with patch("desktop_backend.gateway.desktop_gateway", return_value=False), \
+                patch("document_review.paragraph_marker.QwenParagraphMarker", side_effect=AssertionError("未确认方案不应请求云端")):
+            folder = self.prepare_folder("provisional", self.upstream(), provisional=True)
+        associated = folder / "review/associated"
+        connections = get_json(associated / "connections.json")
+        candidates = get_json(associated / "upstream-candidates.json")
+        self.assertIsNone(connections["paragraph_selection"]["model"])
+        self.assertIn(PAYMENT, [row["text"] for row in connections["blocks"]])
+        self.assertTrue(candidates["caseDetailsCandidates"])
 
     def test_candidates_approved_profile_and_current_evidence_bind_through_desktop(self):
         folder = self.prepare_folder("draft", self.upstream())
@@ -96,6 +113,15 @@ class UpstreamTests(unittest.TestCase):
                              get_json(associated / "case.catalog.json"), online=True)
         self.assertEqual(online["legal_egress"]["external_case_numbers"], [OTHER])
         self.assertTrue(online["legal_egress"]["statutes"])
+        limited = approved | {"checkCategories": ["facts", "amounts"], "case": {"side": "待确认"}}
+        limited_profile = profile_for(self.upstream(limited), authority["snapshot"], candidates,
+                                      get_json(associated / "review-plan.json"),
+                                      get_json(associated / "case.catalog.json"), online=True)
+        self.assertEqual(limited_profile["review_categories"], ["facts", "amounts"])
+        self.assertEqual(limited_profile["case_context"]["case"]["side"], "待确认")
+        self.assertFalse(limited_profile["legal_egress"]["statutes"])
+        self.assertFalse(limited_profile["legal_egress"]["guiding_cases"])
+        self.assertEqual(limited_profile["legal_egress"]["external_case_numbers"], [])
         policy = online_review_policy(folder, profile=profile, allow_model=False)
         settings, bound, _, loaded, _, _ = prepare(folder / "review", policy, bind_desktop_policy=True)
         inventory = get_json(associated / "coverage-inventory.json")

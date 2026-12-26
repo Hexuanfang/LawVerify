@@ -57,7 +57,6 @@
 .chat-avatar-source:hover,.chat-parsed-region:hover { background: #deebff; }
 .chat-avatar-source[data-selected],.chat-parsed-region[data-selected] { outline: 2px solid var(--brand); outline-offset: 1px; }
 .chat-avatar-source:focus-visible,.chat-parsed-region:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.chat-preview-mode { white-space: nowrap; }
 @media (max-width: 720px) {
   .material-parsed.material-parsed-chat { flex: 0 0 440px; min-height: 440px; }
   .material-parsed-chat .parsed-tabs { height: 100%; }

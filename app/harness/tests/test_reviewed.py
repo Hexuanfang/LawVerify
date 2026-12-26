@@ -106,6 +106,36 @@ class ReviewedTests(unittest.TestCase):
             request, authority or self.authority,
         )
 
+    def test_debt_acknowledgment_does_not_prove_fraud(self):
+        text = "微信截图证明对方构成欺诈。"
+        source = self.make_evidence("chat", "钱我认，再宽限两个月。")
+        material = replace(self.authority.materials["loan"], document=source.document, kind="聊天记录")
+        authority = replace(self.authority, text=text, materials={**self.authority.materials, "chat": material})
+        catalog = self.settings.catalog
+        settings = replace(self.settings, catalog=replace(catalog,
+            by_path={**catalog.by_path, source.document.path: source.document}, initial={**catalog.initial, "chat": source}))
+        requirement = _Requirement("chat", "核对证明目的", ("聊天记录",), evidence_id="chat")
+        check = _Check("purpose", text, (_Anchor(0, len(text), text),), (requirement,))
+        model = Model(lambda _: ("FULL", [excerpt(source, "SUPPORT")]))
+        result = self.run_internal((check,), model, Retrieval(), initial=("chat",), authority=authority, settings=settings)
+        row, = result["checks"]
+        self.assertFalse(row["all_necessary_supported"])
+        assessed, = row["sources"]
+        self.assertEqual(assessed["verdict"], "INDETERMINATE")
+        ref, = assessed["references"]
+        self.assertEqual((ref["relation"], ref["quote"]), ("CONTEXT", source.text))
+        self.assertEqual(ref["purpose_check"]["code"], "A4")
+        self.assertEqual(ref["purpose_check"]["verdict"], "fail")
+        self.assertIn("证明目的", ref["purpose_check"]["advice"])
+        self.assertIn(ref["purpose_check"]["advice"], assessed["reason"])
+
+        # 事实核对不应继承另一项证明目的的越界判定。
+        factual = replace(check, statement="对方承认欠款。")
+        ordinary = self.run_internal((factual,), model, Retrieval(), initial=("chat",),
+                                     authority=authority, settings=settings)
+        ordinary_ref, = ordinary["checks"][0]["sources"][0]["references"]
+        self.assertNotIn("purpose_check", ordinary_ref)
+
     def test_agreement_evidence_does_not_support_delivery(self):
         def choose(claim):
             allowed = claim["allowed_evidence_ids"]
@@ -124,6 +154,16 @@ class ReviewedTests(unittest.TestCase):
         self.assertTrue(second["all_necessary_supported"])
         self.assertEqual([(r["evidence_id"], r["relation"]) for r in second["sources"][0]["references"]],
                          [("bank", "SUPPORT"), ("loan", "CONTEXT")])
+
+    def test_independent_semantic_scopes_isolate_payload_and_invalid_response(self):
+        model = Model(lambda _: ("FULL", [excerpt(self.loan, "SUPPORT")]))
+        checks = (self.check(self.agreement, quote=FIRST, check_id="agreement-check"),
+                  self.check(replace(self.payment, evidence_id="bank", document_id="bank", document_version="v1")))
+        first, second = self.run_internal(checks, model, Retrieval(), initial=("loan", "bank"))["checks"]
+        self.assertEqual([[item["evidence_id"] for item in payload["evidence"]] for _, payload in model.calls],
+                         [["loan"], ["bank"]])
+        self.assertTrue(first["all_necessary_supported"])
+        self.assertFalse(second["all_necessary_supported"])
 
     def test_known_material_is_used_without_fuzzy_search(self):
         req = replace(self.payment, evidence_id="bank", document_id="bank", document_version="v1")

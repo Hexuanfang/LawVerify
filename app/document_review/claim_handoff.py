@@ -7,16 +7,36 @@ from .decomposition_association import ordinary_allowed, ordinary_guard, ordinar
 PREVIEW_LIMIT = 200
 
 
+def original_scope_blocks(plan, anchors):
+    """人工只批准可逐字回查的工作稿范围，独立主张的复核状态仍由 D5 决定。"""
+    blocks = {row["block_id"]: row for row in plan["blocks"]}
+    if not isinstance(anchors, list) or not anchors:
+        return []
+    selected = []
+    for anchor in anchors:
+        try:
+            block = blocks[anchor["block_id"]]
+            start = anchor["start"] - block["snapshot_anchor"]["start"]
+            end = anchor["end"] - block["snapshot_anchor"]["start"]
+            raw = block["text"].encode("utf-16-le")
+            if (anchor["origin"] != "WORKING_DOCUMENT" or not block["in_scope"] or block["quality"] != "READABLE"
+                    or block["kind"] == "heading" or not 0 <= start < end <= len(raw) // 2
+                    or raw[start*2:end*2].decode("utf-16-le") != anchor["quote"] or not anchor["quote"].strip()):
+                return []
+            selected.append(block["block_id"])
+        except (KeyError, TypeError, UnicodeError, AttributeError):
+            return []
+    return list(dict.fromkeys(selected))
+
+
 def claim_binding(plan, check):
     identity = plan["input_identity"]
     keys = ("case_id", "document_id", "document_version", "index_generation", "materials", "material_restrictions",
             "procedure_sources", "stage", "track", "scope", "rule_version", "type_rule_version", "review_rule_version",
             "authority_rule_version", "legal_permissions", "attachments")
     requirements = [row for row in plan["source_requirements"] if row["check_id"] == check["check_id"]]
-    semantics = {key: check.get(key) for key in ("check_id", "element_type", "statement", "speaker", "polarity", "modality",
-                                                  "stance", "anchors", "fields", "group_ids")}
-    if check.get("manual_edit_id"):
-        semantics["manual_edit_id"] = check["manual_edit_id"]
+    from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+    semantics = invoke_skill("F3", "claim", check)
     return fingerprint({"identity": {key: identity.get(key) for key in keys}, "check": semantics, "requirements": requirements})
 
 

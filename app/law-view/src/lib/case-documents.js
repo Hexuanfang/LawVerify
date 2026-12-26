@@ -1,7 +1,16 @@
-import { businessLabel, canResumeReview, claimDecisionCurrent, claimReviewReady, isReviewTarget, pendingReviewDocuments } from './harness.js';
+import { businessLabel, canResumeReview, claimDecisionCurrent, claimReviewReady, fieldReviewCurrent, isReviewTarget, pendingReviewDocuments } from './harness.js';
 import { progress } from './review.js';
-import { needsMaterialParsing } from './material-scope.js';
+import { materialBlocksPlan } from './material-scope.js';
 import { pendingEditReview } from './claim-adjustment.js';
+
+export function workingDocumentLabel(document) {
+  const name = document.workingFile?.name || document.name || document.title || '当前文书';
+  const hash = document.workingFile?.hash || document.workingFileId;
+  const version = document.version;
+  if (Number.isInteger(version) && version > 0) return `${name} · v${version}`;
+  if (!hash || hash === (document.file?.hash || document.fileId)) return `${name} · v1`;
+  return `${name} · 工作稿`;
+}
 
 export function caseDocuments(record, native = false) {
   const pending = native && !record.demo ? new Set(pendingReviewDocuments(record).map(doc => doc.id)) : new Set();
@@ -22,7 +31,7 @@ export function caseDocuments(record, native = false) {
     const counts = progress(items);
     const confirmed = stale ? 0 : claims.filter(claim => claimDecisionCurrent(receipt, claim)).length;
     const state = !isReviewTarget(document) ? 'reference' : needsMachine || !items.length ? 'machine' : counts.pending || !claimReviewReady(record, document.id) ? 'review' : 'complete';
-    return { document, items, counts, claims: claims.length, confirmed, stale, partial, diagnostics:receipt?.claimReview?.diagnostics?.length||0, state };
+    return { document, items, counts, claims: claims.length, confirmed, stale, partial, diagnostics:receipt?.claimReview?.diagnostics?.filter(row=>!fieldReviewCurrent(receipt,row)).length||0, state };
   });
 }
 
@@ -42,9 +51,9 @@ export function documentWorkAction(record,row,{native=false,preparation=null,run
   if(preparation?.caseId===record.id&&preparation.currentDocumentId===document.id&&['running','pausing','paused','error'].includes(preparation.state)){
     return {label:preparation.state==='running'?'准备中':preparation.state==='paused'?'已暂停':'准备待完成',button:'查看准备任务',view:'preparation'};
   }
-  if(record.materials.some(needsMaterialParsing))return {label:'材料整理中',button:'整理材料',view:'materials'};
+  if(record.materials.some(materialBlocksPlan))return {label:'待整理材料',button:'整理材料',view:'materials'};
   if(!document.reviewContext?.confirmed)return {label:'待确认方案',button:'确认核验方案',view:'settings'};
-  if(document.reviewContext.claimConfirmationPending)return {label:'待主张批准',button:'继续批准主张',view:'claims'};
+  if(document.reviewContext.claimConfirmationPending)return {label:'待确认方案',button:'继续批准主张',view:'claims'};
   if(pendingEditReview(record,document))return {label:'待定向重核',button:'确认定向重核',view:'run'};
   if(partial)return {label:'部分完成',button:'继续核验',view:'run'};
   if(stale&&record.harnessReceipts?.[document.id])return {label:'核验待更新',button:'更新核验',view:'run'};

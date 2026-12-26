@@ -9,6 +9,10 @@ from .rag_support import anchor_values, compatible_value
 
 
 def encode_spans(encoder, texts, query):
+    if hasattr(encoder, "span_features"):
+        groups = [encoder.span_features(texts[start:start + 32], query) for start in range(0, len(texts), 32)]
+        return np.concatenate([group[0] for group in groups]), [v for group in groups for v in group[1]], [
+            ids for group in groups for ids in group[2]]
     prefix = "query: " if query else "passage: "
     pooled, vectors, ids = [], [], []
     for start in range(0, len(texts), 32):

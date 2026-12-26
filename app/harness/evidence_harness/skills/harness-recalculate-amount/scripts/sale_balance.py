@@ -6,6 +6,7 @@ from evidence_harness.legal.citations import parse_date
 from evidence_harness.core.contracts import HarnessError, get_text, require
 from .loan_interest import checked_amount
 from evidence_harness.core.service_contracts import fields
+from evidence_harness.runtime.skill_runtime import invoke_skill
 
 
 BALANCE = re.compile(r"[ \t]*货款余额[ \t]*[：:][ \t]*(?:(?P<amount>[0-9]{1,16}(?:\.[0-9]{1,2})?)[ \t]*元|待复算|待核验)[ \t]*。?[ \t]*")
@@ -23,15 +24,11 @@ def paid_until(item, first, last):
     header = markers[0]
     lines = [row for row in item.text[header.end():].splitlines() if row.strip()]
     require(bool(lines), LEDGER_GAP)
-    seen, payments = set(), []
+    payments = []
     if [row.strip() for row in lines] != ["无已分配交易"]:
-        for line in lines:
-            columns = [column.strip() for column in line.split("|")]
-            require(len(columns) == 4, LEDGER_GAP)
-            key, purpose, date_text, raw_amount = columns
-            require(key and key not in seen and purpose == "支付货款",
-                    "请核对重复、冲正或未分配交易并提供已评审的货款分配明细。")
-            seen.add(key)
+        error = "请核对重复、冲正或未分配交易并提供已评审的货款分配明细。"
+        for _, purpose, date_text, raw_amount in invoke_skill("F4", "transactions", lines, LEDGER_GAP, error):
+            require(purpose == "支付货款", error)
             day = parse_date(date_text, LEDGER_GAP)
             amount = checked_amount(raw_amount, LEDGER_GAP, currency_amount=True)
             require(start <= day <= stop and amount > 0, LEDGER_GAP)

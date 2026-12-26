@@ -7,7 +7,7 @@ export function pendingEditReview(record,document){
 export function claimTitle(document,row){
   const id=row.candidate_id||row.check_id,binding=row.claim?.binding||row.binding;
   const title=document?.claimTitles?.[id];
-  return title?.binding===binding&&title.title?title.title:row.statement;
+  return title?.binding===binding&&title?.title?title.title:row.statement;
 }
 
 export function firstAffectedReview(record,documentId,receipt){

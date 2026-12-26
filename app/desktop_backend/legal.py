@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import Event
@@ -9,7 +10,7 @@ from urllib.request import Request, build_opener
 from uuid import uuid4
 
 from .account import NoRedirect, server_origin
-from .files import RequestError, encode
+from .files import RequestError, encode, is_id
 from .legal_sources import backup_query, provider, search_sources, source_detail, source_query, statute_citations, value
 
 
@@ -68,7 +69,8 @@ def valid_chunks(chunks):
 
 
 class Legal:
-    def __init__(self):
+    def __init__(self, workspace=None):
+        self.workspace = workspace
         try:
             self.origin = server_origin(os.environ.get("LAWVERIFY_CLOUD_URL", ""))
         except RequestError:
@@ -84,6 +86,66 @@ class Legal:
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.sessions = {}
         self.last_request = ""
+
+    def current_document(self, binding):
+        case_id, revision, document_id = binding
+        if (self.workspace is None or not is_id(case_id) or not is_id(document_id)
+                or type(revision) is not int or revision < 1):
+            raise RequestError("法源查询缺少有效的案卷、版本或文书标识。")
+        with self.workspace.lock():
+            current = self.workspace.latest(case_id)
+            if not current or current["revision"] != revision:
+                raise RequestError("案卷已更新，请重新确认法源查询。")
+            document = next((row for row in current["snapshot"]["documents"] if row["id"] == document_id), None)
+            if not document:
+                raise RequestError("当前案卷没有这份文书。")
+            return document
+
+    def permissions(self, binding):
+        """按当前已确认的方案及实际准备产物取授权，禁止由调用参数自行扩大范围。"""
+        from . import preparation
+
+        document = self.current_document(binding)
+        context = document.get("reviewContext") or {}
+        if context.get("confirmed") is not True or context.get("claimConfirmationPending"):
+            raise RequestError("请先确认当前文书的核验方案及主张。")
+        legal = context.get("legal") or {}
+        if not (legal.get("statutes") is True or legal.get("guidingCases") is True or legal.get("externalCases")):
+            raise RequestError("当前文书未授权法源查询。")
+        case_id, revision, document_id = binding
+        request = {"caseId": case_id, "revision": revision,
+                   "review": {"documentId": document_id, "hash": (document.get("workingFile") or document["file"])["hash"],
+                              "stage": context["stage"], "allowOnline": True}}
+        cancelled = Event()
+        _, _, _, index_key, doc_key, _, _, upstream = preparation.inputs(self.workspace, request, cancelled)
+        with self.workspace.lock():
+            preparation.check_current(self.workspace, request, cancelled)
+            index = preparation.cached(self.workspace, case_id, "indexes", index_key)
+            doc = preparation.cached(self.workspace, case_id, "documents", doc_key)
+            if (not index or not doc or not upstream.get("confirmed") or doc[1].get("awaitingSettings")
+                    or doc[1].get("generation") != index[1].get("generation")):
+                raise RequestError("请先完成当前文书的核验准备。")
+            profile = preparation.read_json(doc[0] / "review-profile.json")
+        # 桌面解释器以 -I 启动，独立法源操作也需要从随包目录加载核验权限规则。
+        harness = str(preparation.ROOT / "harness")
+        if harness not in sys.path:
+            sys.path.insert(0, harness)
+        from evidence_harness.core.contracts import HarnessError
+        from evidence_harness.legal.legal_egress import LegalEgress
+
+        try:
+            permissions = LegalEgress.load(profile.get("legal_egress"))
+        except HarnessError as error:
+            raise RequestError("当前文书的法源授权记录无效，请重新准备。") from error
+        if not (permissions.statutes or permissions.guiding_cases or permissions.external_case_numbers):
+            raise RequestError("当前文书未授权法源查询。")
+        return permissions
+
+    def check_job(self, job):
+        if job["cancelled"].is_set():
+            raise RequestError("法源任务已取消。")
+        if job["binding"] is not None:
+            self.current_document(job["binding"])
 
     def rpc(self, tool, lane, method, parameters=None):
         request_id = self.last_request = str(uuid4())
@@ -135,21 +197,18 @@ class Legal:
     def call(self, query, job):
         tool, fields = query
         lane = provider(tool) + (":statute" if tool == "search_law_articles" else "")
-        if job["cancelled"].is_set():
-            raise RequestError("法源任务已取消。")
+        self.check_job(job)
         if lane not in self.sessions:
             try:
                 self.rpc(tool, lane, "initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                                     "clientInfo": {"name": "LawVerify", "version": "1"}})
-                if job["cancelled"].is_set():
-                    raise RequestError("法源任务已取消。")
+                self.check_job(job)
                 self.rpc(tool, lane, "notifications/initialized")
                 self.sessions.setdefault(lane, "")
             except RequestError:
                 self.sessions.pop(lane, None)
                 raise
-        if job["cancelled"].is_set():
-            raise RequestError("法源任务已取消。")
+        self.check_job(job)
         return tool_body(self.rpc(tool, lane, "tools/call", {"name": tool, "arguments": fields}), tool)
 
     def search(self, query, kind, job):
@@ -165,6 +224,7 @@ class Legal:
 
     def run(self, job, request):
         try:
+            permissions = job["permissions"]
             source = request.get("source")
             if source:
                 if source["id"].startswith("pkulaw:"):
@@ -231,7 +291,7 @@ class Legal:
                     return
                 chunk_id, text = chunk["id"], chunk["text"]
                 skip = completed.get(str(chunk_id), {})
-                articles = statute_citations(text)
+                articles = statute_citations(text) if permissions is None or permissions.statutes else []
                 if articles:
                     for article in articles:
                         if article["key"] in reused:
@@ -243,17 +303,23 @@ class Legal:
                         if "reuseKey" not in article:
                             lookup(chunk_id, "statute", ("yuandian_search_legal_articles", {"regulation_name": article["regulation"],
                                    "keyword": article["article"], "top_k": 3}), article)
-                elif not skip.get("statute"):
+                elif (permissions is None or permissions.statutes) and not skip.get("statute"):
                     lookup(chunk_id, "statute", source_query(text,"statute"))
                 if not skip.get("case") and not job["cancelled"].is_set():
-                    lookup(chunk_id, "case", source_query(text,"case"))
+                    query = source_query(text, "case")
+                    if permissions is None:
+                        lookup(chunk_id, "case", query)
+                    elif "case_number" in query[1]:
+                        from evidence_harness.legal.legal_egress import identity_text
+                        if identity_text(query[1]["case_number"]) in permissions.external_case_numbers:
+                            lookup(chunk_id, "case", query)
             job["message"] = "已达本轮法源检索调用上限。可继续检索剩余法源。" if limited else failure
         except RequestError as error:
             job["message"] = str(error)
         except (KeyError, TypeError, ValueError, OSError):
             job["message"] = "法源请求或供应商回执无效。"
 
-    def handle(self, op, request):
+    def handle(self, op, request, *, binding=None):
         if op in ("startLegalSearch", "startLegalDetail"):
             source = request.get("source")
             if op == "startLegalSearch" and (not valid_chunks(request.get("chunks")) or source is not None):
@@ -265,7 +331,15 @@ class Legal:
                 return {"state": "disabled", "message": "在线法源会话未配置。"}
             if len(self.jobs) >= 16:
                 raise RequestError("法源任务过多，请稍后再试。")
-            job_id, job = uuid4().hex, {"updates": [], "cancelled": Event(), "deadline": monotonic() + 720}
+            permissions = self.permissions(binding) if binding is not None else None
+            if permissions is not None and source:
+                if source["kind"] == "statute" and not permissions.statutes:
+                    raise RequestError("当前文书未授权法条查询。")
+                if not any(source in row.get("sources", []) for prior in self.jobs.values()
+                           if prior["binding"] == binding for row in prior["updates"]):
+                    raise RequestError("法源详情须来自当前文书的查询结果。")
+            job_id, job = uuid4().hex, {"updates": [], "cancelled": Event(), "deadline": monotonic() + 720,
+                                        "binding": binding, "permissions": permissions}
             job["future"] = self.pool.submit(self.run, job, request)
             self.jobs[job_id] = job
             return {"jobId": job_id, "state": "running"}
@@ -273,11 +347,14 @@ class Legal:
         job = self.jobs.get(job_id)
         if not job:
             raise RequestError("法源任务已结束或本机服务已重启，请重新核验。")
+        if job["binding"] != binding:
+            raise RequestError("法源任务与当前案卷或文书版本不符。")
         if op == "cancelLegalJob":
             job["cancelled"].set()
             job["future"].cancel()
             del self.jobs[job_id]
             return True
+        self.check_job(job)
         done, updates = job["future"].done(), job["updates"]
         offset = request.get("after", 0)
         if type(offset) is not int or not 0 <= offset <= len(updates):

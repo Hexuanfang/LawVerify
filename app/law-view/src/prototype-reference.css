@@ -1,0 +1,3310 @@
+/* 由用户提供的 LawVerify 全流程交互原型提取的样式，保留原始声明。
+ * 仅限定到实际工作台，隔离登录页面的现有 Auth 组件。 */
+:root:has(.prototype-shell) {
+  --nav: #0c1d47;
+  --blue: #1f4aa8;
+  --blue-dark: #173a85;
+  --blue-soft: #e9effb;
+  --yellow: #ffd84d;
+  --bg: #f5f7fb;
+  --canvas: #e9edf3;
+  --white: #fff;
+  --ink: #182332;
+  --muted: #596779;
+  --line: #dce3ed;
+  --border: #c9d3e1;
+  --green: #13725b;
+  --green-bg: #e9f5ef;
+  --red: #9c342b;
+  --red-bg: #fbece9;
+  --amber: #815900;
+  --amber-bg: #fff3d4;
+  --purple: #624a8c;
+  --purple-bg: #f1ebf8;
+  font: 14px/1.6 "Inter","Microsoft YaHei","PingFang SC",Arial,sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+:where(body:has(.prototype-shell)) * {
+  box-sizing: border-box;
+}
+body:has(.prototype-shell) {
+  margin: 0;
+}
+:where(body:has(.prototype-shell)) button, :where(body:has(.prototype-shell)) input, :where(body:has(.prototype-shell)) select, :where(body:has(.prototype-shell)) textarea {
+  font: inherit;
+  color: inherit;
+}
+:where(body:has(.prototype-shell)) button, :where(body:has(.prototype-shell)) a, :where(body:has(.prototype-shell)) input, :where(body:has(.prototype-shell)) select, :where(body:has(.prototype-shell)) textarea {
+  outline-offset: 3px;
+}
+:where(body:has(.prototype-shell)) button:focus-visible, :where(body:has(.prototype-shell)) a:focus-visible, :where(body:has(.prototype-shell)) input:focus-visible, :where(body:has(.prototype-shell)) select:focus-visible, :where(body:has(.prototype-shell)) textarea:focus-visible {
+  outline: 2px solid #547fd5;
+}
+:where(body:has(.prototype-shell)) button {
+  cursor: pointer;
+}
+:where(body:has(.prototype-shell)) button:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+:where(body:has(.prototype-shell)) button:not(:disabled):hover {
+  filter: brightness(.97);
+}
+:where(body:has(.prototype-shell)) button, :where(body:has(.prototype-shell)) select, :where(body:has(.prototype-shell)) input, :where(body:has(.prototype-shell)) textarea {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: white;
+}
+:where(body:has(.prototype-shell)) button {
+  min-height: 34px;
+  padding: 6px 13px;
+  font-weight: 600;
+}
+:where(body:has(.prototype-shell)) button.primary {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
+}
+:where(body:has(.prototype-shell)) button.light {
+  background: #fff;
+  color: var(--blue);
+  border-color: var(--line);
+}
+:where(body:has(.prototype-shell)) button.link {
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  padding: 4px 0;
+  text-align: left;
+  min-height: 28px;
+}
+
+
+:where(body:has(.prototype-shell)) button.small {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 3px 9px;
+}
+:where(body:has(.prototype-shell)) button svg {
+  vertical-align: -3px;
+  margin-right: 5px;
+}
+:where(body:has(.prototype-shell)) input:not([type=checkbox]):not([type=radio]), :where(body:has(.prototype-shell)) select, :where(body:has(.prototype-shell)) textarea {
+  padding: 8px 10px;
+  min-width: 0;
+  width: 100%;
+}
+:where(body:has(.prototype-shell)) textarea {
+  resize: vertical;
+  min-height: 84px;
+}
+:where(body:has(.prototype-shell)) input[type=checkbox], :where(body:has(.prototype-shell)) input[type=radio] {
+  accent-color: var(--blue);
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  flex: none;
+}
+:where(body:has(.prototype-shell)) h1, :where(body:has(.prototype-shell)) h2, :where(body:has(.prototype-shell)) h3, :where(body:has(.prototype-shell)) p {
+  margin: 0;
+}
+:where(body:has(.prototype-shell)) h1 {
+  font-size: 25px;
+  line-height: 1.4;
+  letter-spacing: -.025em;
+}
+:where(body:has(.prototype-shell)) h2 {
+  font-size: 18px;
+  line-height: 1.5;
+  letter-spacing: -.012em;
+}
+:where(body:has(.prototype-shell)) h3 {
+  font-size: 15px;
+  line-height: 1.55;
+}
+:where(body:has(.prototype-shell)) small, :where(body:has(.prototype-shell)) .small-text {
+  font-size: 12px;
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .muted {
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .number {
+  font-variant-numeric: tabular-nums;
+}
+:where(body:has(.prototype-shell)) .row, :where(body:has(.prototype-shell)) .between, :where(body:has(.prototype-shell)) .actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+:where(body:has(.prototype-shell)) .between {
+  justify-content: space-between;
+}
+:where(body:has(.prototype-shell)) .actions {
+  flex-wrap: wrap;
+}
+:where(body:has(.prototype-shell)) .stack {
+  display: grid;
+  gap: 14px;
+}
+:where(body:has(.prototype-shell)) .gap {
+  height: 14px;
+}
+
+
+:where(body:has(.prototype-shell)) .svg {
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .appbar {
+  height: 56px;
+  background: var(--nav);
+  color: white;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 26px;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+:where(body:has(.prototype-shell)) .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: white;
+  min-width: 150px;
+}
+:where(body:has(.prototype-shell)) .brand img {
+  width: 122px;
+  height: 34px;
+  object-fit: contain;
+}
+:where(body:has(.prototype-shell)) .appbar .section-name {
+  font-size: 13px;
+  color: #cfdbf4;
+}
+:where(body:has(.prototype-shell)) .appbar .right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+:where(body:has(.prototype-shell)) .appbar .right button {
+  color: #fff;
+  background: #1b3264;
+  border: 1px solid #3b527f;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .appbar .right button:hover {
+  background: #294674;
+}
+:where(body:has(.prototype-shell)) .demo-chip {
+  font-size: 12px;
+  color: #d5dff4;
+}
+:where(body:has(.prototype-shell)) .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8acfb8;
+  display: inline-block;
+  margin-right: 6px;
+}
+:where(body:has(.prototype-shell)) .casebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 26px 11px;
+  border-bottom: 1px solid var(--line);
+  background: white;
+  gap: 12px;
+}
+:where(body:has(.prototype-shell)) .case-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .case-name button {
+  color: var(--blue);
+  border: 0;
+  background: var(--blue-soft);
+  padding: 6px 10px;
+  flex: none;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .case-name h2 {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .case-name p {
+  font-size: 12px;
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .steps {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 26px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  position: sticky;
+  top: 56px;
+  z-index: 20;
+}
+:where(body:has(.prototype-shell)) .step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  border: 0;
+  border-radius: 0;
+  padding: 11px 18px;
+  min-height: 55px;
+  color: var(--muted);
+  flex: 1;
+  white-space: nowrap;
+  text-align: left;
+}
+:where(body:has(.prototype-shell)) .step .step-number {
+  width: 24px;
+  height: 24px;
+  background: #edf1f6;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #526579;
+}
+:where(body:has(.prototype-shell)) .step.current {
+  color: var(--blue);
+  background: #f4f7fd;
+}
+:where(body:has(.prototype-shell)) .step.current:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 16px;
+  right: 16px;
+  height: 3px;
+  background: var(--blue);
+  border-radius: 2px;
+}
+:where(body:has(.prototype-shell)) .step.current .step-number {
+  background: var(--blue);
+  color: white;
+}
+:where(body:has(.prototype-shell)) .step.done .step-number {
+  background: var(--green-bg);
+  color: var(--green);
+}
+:where(body:has(.prototype-shell)) .step strong {
+  font-size: 13px;
+  display: block;
+}
+:where(body:has(.prototype-shell)) .step small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+:where(body:has(.prototype-shell)) .page {
+  max-width: 1372px;
+  margin: auto;
+  padding: 26px 30px 46px;
+}
+:where(body:has(.prototype-shell)) .heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+:where(body:has(.prototype-shell)) .heading p {
+  color: var(--muted);
+  margin-top: 4px;
+}
+:where(body:has(.prototype-shell)) .panel {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+:where(body:has(.prototype-shell)) .pad {
+  padding: 19px 22px;
+}
+:where(body:has(.prototype-shell)) .panel-head {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .panel-head h2 {
+  font-size: 17px;
+}
+:where(body:has(.prototype-shell)) .panel-head p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:where(body:has(.prototype-shell)) .status {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #eef1f5;
+  color: #526174;
+}
+:where(body:has(.prototype-shell)) .status.green {
+  background: var(--green-bg);
+  color: var(--green);
+}
+:where(body:has(.prototype-shell)) .status.red {
+  background: var(--red-bg);
+  color: var(--red);
+}
+:where(body:has(.prototype-shell)) .status.amber {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+:where(body:has(.prototype-shell)) .status.blue {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+:where(body:has(.prototype-shell)) .status.purple {
+  background: var(--purple-bg);
+  color: var(--purple);
+}
+:where(body:has(.prototype-shell)) .status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .notice {
+  border: 1px solid #cfdbed;
+  background: #eef3fc;
+  border-radius: 7px;
+  padding: 12px 14px;
+  color: #294d86;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+:where(body:has(.prototype-shell)) .notice.amber {
+  border-color: #e8d3a2;
+  background: #fff8e5;
+  color: #755000;
+}
+:where(body:has(.prototype-shell)) .notice.red {
+  border-color: #efd0ca;
+  background: var(--red-bg);
+  color: var(--red);
+}
+:where(body:has(.prototype-shell)) .notice.green {
+  border-color: #c0e0d1;
+  background: var(--green-bg);
+  color: var(--green);
+}
+:where(body:has(.prototype-shell)) .notice p {
+  font-size: 13px;
+  margin-top: 3px;
+}
+:where(body:has(.prototype-shell)) .notice .svg {
+  margin-top: 3px;
+}
+:where(body:has(.prototype-shell)) .notice button {
+  margin-left: auto;
+}
+:where(body:has(.prototype-shell)) .table-wrap {
+  overflow-x: auto;
+}
+:where(body:has(.prototype-shell)) table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+  white-space: normal;
+}
+:where(body:has(.prototype-shell)) th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: #f6f8fb;
+}
+:where(body:has(.prototype-shell)) th, :where(body:has(.prototype-shell)) td {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+:where(body:has(.prototype-shell)) tr:last-child td {
+  border-bottom: 0;
+}
+:where(body:has(.prototype-shell)) tbody tr:hover {
+  background: #fafcff;
+}
+:where(body:has(.prototype-shell)) .file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .file>span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .file-name {
+  font-weight: 600;
+  display: block;
+}
+:where(body:has(.prototype-shell)) .file small {
+  display: block;
+}
+:where(body:has(.prototype-shell)) .file-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 37px;
+  border-radius: 5px;
+  background: #eaf0fc;
+  color: var(--blue);
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+:where(body:has(.prototype-shell)) .file-icon.pdf {
+  background: #fbece9;
+  color: #9b3a31;
+}
+:where(body:has(.prototype-shell)) .file-icon.xlsx {
+  background: #e5f4ec;
+  color: #11684b;
+}
+:where(body:has(.prototype-shell)) .file-icon.png {
+  background: #f0ebf8;
+  color: #694a96;
+}
+:where(body:has(.prototype-shell)) .file-icon.txt {
+  background: #edf0f4;
+  color: #47556b;
+}
+:where(body:has(.prototype-shell)) .progress {
+  height: 7px;
+  background: #e5eaf2;
+  border-radius: 3px;
+  overflow: hidden;
+}
+:where(body:has(.prototype-shell)) .progress>span {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  border-radius: 3px;
+  transition: width .22s;
+}
+:where(body:has(.prototype-shell)) .progress.green>span {
+  background: var(--green);
+}
+:where(body:has(.prototype-shell)) .cols {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 342px;
+  gap: 18px;
+  align-items: start;
+}
+:where(body:has(.prototype-shell)) .cols.equal {
+  grid-template-columns: 1fr 1fr;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .tabs {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 0 12px;
+  overflow-x: auto;
+  background: white;
+}
+:where(body:has(.prototype-shell)) .tabs button {
+  border: 0;
+  border-radius: 0;
+  background: white;
+  color: var(--muted);
+  white-space: nowrap;
+  position: relative;
+  padding: 10px 13px;
+  font-weight: 500;
+}
+:where(body:has(.prototype-shell)) .tabs button.active {
+  color: var(--blue);
+  font-weight: 650;
+}
+:where(body:has(.prototype-shell)) .tabs button.active:after {
+  content: "";
+  height: 2px;
+  background: var(--blue);
+  position: absolute;
+  bottom: 0;
+  left: 9px;
+  right: 9px;
+}
+:where(body:has(.prototype-shell)) .search {
+  max-width: 275px;
+  position: relative;
+}
+:where(body:has(.prototype-shell)) .search input {
+  padding-left: 32px;
+}
+:where(body:has(.prototype-shell)) .search>.svg {
+  position: absolute;
+  left: 10px;
+  top: 11px;
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .list-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 13px 0;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .list-row:last-child {
+  border-bottom: 0;
+}
+:where(body:has(.prototype-shell)) .list-row p {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+:where(body:has(.prototype-shell)) .list-row>div:first-child {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .field span {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 13px 18px;
+}
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .choice {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .choice:last-child {
+  border: 0;
+}
+:where(body:has(.prototype-shell)) .claim-approval {
+  display: grid;
+  grid-template-columns: 1fr 190px;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .claim-approval:last-child {
+  border: 0;
+}
+:where(body:has(.prototype-shell)) .claim-approval small {
+  display: block;
+  margin-top: 3px;
+}
+:where(body:has(.prototype-shell)) .claim-approval .actions {
+  justify-content: flex-end;
+}
+:where(body:has(.prototype-shell)) .run-step {
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  gap: 12px;
+  padding: 17px 20px;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+}
+:where(body:has(.prototype-shell)) .run-step:last-child {
+  border: 0;
+}
+:where(body:has(.prototype-shell)) .run-step .node {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #edf1f6;
+  color: #5f6d80;
+}
+:where(body:has(.prototype-shell)) .run-step.active .node {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+:where(body:has(.prototype-shell)) .run-step.done .node {
+  background: var(--green-bg);
+  color: var(--green);
+}
+:where(body:has(.prototype-shell)) .run-step p {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+:where(body:has(.prototype-shell)) .event-log {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px 0;
+  display: grid;
+  gap: 9px;
+}
+:where(body:has(.prototype-shell)) .event-log div {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 7px;
+}
+:where(body:has(.prototype-shell)) .material-workspace {
+  display: grid;
+  grid-template-columns: minmax(580px,1fr) minmax(300px,360px);
+  gap: 16px;
+  align-items: start;
+}
+:where(body:has(.prototype-shell)) .material-detail .preview {
+  padding: 18px;
+  background: var(--canvas);
+  min-height: 325px;
+}
+
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .avatar {
+  width: 27px;
+  height: 27px;
+  border-radius: 4px;
+  background: #d8e0ed;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: #4a5d80;
+  flex: none;
+}
+
+
+
+:where(body:has(.prototype-shell)) .doc-workspace {
+  display: grid;
+  grid-template-columns: 252px minmax(370px,1fr) 360px;
+  min-height: 630px;
+  height: calc(100vh - 170px);
+  background: var(--canvas);
+  border-top: 1px solid var(--line);
+  overflow: hidden;
+}
+:where(body:has(.prototype-shell)) .review-side, :where(body:has(.prototype-shell)) .evidence-side {
+  background: white;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+:where(body:has(.prototype-shell)) .review-side {
+  border-right: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .evidence-side {
+  border-left: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .side-head {
+  padding: 14px 15px;
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .side-head h2 {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+:where(body:has(.prototype-shell)) .side-head select {
+  margin-top: 9px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .side-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+
+
+:where(body:has(.prototype-shell)) .issue-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: white;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 13px 13px 12px;
+  min-height: 78px;
+}
+:where(body:has(.prototype-shell)) .issue-list button.selected {
+  background: #edf3ff;
+  box-shadow: inset 0 0 0 1px #b5c7e9;
+}
+:where(body:has(.prototype-shell)) .issue-list button strong {
+  display: block;
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 4px 0;
+}
+:where(body:has(.prototype-shell)) .issue-list button small {
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .doc-area {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+:where(body:has(.prototype-shell)) .doc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 13px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .doc-toolbar strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .doc-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 22px 24px 26px;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  max-width: 760px;
+  min-width: 0;
+  width: 100%;
+  margin: 0 auto;
+  background: white;
+  border: 1px solid #d3dce8;
+  padding: 38px 43px 44px;
+  min-height: 780px;
+  font-family: "SimSun","Songti SC","Noto Serif CJK SC",serif;
+  line-height: 2.1;
+  box-shadow: 0 2px 5px #00000010;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) h1 {
+  text-align: center;
+  font-family: inherit;
+  font-size: 25px;
+  font-weight: 700;
+  margin: 6px 0 25px;
+  letter-spacing: .08em;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) h3 {
+  margin-top: 17px;
+  margin-bottom: 4px;
+  font-family: inherit;
+  font-size: 16px;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) p {
+  font-size: 15px;
+  margin: 8px 0;
+  text-indent: 2em;
+}
+
+:where(body:has(.prototype-shell)) .anchor {
+  display: inline;
+  min-height: 0;
+  border: 0;
+  border-radius: 2px;
+  padding: 0 2px;
+  font: inherit;
+  background: #f8f0d1;
+  cursor: pointer;
+  color: inherit;
+  box-decoration-break: clone;
+}
+:where(body:has(.prototype-shell)) .anchor.active {
+  background: #ffedaa;
+  outline: 1px solid #d3a957;
+  outline-offset: 1px;
+}
+:where(body:has(.prototype-shell)) .anchor.done {
+  background: #e5f3eb;
+}
+:where(body:has(.prototype-shell)) .anchor sup {
+  font: 11px/1.1 "Microsoft YaHei",sans-serif;
+  background: var(--blue);
+  color: white;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-left: 3px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .docfoot {
+  height: 35px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-top: 1px solid var(--line);
+  background: white;
+  font-size: 12px;
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .evidence-side .side-head {
+  padding: 14px 16px 10px;
+}
+:where(body:has(.prototype-shell)) .finding-body {
+  padding: 15px 16px;
+  overflow-y: auto;
+  flex: 1;
+}
+:where(body:has(.prototype-shell)) .finding-body h2 {
+  font-size: 17px;
+  margin-top: 7px;
+}
+:where(body:has(.prototype-shell)) .finding-body p {
+  font-size: 13px;
+  margin-top: 7px;
+}
+:where(body:has(.prototype-shell)) .finding-body .notice {
+  margin-top: 12px;
+}
+:where(body:has(.prototype-shell)) .source {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  margin-top: 11px;
+  overflow: hidden;
+}
+
+
+
+:where(body:has(.prototype-shell)) .finding-body .compare{
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0;
+}
+:where(body:has(.prototype-shell)) .finding-body>.compare>div {
+  padding: 7px 9px;
+}
+:where(body:has(.prototype-shell)) .finding-body>.compare b {
+  font-size: 19px;
+}
+:where(body:has(.prototype-shell)) .compare>div {
+  padding: 9px;
+  background: #f6f8fb;
+  border-radius: 5px;
+}
+:where(body:has(.prototype-shell)) .compare small {
+  display: block;
+}
+:where(body:has(.prototype-shell)) .compare b {
+  font-size: 16px;
+  letter-spacing: -.02em;
+}
+:where(body:has(.prototype-shell)) .compare .red {
+  color: var(--red);
+}
+
+:where(body:has(.prototype-shell)) .decision {
+  padding: 12px 15px;
+  background: white;
+  border-top: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .decision textarea {
+  min-height: 58px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .decision .actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 9px;
+}
+:where(body:has(.prototype-shell)) .decision .primary {
+  grid-column: 1/-1;
+}
+
+
+
+
+
+:where(body:has(.prototype-shell)) .report-row {
+  padding: 15px 20px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+}
+:where(body:has(.prototype-shell)) .report-row:last-child {
+  border-bottom: 0;
+}
+:where(body:has(.prototype-shell)) .report-row strong {
+  display: block;
+  margin: 5px 0;
+}
+:where(body:has(.prototype-shell)) .report-row p {
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 730px;
+}
+:where(body:has(.prototype-shell)) .empty {
+  padding: 38px;
+  text-align: center;
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .empty .svg {
+  width: 34px;
+  height: 34px;
+  color: #8797af;
+}
+:where(body:has(.prototype-shell)) .empty h3 {
+  margin: 9px 0;
+}
+
+
+
+:where(body:has(.prototype-shell)) .modal {
+  width: min(580px,100%);
+  max-height: 90vh;
+  overflow: auto;
+  background: white;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 50px #00000028;
+}
+:where(body:has(.prototype-shell)) .modal header {
+  padding: 17px 21px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+:where(body:has(.prototype-shell)) .modal header button {
+  border: 0;
+  background: none;
+  min-width: 32px;
+  padding: 4px;
+}
+:where(body:has(.prototype-shell)) .modal .body {
+  padding: 20px 22px;
+}
+:where(body:has(.prototype-shell)) .modal footer {
+  padding: 14px 21px;
+  background: #f8fafd;
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  border-top: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .modal .body p {
+  margin-bottom: 10px;
+}
+:where(body:has(.prototype-shell)) .modal .body .notice p {
+  margin: 2px 0 0;
+}
+
+:where(body:has(.prototype-shell)) .upload-zone {
+  padding: 20px;
+  text-align: center;
+  background: #f7faff;
+  border: 1px dashed #b1c3de;
+  border-radius: 7px;
+}
+:where(body:has(.prototype-shell)) .upload-zone input {
+  margin-top: 10px;
+}
+
+:where(body:has(.prototype-shell)) .service-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+:where(body:has(.prototype-shell)) .service-row:last-child {
+  border: 0;
+}
+:where(body:has(.prototype-shell)) .footer-note {
+  padding: 12px 28px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .hidden {
+  display: none !important;
+}
+:where(body:has(.prototype-shell)) ::selection {
+  background: #cbdaf7;
+}
+
+@media(min-width:851px) {
+  body:has(.prototype-shell):has(.doc-workspace) .prototype-shell {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  body:has(.prototype-shell):has(.doc-workspace) .appbar, body:has(.prototype-shell):has(.doc-workspace) .casebar, body:has(.prototype-shell):has(.doc-workspace) .steps {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+  :where(body:has(.prototype-shell)) .step {
+    min-height: 50px;
+  }
+}
+@media(max-width:1150px) {
+  :where(body:has(.prototype-shell)) .doc-workspace {
+    grid-template-columns: 218px minmax(340px,1fr) 320px;
+  }
+  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+    padding: 30px 28px;
+  }
+  :where(body:has(.prototype-shell)) .doc-scroll {
+    padding: 14px;
+  }
+  :where(body:has(.prototype-shell)) .page {
+    padding: 22px 22px 38px;
+  }
+  :where(body:has(.prototype-shell)) .material-workspace {
+    grid-template-columns: 1fr 330px;
+  }
+  :where(body:has(.prototype-shell)) .cols {
+    grid-template-columns: minmax(0,1fr) 320px;
+  }
+  :where(body:has(.prototype-shell)) .step {
+    padding: 10px 12px;
+  }
+  :where(body:has(.prototype-shell)) .step small {
+    display: none;
+  }
+  
+  
+}
+@media(max-width:850px) {
+  :where(body:has(.prototype-shell)) .appbar {
+    padding: 0 14px;
+    gap: 10px;
+  }
+  :where(body:has(.prototype-shell)) .appbar .section-name, :where(body:has(.prototype-shell)) .demo-chip {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .brand {
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .casebar {
+    padding: 11px 14px;
+  }
+  :where(body:has(.prototype-shell)) .steps {
+    padding: 0 4px;
+  }
+  :where(body:has(.prototype-shell)) .cols, :where(body:has(.prototype-shell)) .cols.equal, :where(body:has(.prototype-shell)) .material-workspace {
+    grid-template-columns: 1fr;
+  }
+  
+  
+  :where(body:has(.prototype-shell)) .doc-workspace {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1.45fr);
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  :where(body:has(.prototype-shell)) .review-side {
+    height: 440px;
+  }
+  :where(body:has(.prototype-shell)) .doc-area {
+    height: 550px;
+  }
+  :where(body:has(.prototype-shell)) .evidence-side {
+    grid-column: 1/-1;
+    border-top: 1px solid var(--line);
+    min-height: 400px;
+  }
+  :where(body:has(.prototype-shell)) .finding-body {
+    overflow: visible;
+  }
+  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+    min-height: 660px;
+  }
+  :where(body:has(.prototype-shell)) .material-detail .preview {
+    min-height: 0;
+  }
+  
+  
+  :where(body:has(.prototype-shell)) .form-grid {
+    grid-template-columns: 1fr;
+  }
+  :where(body:has(.prototype-shell)) .heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  :where(body:has(.prototype-shell)) .casebar .actions button:first-child {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .claim-approval {
+    grid-template-columns: 1fr;
+  }
+  :where(body:has(.prototype-shell)) .claim-approval .actions {
+    justify-content: flex-start;
+  }
+}
+@media(max-width:480px) {
+  :where(body:has(.prototype-shell)) .page {
+    padding: 18px 12px 30px;
+  }
+  :where(body:has(.prototype-shell)) .appbar .right {
+    gap: 6px;
+  }
+  :where(body:has(.prototype-shell)) .appbar .right button {
+    padding: 5px 8px;
+  }
+  :where(body:has(.prototype-shell)) .case-name h2 {
+    font-size: 14px;
+  }
+  :where(body:has(.prototype-shell)) .casebar>.actions {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .step {
+    padding: 8px 10px;
+    min-height: 47px;
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .step .step-number {
+    width: 20px;
+    height: 20px;
+  }
+  :where(body:has(.prototype-shell)) .step strong {
+    font-size: 12px;
+  }
+  :where(body:has(.prototype-shell)) .heading h1 {
+    font-size: 22px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace {
+    display: flex;
+    flex-direction: column;
+  }
+  :where(body:has(.prototype-shell)) .review-side {
+    height: 310px;
+  }
+  :where(body:has(.prototype-shell)) .doc-area {
+    height: 540px;
+  }
+  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+    padding: 23px 20px;
+  }
+  :where(body:has(.prototype-shell)) .document:not(.file-badge) p {
+    font-size: 14px;
+  }
+  :where(body:has(.prototype-shell)) .evidence-side {
+    min-height: 0;
+  }
+  :where(body:has(.prototype-shell)) .report-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  
+  
+  :where(body:has(.prototype-shell)) .panel-head, :where(body:has(.prototype-shell)) .pad {
+    padding: 14px;
+  }
+  
+  :where(body:has(.prototype-shell)) .appbar .brand img {
+    width: 108px;
+  }
+  :where(body:has(.prototype-shell)) .appbar .right button:last-child {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .table-wrap table {
+    min-width: 610px;
+  }
+  :where(body:has(.prototype-shell)) .modal .body {
+    padding: 15px;
+  }
+  :where(body:has(.prototype-shell)) .search {
+    max-width: 100%;
+  }
+}
+:root:has(.prototype-shell) {
+  font-size: 13px;
+}
+:where(body:has(.prototype-shell)) .appbar {
+  height: 49px;
+  padding: 0 22px;
+  gap: 18px;
+}
+:where(body:has(.prototype-shell)) .appbar .brand img {
+  width: 118px;
+  height: 31px;
+}
+:where(body:has(.prototype-shell)) .appbar .right {
+  gap: 9px;
+}
+:where(body:has(.prototype-shell)) .appbar .right button {
+  min-height: 30px;
+}
+:where(body:has(.prototype-shell)) .casebar {
+  padding: 9px 22px;
+  min-height: 59px;
+}
+:where(body:has(.prototype-shell)) .case-name h2 {
+  font-size: 16px;
+}
+:where(body:has(.prototype-shell)) .case-name p {
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .case-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .doc-select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .doc-select span {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .doc-select select {
+  width: 230px;
+  max-width: 26vw;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .steps {
+  position: sticky;
+  top: 49px;
+  padding: 0 18px;
+  gap: 0;
+}
+:where(body:has(.prototype-shell)) .step {
+  min-height: 43px;
+  padding: 7px 14px;
+  gap: 7px;
+  justify-content: center;
+}
+:where(body:has(.prototype-shell)) .step small {
+  margin-left: 3px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .step .step-number {
+  width: 21px;
+  height: 21px;
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .step .step-number svg {
+  width: 13px;
+  height: 13px;
+}
+:where(body:has(.prototype-shell)) .step strong {
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .step.current:after {
+  height: 2px;
+  left: 10px;
+  right: 10px;
+}
+:where(body:has(.prototype-shell)) .page {
+  max-width: 1500px;
+  padding: 20px 26px 36px;
+}
+:where(body:has(.prototype-shell)) .heading {
+  margin-bottom: 17px;
+}
+:where(body:has(.prototype-shell)) .heading h1 {
+  font-size: 23px;
+}
+:where(body:has(.prototype-shell)) .heading p {
+  font-size: 13px;
+  margin-top: 2px;
+}
+:where(body:has(.prototype-shell)) .panel {
+  border-radius: 8px;
+}
+:where(body:has(.prototype-shell)) .panel-head {
+  padding: 12px 17px;
+}
+:where(body:has(.prototype-shell)) .pad {
+  padding: 15px 18px;
+}
+
+:where(body:has(.prototype-shell)) .table-wrap table th, :where(body:has(.prototype-shell)) .table-wrap table td {
+  padding: 10px 12px;
+}
+:where(body:has(.prototype-shell)) .file-icon {
+  width: 30px;
+  height: 34px;
+}
+:where(body:has(.prototype-shell)) .file-name {
+  font-size: 13px;
+}
+:where(body:has(.prototype-shell)) .file small {
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .status {
+  padding: 2px 7px;
+  font-size: 11.5px;
+}
+:where(body:has(.prototype-shell)) .list-row {
+  padding: 10px 0;
+}
+:where(body:has(.prototype-shell)) .list-row p {
+  margin-top: 2px;
+}
+:where(body:has(.prototype-shell)) .library-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 14px 0 18px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  min-height: 56px;
+}
+:where(body:has(.prototype-shell)) .library-summary>span {
+  padding: 10px 20px;
+  flex: 1;
+  min-width: fit-content;
+  color: var(--muted);
+  font-size: 12px;
+  border-right: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .library-summary>span:last-child {
+  border-right: 0;
+}
+:where(body:has(.prototype-shell)) .library-summary>span b {
+  font-size: 22px;
+  color: var(--nav);
+  font-variant-numeric: tabular-nums;
+  margin-right: 5px;
+  font-weight: 650;
+}
+:where(body:has(.prototype-shell)) .recent-strip {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(180px,280px) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 17px 23px;
+  background: var(--nav);
+  color: white;
+  border-radius: 9px;
+}
+:where(body:has(.prototype-shell)) .recent-strip h2 {
+  font-size: 21px;
+  line-height: 1.4;
+  margin: 2px 0 4px;
+}
+:where(body:has(.prototype-shell)) .recent-strip p, :where(body:has(.prototype-shell)) .recent-strip small {
+  color: #cbd7ef;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .recent-strip .primary {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: var(--nav);
+}
+:where(body:has(.prototype-shell)) .recent-strip .light {
+  background: white;
+  color: var(--nav);
+}
+:where(body:has(.prototype-shell)) .recent-progress {
+  border-left: 1px solid #53678d;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+}
+:where(body:has(.prototype-shell)) .recent-progress .progress {
+  background: #324875;
+}
+:where(body:has(.prototype-shell)) .recent-progress .progress span {
+  background: #ffd84d;
+}
+:where(body:has(.prototype-shell)) .recent-progress b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+
+:where(body:has(.prototype-shell)) .flow-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fff;
+  border-top: 1px solid var(--border);
+  padding: 10px max(22px,calc((100vw - 1460px)/2));
+  min-height: 60px;
+  box-shadow: 0 -2px 9px #00000010;
+}
+:where(body:has(.prototype-shell)) .flow-footer b {
+  font-size: 13px;
+}
+:where(body:has(.prototype-shell)) .flow-footer p {
+  line-height: 1.4;
+  margin-top: 2px;
+}
+:where(body:has(.prototype-shell)) .flow-footer .actions {
+  flex-wrap: nowrap;
+}
+:where(body:has(.prototype-shell)) .flow-footer .actions button {
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .directory-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+:where(body:has(.prototype-shell)) .directory-controls select {
+  width: auto;
+  max-width: 150px;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+:where(body:has(.prototype-shell)) .directory-controls .search {
+  flex: 1;
+  max-width: 280px;
+  min-width: 140px;
+}
+:where(body:has(.prototype-shell)) .compact-select {
+  width: auto;
+  max-width: 125px;
+  padding: 3px 5px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .material-workspace {
+  grid-template-columns: minmax(0,1fr) minmax(300px,360px);
+  align-items: start;
+}
+:where(body:has(.prototype-shell)) .material-detail .preview {
+  min-height: 200px;
+  padding: 12px;
+}
+
+:where(body:has(.prototype-shell)) .material-workspace .table-wrap table {
+  min-width: 640px;
+}
+:where(body:has(.prototype-shell)) .material-workspace td input {
+  vertical-align: middle;
+}
+:where(body:has(.prototype-shell)) .material-workspace td small {
+  display: block;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+:where(body:has(.prototype-shell)) .material-detail .notice {
+  margin-bottom: 10px;
+}
+:where(body:has(.prototype-shell)) .material-detail .actions {
+  margin-top: 10px;
+}
+:where(body:has(.prototype-shell)) .form-grid.dense {
+  gap: 12px 18px;
+}
+:where(body:has(.prototype-shell)) .form-grid.dense .field {
+  gap: 4px;
+}
+:where(body:has(.prototype-shell)) .form-grid.dense .field select, :where(body:has(.prototype-shell)) .form-grid.dense input {
+  padding: 7px 9px;
+}
+:where(body:has(.prototype-shell)) .options {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f9fbfe;
+}
+:where(body:has(.prototype-shell)) .options summary {
+  padding: 10px 13px;
+  cursor: pointer;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  color: var(--blue);
+}
+:where(body:has(.prototype-shell)) .options summary::-webkit-details-marker {
+  display: none;
+}
+:where(body:has(.prototype-shell)) .options summary::marker {
+  content: "";
+}
+:where(body:has(.prototype-shell)) .options summary small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .options summary .svg {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  color: var(--muted);
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .options[open] summary .svg {
+  transform: rotate(180deg);
+}
+:where(body:has(.prototype-shell)) .options summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+:where(body:has(.prototype-shell)) .options[open] summary {
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .options[open]>div {
+  padding: 0 13px;
+}
+
+
+:where(body:has(.prototype-shell)) .run-step {
+  padding: 12px 18px;
+}
+:where(body:has(.prototype-shell)) .run-step .node {
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .run-step p {
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .doc-workspace {
+  grid-template-columns: 225px minmax(315px,1fr) 365px;
+  min-height: 0;
+  height: calc(100vh - 151px);
+  overflow: hidden;
+}
+
+:where(body:has(.prototype-shell)) .doc-workspace .side-head {
+  padding: 11px 12px;
+}
+:where(body:has(.prototype-shell)) .doc-workspace .side-head h2 {
+  font-size: 15px;
+  line-height: 1.4;
+  margin: 3px 0;
+}
+:where(body:has(.prototype-shell)) .doc-workspace .side-head .between small {
+  font-size: 11.5px;
+}
+:where(body:has(.prototype-shell)) .doc-workspace .side-head .small-text {
+  font-size: 11px;
+  line-height: 1.45;
+}
+:where(body:has(.prototype-shell)) .review-side .side-head .progress {
+  margin: 5px 0;
+}
+:where(body:has(.prototype-shell)) .review-tabs {
+  border-bottom: 0;
+  padding: 7px 0;
+  gap: 4px;
+}
+:where(body:has(.prototype-shell)) .review-tabs button {
+  font-size: 11px;
+  min-height: 25px;
+  padding: 3px 7px;
+}
+:where(body:has(.prototype-shell)) .review-side input#review-search {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+
+:where(body:has(.prototype-shell)) .issue-list button {
+  min-height: 60px;
+  padding: 10px 11px;
+}
+:where(body:has(.prototype-shell)) .issue-list button small {
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .issue-list button .row {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+:where(body:has(.prototype-shell)) .issue-list button strong {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 4px 0 2px;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .compact-footer {
+  padding: 7px 10px;
+}
+:where(body:has(.prototype-shell)) .compact-footer small {
+  display: block;
+  margin-top: 4px;
+}
+:where(body:has(.prototype-shell)) .doc-area .doc-toolbar {
+  min-height: 39px;
+  padding: 5px 10px;
+}
+:where(body:has(.prototype-shell)) .doc-toolbar .actions {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+:where(body:has(.prototype-shell)) .doc-toolbar button.small {
+  min-height: 25px;
+}
+:where(body:has(.prototype-shell)) .doc-scroll {
+  padding: 16px 18px;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  padding: 31px 38px;
+  min-height: 720px;
+  line-height: 1.9;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) p {
+  font-size: 15px;
+  margin: 6px 0;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) h1 {
+  font-size: 24px;
+  margin: 3px 0 19px;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) h3 {
+  margin-top: 13px;
+}
+:where(body:has(.prototype-shell)) .document:not(.file-badge) .anchor.active {
+  outline-offset: 2px;
+}
+:where(body:has(.prototype-shell)) .docfoot {
+  min-height: 32px;
+  gap: 6px;
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .docfoot button {
+  padding: 2px 6px;
+  white-space: nowrap;
+  font-size: 11px;
+  min-height: 24px;
+}
+
+
+:where(body:has(.prototype-shell)) .finding-body {
+  padding: 12px 13px;
+}
+:where(body:has(.prototype-shell)) .finding-body h3 {
+  font-size: 14px;
+}
+:where(body:has(.prototype-shell)) .finding-body p {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+:where(body:has(.prototype-shell)) .finding-body .compare {
+  margin: 6px 0;
+}
+:where(body:has(.prototype-shell)) .finding-body .compare b {
+  font-size: 20px;
+}
+:where(body:has(.prototype-shell)) .finding-body .source {
+  margin-top: 8px;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .approval-workspace .side-head input {
+  font-size: 12px;
+  padding: 6px 8px;
+  margin-top: 8px;
+}
+
+:where(body:has(.prototype-shell)) .approval-workspace {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  border: 0;
+}
+
+:where(body:has(.prototype-shell)) .approval-decision {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .approval-decision .actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+}
+:where(body:has(.prototype-shell)) .approval-decision>.primary, :where(body:has(.prototype-shell)) .approval-decision>.light {
+  width: 100%;
+  min-height: 36px;
+}
+:where(body:has(.prototype-shell)) .approval-decision p {
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .approval-decision .primary {
+  grid-column: auto;
+}
+:where(body:has(.prototype-shell)) .approval-workspace .finding-body {
+  padding: 13px;
+}
+:where(body:has(.prototype-shell)) .approval-workspace .right {
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .sticky-gates {
+  position: sticky;
+  top: 101px;
+}
+
+
+
+
+
+:where(body:has(.prototype-shell)) .report-row {
+  padding: 12px 16px;
+}
+:where(body:has(.prototype-shell)) .report-row p {
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .report-row .row {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+:where(body:has(.prototype-shell)) .report-row strong {
+  margin: 4px 0;
+  font-size: 14px;
+}
+:where(body:has(.prototype-shell)) .intake-table {
+  max-height: 250px;
+  overflow: auto;
+}
+:where(body:has(.prototype-shell)) .intake-table td {
+  padding: 7px 9px !important;
+}
+:where(body:has(.prototype-shell)) .intake-table select {
+  min-width: 116px;
+  padding: 5px 7px;
+}
+:where(body:has(.prototype-shell)) .upload-zone {
+  padding: 15px;
+}
+:where(body:has(.prototype-shell)) .upload-zone p {
+  margin: 2px 0 !important;
+}
+:where(body:has(.prototype-shell)) .upload-zone input {
+  margin-top: 6px;
+}
+:where(body:has(.prototype-shell)) .upload-zone small {
+  font-size: 12px;
+}
+
+
+
+:where(body:has(.prototype-shell)) #intake-files[hidden] {
+  display: none;
+}
+
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .modal header, :where(body:has(.prototype-shell)) .modal footer {
+  padding: 13px 18px;
+}
+:where(body:has(.prototype-shell)) .modal .body {
+  padding: 16px 18px;
+}
+
+@media(min-width:851px) {
+  body:has(.prototype-shell):has(.doc-workspace) .prototype-shell {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  body:has(.prototype-shell):has(.doc-workspace) .appbar, body:has(.prototype-shell):has(.doc-workspace) .casebar, body:has(.prototype-shell):has(.doc-workspace) .steps {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+  :where(body:has(.prototype-shell)) .review-workspace .decision {
+    box-shadow: none;
+  }
+  
+}
+@media(max-width:1150px) {
+  :where(body:has(.prototype-shell)) .doc-workspace {
+    grid-template-columns: 200px minmax(290px,1fr) 325px;
+  }
+  
+  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+    padding: 28px 24px;
+  }
+  :where(body:has(.prototype-shell)) .doc-scroll {
+    padding: 13px;
+  }
+  :where(body:has(.prototype-shell)) .casebar {
+    padding: 9px 13px;
+  }
+  :where(body:has(.prototype-shell)) .case-tools {
+    gap: 6px;
+  }
+  :where(body:has(.prototype-shell)) .doc-select span {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .doc-select select {
+    width: 190px;
+    max-width: 23vw;
+  }
+  :where(body:has(.prototype-shell)) .case-tools>.status {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .page {
+    padding: 17px 18px 82px;
+  }
+  :where(body:has(.prototype-shell)) .material-workspace {
+    grid-template-columns: minmax(0,1fr) 310px;
+  }
+  :where(body:has(.prototype-shell)) .library-summary>span {
+    padding: 9px 13px;
+  }
+  :where(body:has(.prototype-shell)) .step {
+    padding: 7px 10px;
+  }
+}
+@media(max-width:850px) {
+  :where(body:has(.prototype-shell)) .appbar {
+    padding: 0 12px;
+    height: 48px;
+  }
+  :where(body:has(.prototype-shell)) .appbar .right {
+    gap: 6px;
+  }
+  :where(body:has(.prototype-shell)) .appbar .right .demo-chip {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .casebar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  :where(body:has(.prototype-shell)) .case-tools {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  :where(body:has(.prototype-shell)) .doc-select select {
+    max-width: 42vw;
+  }
+  :where(body:has(.prototype-shell)) .casebar .case-name p {
+    font-size: 11px;
+  }
+  :where(body:has(.prototype-shell)) .steps {
+    top: 48px;
+    justify-content: flex-start;
+  }
+  :where(body:has(.prototype-shell)) .step {
+    flex: none;
+    min-height: 40px;
+  }
+  :where(body:has(.prototype-shell)) .step small {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .recent-strip{
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  :where(body:has(.prototype-shell)) .recent-progress {
+    border-left: 0;
+    border-top: 1px solid #53678d;
+    padding: 10px 0 0;
+  }
+  :where(body:has(.prototype-shell)) .material-workspace, :where(body:has(.prototype-shell)) .cols, :where(body:has(.prototype-shell)) .cols.equal {
+    grid-template-columns: 1fr;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace{
+    grid-template-columns: minmax(0,1fr) minmax(0,1.35fr);
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .review-side {
+    height: 440px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .doc-area {
+    height: 600px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .evidence-side {
+    grid-column: 1/-1;
+    min-height: 0;
+    overflow: visible;
+    border-top: 1px solid var(--line);
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .finding-body {
+    overflow: visible;
+  }
+   :where(body:has(.prototype-shell)) .flow-footer {
+    padding: 9px 12px;
+  }
+  :where(body:has(.prototype-shell)) .sticky-gates {
+    position: static;
+  }
+  :where(body:has(.prototype-shell)) .library-summary>span {
+    min-width: 30%;
+    border-bottom: 1px solid var(--line);
+  }
+  :where(body:has(.prototype-shell)) .library-summary>span b {
+    font-size: 18px;
+  }
+  
+}
+@media(max-width:480px) {
+  :where(body:has(.prototype-shell)) .appbar .right button:last-child {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .casebar .case-name {
+    gap: 6px;
+  }
+  :where(body:has(.prototype-shell)) .case-name h2 {
+    font-size: 14px;
+  }
+  :where(body:has(.prototype-shell)) .case-name button {
+    padding: 4px 7px;
+  }
+  :where(body:has(.prototype-shell)) .case-tools {
+    justify-content: space-between;
+  }
+  :where(body:has(.prototype-shell)) .case-tools .doc-select select {
+    width: 180px;
+    max-width: 47vw;
+  }
+  :where(body:has(.prototype-shell)) .case-tools button {
+    font-size: 11px;
+    padding: 4px 7px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace{
+    display: flex;
+    flex-direction: column;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .review-side {
+    height: 285px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .doc-area {
+    height: 510px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .evidence-side {
+    height: auto;
+  }
+   :where(body:has(.prototype-shell)) .flow-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 12px;
+  }
+  :where(body:has(.prototype-shell)) .flow-footer .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  :where(body:has(.prototype-shell)) .flow-footer .actions button {
+    font-size: 11.5px;
+    padding: 4px 8px;
+  }
+  :where(body:has(.prototype-shell)) .flow-footer p {
+    display: none;
+  }
+  
+  :where(body:has(.prototype-shell)) .heading {
+    gap: 12px;
+  }
+  :where(body:has(.prototype-shell)) .heading h1 {
+    font-size: 21px;
+  }
+  :where(body:has(.prototype-shell)) .library-summary>span {
+    min-width: 40%;
+  }
+  :where(body:has(.prototype-shell)) .table-wrap table {
+    min-width: 620px;
+  }
+  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+    padding: 20px;
+  }
+  
+  
+  
+}
+:where(body:has(.prototype-shell)) .review-workspace .doc-toolbar strong {
+  flex: 1;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .review-workspace .doc-toolbar .actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+:where(body:has(.prototype-shell)) .review-workspace .docfoot {
+  height: auto;
+  min-height: 35px;
+  flex: none;
+  gap: 6px;
+  padding: 4px 10px;
+}
+:where(body:has(.prototype-shell)) .review-workspace .docfoot>span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .layout-controls {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f4f7fb;
+}
+:where(body:has(.prototype-shell)) .layout-controls button {
+  min-height: 26px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+:where(body:has(.prototype-shell)) .layout-controls button.active {
+  background: white;
+  color: var(--blue);
+  border-color: var(--border);
+  font-weight: 650;
+}
+:where(body:has(.prototype-shell)) .layout-controls button:not(.active):hover {
+  color: var(--blue);
+  background: #eaf0fb;
+}
+:where(body:has(.prototype-shell)) .review-workspace .compact-footer .actions {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 5px;
+}
+:where(body:has(.prototype-shell)) .review-workspace .compact-footer .actions button {
+  min-width: 0;
+  padding: 3px 5px;
+  white-space: nowrap;
+  justify-content: center;
+}
+:where(body:has(.prototype-shell)) .review-workspace .compact-footer .actions button .svg {
+  margin-right: 3px;
+}
+:where(body:has(.prototype-shell)) .review-workspace .compact-footer small {
+  font-size: 11px;
+}
+
+
+
+:where(body:has(.prototype-shell)) .review-workspace .evidence-side .side-head .between p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .review-workspace .evidence-side .side-head .between .status {
+  flex: none;
+}
+
+
+
+
+
+
+
+
+
+
+@media(max-height:560px) and (min-width:851px) {
+  :where(body:has(.prototype-shell)) .review-workspace .side-head {
+    padding: 7px 10px;
+  }
+  
+  
+  :where(body:has(.prototype-shell)) .review-workspace .compact-footer {
+    padding: 5px 8px;
+  }
+  :where(body:has(.prototype-shell)) .review-workspace .compact-footer small {
+    font-size: 10.5px;
+  }
+  :where(body:has(.prototype-shell)) .review-workspace .doc-toolbar {
+    min-height: 35px;
+  }
+  
+}
+@media(max-width:850px) {
+  :where(body:has(.prototype-shell)) .review-workspace .layout-controls {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .review-workspace .docfoot {
+    justify-content: flex-start;
+  }
+}
+
+@media(max-height:560px) and (min-width:851px) {
+  :where(body:has(.prototype-shell)) .review-workspace .evidence-side .side-head>.between:last-child {
+    display: none;
+  }
+  
+  
+  
+  
+  :where(body:has(.prototype-shell)) .review-workspace .evidence-side .side-head h2 {
+    margin: 2px 0;
+  }
+}
+
+:where(body:has(.prototype-shell)) .casebar-overview .case-name {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .casebar-overview .case-name>div {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .casebar-overview .case-name h2 {
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .casebar-overview .case-tools {
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .case-overview .heading>.actions {
+  flex: none;
+  gap: 8px;
+}
+:where(body:has(.prototype-shell)) .case-overview .heading>.actions button {
+  white-space: nowrap;
+  min-height: 35px;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-summary {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  margin-top: 0;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-summary>span {
+  min-width: 0;
+  padding: 10px 17px;
+  white-space: normal;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-summary>span b {
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs .panel-head>div, :where(body:has(.prototype-shell)) .case-overview .workbench-cards .panel-head>div {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs .panel-head>.status, :where(body:has(.prototype-shell)) .case-overview .workbench-cards .panel-head>button {
+  flex: none;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs .table-wrap table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs th:first-child {
+  width: 39%;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(2) {
+  width: 20%;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(3), :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(4) {
+  width: 12%;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs th:last-child {
+  width: 17%;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs td {
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-file .file {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-file .file>span:last-child {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-file .file-name {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-next {
+  background: #f0f5ff;
+}
+:where(body:has(.prototype-shell)) .case-overview .doc-state-stack {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+}
+:where(body:has(.prototype-shell)) .case-overview .recommend-next {
+  font-size: 11px;
+  color: var(--blue);
+  font-weight: 600;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-action button {
+  min-width: 0;
+  white-space: nowrap;
+  min-height: 34px;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-cards .panel-head {
+  align-items: flex-start;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-cards .panel-head p {
+  margin-top: 4px;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-cards .list-row {
+  align-items: flex-start;
+  gap: 8px;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-cards .list-row>span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-cards .list-row .status {
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs .empty .svg {
+  width: 26px;
+  height: 26px;
+}
+:where(body:has(.prototype-shell)) .case-overview .workbench-docs .empty {
+  padding: 32px 15px;
+}
+@media(max-width:850px) {
+  :where(body:has(.prototype-shell)) .casebar-overview .case-tools {
+    width: auto;
+    margin-left: auto;
+    align-self: center;
+  }
+  :where(body:has(.prototype-shell)) .casebar-overview .case-tools>.status {
+    display: inline-flex;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .heading {
+    align-items: flex-start;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-summary {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-summary>span:nth-child(2n) {
+    border-right: 0;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-summary>span:nth-last-child(-n/**/+2) {
+    border-bottom: 0;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:first-child {
+    width: 34%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(2) {
+    width: 20%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(3), :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(4) {
+    width: 11%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:last-child {
+    width: 24%;
+  }
+}
+@media(max-width:700px) {
+  :where(body:has(.prototype-shell)) .case-overview .heading>.actions {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .heading>.actions button {
+    min-height: 36px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs .table-wrap {
+    overflow: visible;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs table, :where(body:has(.prototype-shell)) .case-overview .workbench-docs tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs tr {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 8px 12px;
+    padding: 13px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs tr:last-child {
+    border-bottom: 0;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-file, :where(body:has(.prototype-shell)) .case-overview .workbench-action {
+    grid-column: 1/-1;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-action button {
+    width: 100%;
+    justify-content: center;
+    min-height: 36px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .doc-state-stack {
+    gap: 2px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-summary>span {
+    padding: 10px 12px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-cards .panel-head>button {
+    font-size: 12px;
+  }
+}
+@media(max-width:480px) {
+  :where(body:has(.prototype-shell)) .casebar-overview .case-tools {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .heading>.actions {
+    gap: 7px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .heading>.actions button {
+    padding: 7px 10px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs .panel-head>.status {
+    font-size: 10px;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs .panel-head p {
+    line-height: 1.45;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-summary>span b {
+    font-size: 20px;
+  }
+}
+@media(min-width:701px) and (max-width:1050px) {
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:first-child {
+    width: 33%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(2) {
+    width: 19%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(3), :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:nth-child(4) {
+    width: 11%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-docs th:last-child {
+    width: 26%;
+  }
+  :where(body:has(.prototype-shell)) .case-overview .workbench-action button {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+}
+:where(body:has(.prototype-shell)) .material-page {
+  max-width: none;
+  padding: 14px 22px 80px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-page-top {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 10px 14px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-page-top h1 {
+  font-size: 21px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .material-page .material-page-top>.primary {
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .material-page .library-summary {
+  min-height: 0;
+  margin: 0;
+  justify-content: center;
+}
+:where(body:has(.prototype-shell)) .material-page .library-summary>span {
+  padding: 5px 10px;
+  min-width: fit-content;
+  flex: 1;
+  text-align: center;
+}
+:where(body:has(.prototype-shell)) .material-page .library-summary>span b {
+  font-size: 16px;
+}
+:where(body:has(.prototype-shell)) .material-page>.notice {
+  margin-bottom: 10px;
+  padding: 7px 11px;
+  align-items: center;
+}
+:where(body:has(.prototype-shell)) .material-page>.notice>div {
+  display: flex;
+  align-items: baseline;
+  gap: 7px 12px;
+  flex-wrap: wrap;
+}
+:where(body:has(.prototype-shell)) .material-page>.notice p {
+  margin-top: 0;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .material-page>.notice .svg {
+  margin-top: 0;
+}
+:where(body:has(.prototype-shell)) .material-page .material-workspace {
+  grid-template-columns: minmax(330px,min(36%,500px)) minmax(0,1fr);
+  align-items: stretch;
+  gap: 14px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory, :where(body:has(.prototype-shell)) .material-page .material-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .panel-head {
+  padding: 10px 12px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .panel-head .actions {
+  gap: 6px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .panel-head button {
+  padding: 5px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .material-page .directory-controls {
+  padding: 9px 10px;
+  gap: 6px;
+}
+:where(body:has(.prototype-shell)) .material-page .directory-controls .search {
+  flex: 1;
+  max-width: none;
+  min-width: 130px;
+}
+:where(body:has(.prototype-shell)) .material-page .directory-controls .search input {
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .material-page .directory-controls .actions {
+  width: 100%;
+  gap: 6px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory th, :where(body:has(.prototype-shell)) .material-page .material-directory td {
+  padding: 8px 8px;
+  vertical-align: top;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory th:first-child, :where(body:has(.prototype-shell)) .material-page .material-directory td:first-child {
+  width: 44px;
+  text-align: center;
+  vertical-align: middle;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory th:last-child {
+  width: 108px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .material-file {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .material-file .file {
+  gap: 7px;
+  align-items: flex-start;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .file-icon {
+  width: 27px;
+  height: 31px;
+  font-size: 9px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .file-name {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .file small {
+  margin-top: 1px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .file small.file-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .file-meta .status {
+  padding: 1px 6px;
+  font-size: 11px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-directory .compact-select {
+  width: 100%;
+  max-width: none;
+  padding: 4px;
+  font-size: 11.5px;
+}
+
+
+
+:where(body:has(.prototype-shell)) .material-page .material-detail .panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-detail .panel-head>div {
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .material-page .material-detail .panel-head h2 {
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .material-page .material-detail .panel-head .light {
+  white-space: nowrap;
+}
+
+
+
+
+
+:where(body:has(.prototype-shell)) .material-page .material-detail .preview {
+  flex: 1;
+  overflow: auto;
+  min-height: 380px;
+  height: auto;
+  padding: 16px;
+  background: var(--canvas);
+  overscroll-behavior: contain;
+}
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .material-page .material-detail .material-detail-foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+:where(body:has(.prototype-shell)) .material-page .material-detail .material-detail-foot .actions {
+  margin: 0;
+  gap: 6px;
+}
+:where(body:has(.prototype-shell)) .material-page .material-detail .material-detail-foot button {
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 5px 9px;
+}
+
+
+
+
+
+
+@media(min-width:851px) and (min-height:760px) {
+  body:has(.prototype-shell):has(.material-page) .prototype-shell {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  body:has(.prototype-shell):has(.material-page) .appbar, body:has(.prototype-shell):has(.material-page) .casebar, body:has(.prototype-shell):has(.material-page) .steps {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .material-page {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 72px;
+  }
+  :where(body:has(.prototype-shell)) .material-page>.material-page-top, :where(body:has(.prototype-shell)) .material-page>.notice {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-workspace {
+    flex: 1;
+    min-height: 0;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-detail .preview{
+    min-height: 0;
+  }
+}
+@media(max-width:850px) {
+  :where(body:has(.prototype-shell)) .material-page {
+    padding: 12px 14px 86px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-workspace {
+    grid-template-columns: minmax(0,1fr);
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-directory .table-wrap {
+    max-height: 260px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-detail .preview {
+    min-height: 380px;
+    height: 60dvh;
+  }
+  
+  :where(body:has(.prototype-shell)) .material-page .material-page-top {
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 8px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-page-top .library-summary {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-page-top>.primary {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  :where(body:has(.prototype-shell)) .material-page .library-summary>span {
+    padding: 5px 10px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-directory th:last-child {
+    width: 120px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-detail {
+    scroll-margin-top: 100px;
+  }
+}
+@media(max-width:480px) {
+  :where(body:has(.prototype-shell)) .material-page {
+    padding: 10px 10px 116px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-page-top h1 {
+    font-size: 19px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .library-summary>span {
+    padding: 5px 8px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-directory th:first-child, :where(body:has(.prototype-shell)) .material-page .material-directory td:first-child {
+    width: 36px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-directory th:last-child {
+    width: 103px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-directory th, :where(body:has(.prototype-shell)) .material-page .material-directory td {
+    padding: 7px 5px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-directory .file-icon {
+    display: none;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-detail .preview {
+    padding: 10px;
+  }
+  
+  
+  :where(body:has(.prototype-shell)) .material-page .material-detail .panel-head {
+    padding: 9px 10px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .material-detail .panel-head h2 {
+    font-size: 15px;
+  }
+  :where(body:has(.prototype-shell)) .material-page .flow-footer .actions {
+    flex-wrap: wrap;
+  }
+}
+:where(body:has(.prototype-shell)) .setup-plan-page .heading {
+  margin-bottom: 10px;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+@media(max-width:850px), (max-height:759px) {
+  :where(body:has(.prototype-shell)) .material-page .material-detail .preview {
+    flex: 0 0 auto;
+    height: max(380px,60dvh);
+  }
+  
+}
+@media(min-width:851px) and (max-height:759px) {
+  :where(body:has(.prototype-shell)) .material-page .material-directory .table-wrap {
+    max-height: 420px;
+  }
+}
+:where(body:has(.prototype-shell)) .supplement-attachment {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+:where(body:has(.prototype-shell)) .supplement-attachment .upload-zone {
+  min-height: 86px;
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .supplement-attachment [hidden] {
+  display: none !important;
+}
+:where(body:has(.prototype-shell)) .supplement-attachment #supplement-file-remove {
+  justify-self: start;
+  white-space: nowrap;
+}
+
+:where(body:has(.prototype-shell)) .account-page {
+  max-width: 1120px;
+  padding: 20px 26px 42px;
+}
+:where(body:has(.prototype-shell)) .account-page .heading {
+  margin-bottom: 14px;
+}
+:where(body:has(.prototype-shell)) .account-page .heading>.actions {
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  margin-bottom: 14px;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary .profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 650;
+  font-size: 22px;
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary .profile-identity {
+  min-width: 0;
+  flex: 1;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary .profile-identity h2 {
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary .profile-identity p {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary .account-points {
+  text-align: right;
+  margin-left: auto;
+  white-space: nowrap;
+}
+:where(body:has(.prototype-shell)) .account-profile-summary .account-points strong {
+  display: block;
+  font-size: 26px;
+  line-height: 1.2;
+  color: var(--nav);
+  font-variant-numeric: tabular-nums;
+}
+:where(body:has(.prototype-shell)) .account-page .account-grid {
+  display: grid;
+  grid-template-columns: minmax(0,1.2fr) minmax(0,1fr);
+  align-items: start;
+  gap: 14px;
+}
+:where(body:has(.prototype-shell)) .account-page form {
+  display: grid;
+  gap: 13px;
+}
+:where(body:has(.prototype-shell)) .account-page form .field input {
+  font-weight: 400;
+  min-height: 38px;
+}
+:where(body:has(.prototype-shell)) .account-page .account-identity-row {
+  display: grid;
+  grid-template-columns: 100px minmax(0,1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+:where(body:has(.prototype-shell)) .account-page .account-identity-row:last-child {
+  border-bottom: 0;
+}
+:where(body:has(.prototype-shell)) .account-page .account-identity-row b {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+:where(body:has(.prototype-shell)) .account-page .account-identity-row small {
+  display: block;
+  margin-top: 3px;
+}
+:where(body:has(.prototype-shell)) .account-page .account-password {
+  margin: 13px 0 0;
+}
+:where(body:has(.prototype-shell)) .account-page .account-password form {
+  padding: 12px 0;
+}
+:where(body:has(.prototype-shell)) .account-page .account-message {
+  min-height: 18px;
+  font-size: 12px;
+}
+:where(body:has(.prototype-shell)) .account-page .account-message.ok {
+  color: var(--green);
+}
+:where(body:has(.prototype-shell)) .account-page .account-message.error {
+  color: var(--red);
+}
+:where(body:has(.prototype-shell)) .account-page .account-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 16px;
+}
+:where(body:has(.prototype-shell)) .account-page .account-footer p {
+  font-size: 12px;
+  color: var(--muted);
+}
+@media(max-width:760px) {
+  :where(body:has(.prototype-shell)) .account-page {
+    padding: 15px 14px 32px;
+  }
+  :where(body:has(.prototype-shell)) .account-page .account-grid {
+    grid-template-columns: minmax(0,1fr);
+  }
+}
+@media(max-width:420px) {
+  :where(body:has(.prototype-shell)) .account-profile-summary {
+    padding: 13px 11px;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  :where(body:has(.prototype-shell)) .account-profile-summary .profile-avatar {
+    width: 43px;
+    height: 43px;
+    font-size: 19px;
+  }
+  :where(body:has(.prototype-shell)) .account-profile-summary .account-points strong {
+    font-size: 21px;
+  }
+  :where(body:has(.prototype-shell)) .account-page .account-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  :where(body:has(.prototype-shell)) .account-page .heading button {
+    padding: 5px 8px;
+    white-space: nowrap;
+  }
+}
+:where(body:has(.prototype-shell)) .account-page .account-password summary .svg {
+  margin-left: auto;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .file-icon {
+  white-space: nowrap;
+  font-size: 9px;
+}
+
+
+
+
+:where(body:has(.prototype-shell)) .modal {
+  display: flex;
+  flex-direction: column;
+  max-height: min(90dvh,calc(100dvh - 24px));
+  overflow: hidden;
+}
+:where(body:has(.prototype-shell)) .modal>header, :where(body:has(.prototype-shell)) .modal>footer {
+  flex: none;
+}
+:where(body:has(.prototype-shell)) .modal>.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:where(body:has(.prototype-shell)) .modal>footer {
+  flex-wrap: wrap;
+}
+
+:where(body:has(.prototype-shell)) .modal .list-row p, :where(body:has(.prototype-shell)) .modal .list-row b {
+  overflow-wrap: anywhere;
+}
+
+
+
+
+
+
+
+
+:where(body:has(.prototype-shell)) .doc-toolbar strong small {
+  white-space: nowrap;
+}
+
+
+
+
+
+:where(body:has(.prototype-shell)) .review-workspace .empty .actions {
+  justify-content: center;
+}
+:where(body:has(.prototype-shell)) .modal .body>small {
+  display: block;
+}
+@media(max-width:480px) {
+  
+  :where(body:has(.prototype-shell)) .modal>footer {
+    padding: 10px;
+  }
+  :where(body:has(.prototype-shell)) .modal .form-grid {
+    grid-template-columns: minmax(0,1fr);
+  }
+  :where(body:has(.prototype-shell)) .modal .body {
+    padding: 12px;
+  }
+  
+  
+  
+  
+}
+
+
+@media(max-width:600px) {
+  :where(body:has(.prototype-shell)) .modal .intake-table table, :where(body:has(.prototype-shell)) .modal .intake-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table tr {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 4px 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table tr:last-child {
+    border-bottom: 0;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table td {
+    display: block;
+    min-width: 0;
+    border: 0;
+    padding: 3px 5px !important;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table td:first-child {
+    grid-column: 1/-1;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table td:first-child .file {
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table select {
+    width: 100%;
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table button {
+    white-space: nowrap;
+  }
+  :where(body:has(.prototype-shell)) .modal .intake-table {
+    max-height: 240px;
+  }
+  :where(body:has(.prototype-shell)) .modal .body>.stack>.between {
+    gap: 8px;
+  }
+  :where(body:has(.prototype-shell)) .modal .body>.stack>.between button {
+    flex: none;
+    max-width: 46%;
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .modal>.footer {
+    flex: none;
+  }
+}
+@media(max-width:850px) {
+  body:has(.prototype-shell):has(.doc-workspace) .prototype-shell {
+    height: 100dvh;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  body:has(.prototype-shell):has(.doc-workspace) .appbar, body:has(.prototype-shell):has(.doc-workspace) .casebar, body:has(.prototype-shell):has(.doc-workspace) .steps {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace{
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+  
+  
+  
+  
+  
+  :where(body:has(.prototype-shell)) .doc-workspace>.review-side, :where(body:has(.prototype-shell)) .doc-workspace>.doc-area, :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side {
+    display: none;
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+    border: 0;
+  }
+  
+  :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side .finding-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace>.review-side .side-head, :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side>.side-head, :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side>.tabs, :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side>.decision {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side>.pad {
+    overflow: auto;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .document:not(.file-badge) {
+    min-height: 660px;
+  }
+  :where(body:has(.prototype-shell)) .approval-workspace .approval-decision {
+    padding: 7px 10px;
+  }
+  :where(body:has(.prototype-shell)) .approval-workspace .approval-decision p {
+    font-size: 10px;
+  }
+  :where(body:has(.prototype-shell)) .review-workspace .decision textarea {
+    max-height: 80px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .side-head {
+    padding: 8px 10px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .side-head h2 {
+    line-height: 1.4;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .side-head.compact .between {
+    min-width: 0;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .compact-footer {
+    flex: none;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .doc-scroll {
+    min-height: 0;
+  }
+  
+  
+  
+  
+}
+@media(max-height:620px) and (max-width:850px) {
+  :where(body:has(.prototype-shell)) .doc-workspace .side-head h2 {
+    font-size: 13px;
+  }
+  :where(body:has(.prototype-shell)) .doc-workspace .side-head {
+    padding: 5px 8px;
+  }
+   :where(body:has(.prototype-shell)) .approval-workspace .approval-decision p {
+    display: none;
+  }
+  
+  :where(body:has(.prototype-shell)) .review-workspace .decision textarea {
+    min-height: 42px;
+    max-height: 58px;
+  }
+  
+  
+  :where(body:has(.prototype-shell)) .approval-workspace .approval-decision {
+    gap: 5px;
+  }
+  
+}

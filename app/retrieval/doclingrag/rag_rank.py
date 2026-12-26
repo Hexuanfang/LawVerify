@@ -3,7 +3,7 @@
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
-from threading import local
+from functools import partial
 
 import numpy as np
 
@@ -88,24 +88,16 @@ def score_pairs(ranker, pairs, progress=None, *, parallel=False):
             if progress is not None:
                 progress("rerank_pairs", done, len(ordered))
 
-    workers = getattr(ranker, "batch_workers", 1) if parallel and len(ordered) >= 256 else 1
+    workers = getattr(ranker, "batch_workers", 1) if parallel and len(batches) >= 16 else 1
     if workers == 1:
         collect(score(ranker, batch) for batch, _ in batches)
         return
 
-    from .neural import Reranker
-
-    state = local()
-
-    def score_independent(batch):
-        if not hasattr(state, "model"):
-            state.model = Reranker(ranker.directory, threads=ranker.threads)
-        return score(state.model, batch)
-
-    # INT8 分数受批次内输入影响，保持原有每批输入及顺序，只并行执行独立批次。
+    # 先完成惰性初始化。线程共享只读分词器和推理会话，保留 INT8 批次及写回顺序。
+    ranker.load()
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        collect(pool.map(score_independent, (batch for batch, _ in batches)))
+        collect(pool.map(partial(score, ranker), (batch for batch, _ in batches)))
     finally:
         pool.shutdown(cancel_futures=True)
 

@@ -8,11 +8,10 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+from desktop_backend.association_errors import association_error_record
 from desktop_backend.gateway import GatewayHTTPError
 
-from .association import associate, authority_snapshot, build, get_json, json_bytes, put_json, source_catalog
-from .docx import read_document
-from .paragraph_marker import QwenParagraphMarker
+from .indexing import build, get_json, json_bytes, put_json
 
 
 PREPARATION_MODEL_THREADS = min(4, os.cpu_count() or 1)
@@ -48,29 +47,75 @@ def report_phase(progress):
     return report
 
 
-def prepare_index(directory, progress=None, *, visual_cloud=True):
+def desktop_sources(directory, data, reused, export_parsed):
+    """桌面建库直接从哈希匹配的原件生成段落，保留原生 Word 的引用位置。"""
+    from retrieval.doclingrag.evidence_v2 import Record
+    from retrieval.doclingrag.index import Evidence
+    from .desktop_parse import plain_word_body
+
+    sources = projected_sources(directory)
+    if export_parsed:
+        return sources
+    for item in data["documents"]:
+        name = item["path"]
+        path = directory / "materials" / name
+        if (name in sources or name in reused or path.suffix.lower() != ".docx"
+                or not path.resolve().is_relative_to((directory / "materials").resolve())):
+            continue
+        body = plain_word_body(path, item["sha256"])
+        if body is None or any(len(row["text"]) > 650 for row in body["segments"]):
+            continue
+        sources[name] = [(Evidence(name, row["label"], (), row["text"].strip()), Record("document", ""))
+                         for row in body["segments"]]
+    return sources
+
+
+def prepare_index(directory, progress=None, *, visual_cloud=True, export_parsed=True, reuse_models=False):
+    from .task_flow import current, digest
+    flow = current()
+    if flow is not None and flow.audit is not None:
+        identity = digest([get_json(directory / "manifest.json"), visual_cloud])
+        return flow.task("D0.index", identity, lambda: _prepare_index(
+            directory, progress, visual_cloud=visual_cloud, export_parsed=export_parsed, reuse_models=reuse_models), after=())
+    return _prepare_index(directory, progress, visual_cloud=visual_cloud, export_parsed=export_parsed, reuse_models=reuse_models)
+
+
+def _prepare_index(directory, progress, *, visual_cloud, export_parsed, reuse_models):
     manifest = directory / "manifest.json"
     corpus = directory / "materials"
     work = directory / "review"
     report = report_phase(progress)
     data = get_json(manifest)
+    models = None
     if data["documents"]:
+        if reuse_models:
+            from retrieval.doclingrag.neural import bundled_models
+
+            workers = max(1, min(4, (os.cpu_count() or 1) // PREPARATION_MODEL_THREADS))
+            models = bundled_models(threads=PREPARATION_MODEL_THREADS, rerank_workers=workers)
         reused = directory / "reused-sources.json"
         excluded = directory / "excluded-pages.json"
         supplements = directory / "visual-supplements.json"
-        build(corpus, manifest, work, 4, projected_sources=projected_sources(directory),
-              reused_sources=get_json(reused) if reused.is_file() else None,
+        reused_sources = get_json(reused) if reused.is_file() else {}
+        build(corpus, manifest, work, 4, projected_sources=desktop_sources(directory, data, reused_sources, export_parsed),
+              reused_sources=reused_sources,
               excluded_pages=get_json(excluded) if excluded.is_file() else None,
               progress=report if progress is not None else None, model_threads=PREPARATION_MODEL_THREADS,
-              visual_cloud=visual_cloud, visual_supplements=get_json(supplements) if supplements.is_file() else None)
+              visual_cloud=visual_cloud, visual_supplements=get_json(supplements) if supplements.is_file() else None,
+              export_parsed=export_parsed, models=models)
     else:
         report("index_vectors")
         build_empty(work, data, corpus)
+    return models
 
 
-def prepare_document(directory, stage, policy, progress=None):
+def prepare_document(directory, stage, policy, progress=None, *, cache_only=False, prepared_models=None,
+                     prepared_report=None):
     import tomllib
-    from .upstream import event_date, profile_for
+    from .association import associate, authority_snapshot, source_catalog
+    from .docx import read_document
+    from .paragraph_marker import QwenParagraphMarker
+    from .upstream import event_date, profile_for, review_categories, scope_mode
 
     remote_marker = False
     approved = None
@@ -98,6 +143,10 @@ def prepare_document(directory, stage, policy, progress=None):
     decomposition_path = directory / "decomposition-input.json"
     decomposition_context = (get_json(decomposition_path) if decomposition_path.is_file() else
                              (upstream or {}).get("decompositionContext", {}))
+    # 桌面方案页展示原文候选。用户确认方案之后才开始在线筛选及主张拆解。
+    provisional = upstream is not None and decomposition_context.get("defer_decomposition") is True and not upstream.get("confirmed")
+    if provisional:
+        remote_marker = False
     legal = policy_profile.get("legal_egress") or {}
     if upstream is not None:
         selected_legal = upstream.get("confirmed", {}).get("legal") or {}
@@ -108,14 +157,22 @@ def prepare_document(directory, stage, policy, progress=None):
             legal = {"statutes": online and selected_legal.get("statutes") is True,
                      "guiding_cases": online and selected_legal.get("guidingCases") is True,
                      "external_case_numbers": selected_legal.get("externalCases", []) if online else []}
+    if upstream is not None and ("legal" not in review_categories(upstream) or scope_mode(upstream) in ("facts_evidence", "facts_amounts")):
+        legal = {"statutes": False, "guiding_cases": False, "external_case_numbers": []}
     decomposition_context = {**decomposition_context, "model_transfer_allowed": remote_marker,
                              "legal_permissions": legal}
     marker = (QwenParagraphMarker(os.environ.get("DOCUMENT_REVIEW_MODEL_BASE_URL", ""),
                                   os.environ.get("DOCUMENT_REVIEW_MODEL_TOKEN", ""),
                                   progress=(lambda done, total: report("paragraph_screening", done, total)) if progress is not None else None)
-              if remote_marker else LocalParagraphMarker())
+              if remote_marker and not cache_only else LocalParagraphMarker())
+    if remote_marker and not cache_only and upstream is not None and upstream.get("confirmed") and decomposition_context.get("policy_mode") == "online":
+        marker.allow_conservative_screening = True
+    from .task_flow import compatibility
+    if remote_marker and compatibility():
+        marker.claim_parallelism = marker.claim_repair_parallelism = 1
+        marker.claim_parallel_screening = False
     batch_cache = directory / "claim-batch-cache.json"
-    if remote_marker and batch_cache.is_file():
+    if remote_marker and not cache_only and batch_cache.is_file():
         from .claim_batches import ClaimBatchCache
         checkpoint = get_json(batch_cache)
         marker.claim_batch_cache = ClaimBatchCache(checkpoint["path"], marker.claim_cache_identity,
@@ -148,7 +205,8 @@ def prepare_document(directory, stage, policy, progress=None):
               model_threads=PREPARATION_MODEL_THREADS,
               progress=report if progress is not None else None, upstream=upstream, procedure_sources=procedure_sources,
               previous_association=previous_association, decomposition_context=decomposition_context,
-              previous_reviewed=previous_reviewed, rerank_cache=rerank_cache)
+              previous_reviewed=previous_reviewed, rerank_cache=rerank_cache, cache_only=cache_only,
+              prepared_models=prepared_models, prepared_report=prepared_report)
     associated = work / "associated"
     candidates = associated / "upstream-candidates.json"
     if upstream is not None and candidates.is_file():
@@ -177,8 +235,8 @@ def prepare_document(directory, stage, policy, progress=None):
 
 
 def prepare(directory, stage, policy, progress=None, *, visual_cloud=True):
-    prepare_index(directory, progress, visual_cloud=visual_cloud)
-    prepare_document(directory, stage, policy, progress)
+    models = prepare_index(directory, progress, visual_cloud=visual_cloud, reuse_models=True)
+    prepare_document(directory, stage, policy, progress, prepared_models=models)
 
 
 def projected_sources(directory):
@@ -201,21 +259,29 @@ def projected_sources(directory):
     return entries
 
 
-def finish(directory, config, progress=None, *, force_full=False, legal_source_cache=None, legacy_legal_source_cache=None):
+def finish(directory, config, progress=None, *, force_full=False, legal_source_cache=None, legacy_legal_source_cache=None,
+           checkpoint_path=None):
     from .run_local import verify
     from .review import DESKTOP_BATCH_TIMEOUT, desktop_document_timeout
 
     work = directory / "review"
     previous_path = directory / "prior-review.json"
     previous = get_json(previous_path) if previous_path.is_file() and not force_full else None
+    resume_path = directory / "resume-review.json"
+    if resume_path.is_file():
+        previous = get_json(resume_path)
+        force_full = False
     selection_path = directory / "claim-selection.json"
     claim_selection = get_json(selection_path) if selection_path.is_file() else None
     connections = get_json(work / "associated" / "connections.json")
+    published = []
     verify(work, config, DESKTOP_BATCH_TIMEOUT, None, bind_desktop_policy=config is not None, progress=progress,
            document_timeout=desktop_document_timeout(connections["blocks"]),
            previous=previous, dependency_output=work / "review-dependencies.json", force_full=force_full,
-           legal_source_cache=legal_source_cache, legacy_legal_source_cache=legacy_legal_source_cache, claim_selection=claim_selection)
-    result = get_json(work / "final.json")
+           legal_source_cache=legal_source_cache, legacy_legal_source_cache=legacy_legal_source_cache, claim_selection=claim_selection,
+           checkpoint_path=checkpoint_path, checkpoint_identity=get_json(directory / "checkpoint-input.json") if checkpoint_path is not None else None,
+           on_published=published.append)
+    result = published[0]
     projected = directory / "projected-materials.json"
     if projected.is_file() and "coverage" in result:
         names = get_json(projected)
@@ -240,6 +306,13 @@ def finish(directory, config, progress=None, *, force_full=False, legal_source_c
 
 
 def main():
+    from desktop_backend.task_audit import worker_flow
+
+    with worker_flow():
+        return run_command()
+
+
+def run_command():
     os.environ["LAWVERIFY_DESKTOP_GATEWAY"] = "1"
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("parse", "prepare", "index", "associate", "finish"))
@@ -254,8 +327,18 @@ def main():
     parser.add_argument("--force-full", action="store_true")
     parser.add_argument("--legal-source-cache", type=Path)
     parser.add_argument("--legacy-legal-source-cache", type=Path)
+    parser.add_argument("--checkpoint-path", type=Path)
+    parser.add_argument("--preload-draft", action="store_true")
     args = parser.parse_args()
     try:
+        prepared_report = None
+        if args.preload_draft:
+            from .docx import read_document
+            from . import association
+
+            prepared_report = read_document(args.directory / "document.docx", include_structure=True)
+            if sys.stdin.buffer.read(1) != b"1":
+                return
         if args.command == "parse":
             from .desktop_parse import parse_material
 
@@ -270,9 +353,11 @@ def main():
         elif args.command in ("prepare", "index", "associate"):
             if args.command != "index" and args.stage is None:
                 parser.error("prepare/associate requires --stage")
-            action = (lambda progress: prepare_index(args.directory, progress, visual_cloud=args.allow_visual_ocr)) if args.command == "index" else (
+            action = (lambda progress: prepare_index(args.directory, progress, visual_cloud=args.allow_visual_ocr,
+                                                     export_parsed=False)) if args.command == "index" else (
                 lambda progress: prepare(args.directory, args.stage, args.config, progress, visual_cloud=args.allow_visual_ocr)
-                if args.command == "prepare" else prepare_document(args.directory, args.stage, args.config, progress))
+                if args.command == "prepare" else prepare_document(args.directory, args.stage, args.config, progress,
+                                                                     prepared_report=prepared_report))
             if args.progress:
                 with (args.directory / "progress.jsonl").open("ab", buffering=0) as stream:
                     action(lambda event: stream.write(
@@ -285,16 +370,17 @@ def main():
                     result = finish(args.directory, args.config, lambda event: stream.write(
                         (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")),
                                     force_full=args.force_full, legal_source_cache=args.legal_source_cache,
-                                    legacy_legal_source_cache=args.legacy_legal_source_cache)
+                                    legacy_legal_source_cache=args.legacy_legal_source_cache, checkpoint_path=args.checkpoint_path)
             else:
                 result = finish(args.directory, args.config, force_full=args.force_full,
                                 legal_source_cache=args.legal_source_cache,
-                                legacy_legal_source_cache=args.legacy_legal_source_cache)
+                                legacy_legal_source_cache=args.legacy_legal_source_cache, checkpoint_path=args.checkpoint_path)
             sys.stdout.buffer.write(json_bytes(result))
     except GatewayHTTPError as error:
         parser.exit(2, f"{error}\n{error.record()}\n")
     except (KeyError, ImportError, OSError, TypeError, ValueError, sqlite3.Error) as error:
-        parser.exit(2, f"桌面核验失败（{type(error).__name__}）。\n")
+        record = f"{association_error_record(error)}\n" if args.command == "associate" else ""
+        parser.exit(2, f"桌面核验失败（{type(error).__name__}）。\n{record}")
     return 0
 
 

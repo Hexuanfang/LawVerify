@@ -5,6 +5,20 @@ import { applyDatePlan, canPass, changeMaterial, confirmMaterialChange, dateChan
 import { canResumeReview, claimReviewFragmentReady, claimReviewNote, claimReviewReady, importHarnessReceipt, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from '../src/lib/harness.js';
 const demo=JSON.parse(readFileSync(new URL('../src/data/demo.json',import.meta.url),'utf8'));
 
+test('已支持付款的覆盖统计在回执导入和旧案卷重新打开后均显示事实获支持',async()=>{
+  const {fromSnapshot}=await import('../src/lib/native.js');
+  const record={documents:[{id:'draft',sha256:'hash'}],materials:[],items:[]};
+  const result={conclusion:{status:'ALL_CHECKED_SUPPORTED'},evidence:{summary:{status:'ALL_SUPPORTED'},claims:[{verdict:'SUPPORTED'}]}};
+  const receipt={document:{sha256:'hash'},items:[{fragment_id:'a',text:'已付款',result}]};
+  const imported=importHarnessReceipt(receipt,record,'draft');
+  assert.deepEqual(imported.harnessCoverage[0],['事实与证据','1 项事实均获支持']);
+  const stale={...imported,harnessCoverage:[['事实与证据','1 项未返回']],items:[{...imported.items[0],coverage:[['事实与证据','未返回']]}]};
+  const restored=fromSnapshot(stale);
+  assert.deepEqual(restored.harnessCoverage,imported.harnessCoverage);
+  assert.equal(restored.items[0].harnessResult,result);
+  assert.equal(stale.items[0].coverage[0][1],'未返回');
+});
+
 test('continuous review skips only documents with a matching saved complete receipt and review items',()=>{
   const doc=id=>({id,file:{hash:id}});
   const record={documents:[doc('first'),{...doc('second'),phase:'awaiting'},doc('third'),doc('fourth'),doc('fifth')],

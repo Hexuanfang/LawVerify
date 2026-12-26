@@ -67,3 +67,7 @@ test('仅原生当前运行回执可导入已验证继承审计，导入外部�
   assert.deepEqual(importHarnessReceipt(receipt,record,'d','doc').harnessReceipts.d.claimDecisions,{});
   assert.equal(importHarnessReceipt(receipt,record,'d','doc',{inheritAudits:true}).harnessReceipts.d.claimDecisions.x.runId,'new');
 });
+
+test('尚无编辑标题的原文候选可显示原始主张',()=>{
+  assert.equal(claimTitle({}, {candidate_id:'legacy',statement:'原文候选'}),'原文候选');
+});

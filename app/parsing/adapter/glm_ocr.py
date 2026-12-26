@@ -109,7 +109,7 @@ class GlmOcr:
         self.timeout = timeout
         output.mkdir(parents=True, exist_ok=True)
 
-    def _gateway_request(self, file, request_id, expected_pages=None):
+    def _gateway_request(self, file, request_id, expected_pages, *, before_send):
         from desktop_backend.account import NoRedirect
         from desktop_backend.gateway import gateway_origin
 
@@ -121,11 +121,13 @@ class GlmOcr:
                           json.dumps(payload).encode("utf-8"),
                           {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
                            "X-Ai-Request-Id": str(request_id)}, method="POST")
-        with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
-            data = response.read(8_000_001)
-        if len(data) > 8_000_000:
-            raise ValueError("云端区域识别响应过大")
-        return json.loads(data)
+        from desktop_backend.task_cost import paid_request
+        with paid_request("document_parse", str(request_id), before_send=before_send):
+            with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
+                data = response.read(8_000_001)
+            if len(data) > 8_000_000:
+                raise ValueError("云端区域识别响应过大")
+            return json.loads(data)
 
     def request(self, crop: Crop, *, source_sha256: str, authorized: bool) -> dict:
         return self._submit(crop, source_sha256=source_sha256, authorized=authorized)
@@ -148,20 +150,31 @@ class GlmOcr:
                       "crop_sha256": sha256(crop.data).hexdigest(), "bytes": len(crop.data), "mime": crop.mime}
             if expected_pages is not None:
                 record["page_count"] = expected_pages
-            write_json(target, record)
+            submitted = False
+
+            def mark_submitted():
+                nonlocal submitted
+                write_json(target, record)
+                submitted = True
+
             start = time.perf_counter()
             try:
                 file = f"data:{crop.mime};base64,{encoded}"
                 if self.gateway:
                     record["gateway_request_id"] = str(nonce)
-                    response = self._gateway_request(file, nonce, expected_pages)
+                    response = self._gateway_request(file, nonce, expected_pages, before_send=mark_submitted)
                 else:
+                    mark_submitted()
                     with self.client_type(api_key=self.api_key, base_url=ENDPOINT, timeout=self.timeout, max_retries=0) as client:
                         response = client.layout_parsing.create(model=MODEL, file=file, request_id=request_id,
                                                                 return_crop_images=False, need_layout_visualization=False)
                     response = response.model_dump(mode="json")
                 record.update(status="success", http_status=200, response=response)
             except Exception as exc:
+                if not submitted:
+                    # 预算、权限或报价检查失败时，尚未进入 OCR 传输层。
+                    return {"request_id": None, "status": "not_sent", "error": type(exc).__name__,
+                            "seconds": time.perf_counter() - start, "cost_usd": None}
                 # SDK 的明确 HTTP 拒绝可以记录；网络状态不明时避免重复收费请求。
                 status = exc.code if isinstance(exc, HTTPError) else getattr(exc, "status_code", None)
                 response = getattr(exc, "response", None)

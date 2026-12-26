@@ -6,17 +6,17 @@ from collections import defaultdict
 from copy import deepcopy
 
 from .decomposition import fingerprint
-from .decomposition_claims import (EXTRACTION_INSTRUCTIONS, RULE_VERSION as CLAIM_RULE_VERSION, PROMPT_VERSION as CLAIM_PROMPT_VERSION, anchor, claim_source_blocks,
-                                   extraction_inputs, local_candidates, model_batches, model_failure_reason, read_model_candidates, table_columns)
+from .decomposition_claims import (CASE, LAW, EXTRACTION_INSTRUCTIONS, RULE_VERSION as CLAIM_RULE_VERSION, PROMPT_VERSION as CLAIM_PROMPT_VERSION, anchor, claim_source_blocks,
+                                   clauses, extraction_inputs, local_candidates, model_batches, model_failure_reason, read_model_candidates, table_columns)
 from .claim_batches import TRANSIENT_FAILURES, PriorBatchUnresolved, checkpoint_key, evaluate_batch, execute_batches
-from .decomposition_normalization import FIELD_RULES, anchor_key, competing_anchor_overlap, contains, normalize_claims, overlaps, stable_id, values
+from .decomposition_normalization import FIELD_RULES, anchor_key, competing_anchor_overlap, contains, fields_for, normalize_claims, occurrence_key, overlaps, semantic_key, stable_id, text_key, values
 from .decomposition_review_rules import (SEMANTIC_FIELDS, canonical_row, check_signature, mechanical_inventory, original_semantics_supported,
                                          source_index, validate_structure)
 
 
-REVIEW_RULE_VERSION = "decomposition-review-v1.16"
-REVIEW_PROMPT_VERSION = "qwen-independent-review-v17"
-REPAIR_PROMPT_VERSION = "qwen-local-repair-v17"
+REVIEW_RULE_VERSION = "decomposition-review-v1.22"
+REVIEW_PROMPT_VERSION = "qwen-independent-review-v22"
+REPAIR_PROMPT_VERSION = "qwen-local-repair-v24"
 REVIEW_INSTRUCTIONS = ("你是独立的第二轮文书拆解复核人员。仅依据给定原文及区域规则重新列出完整的核验事项；"
                        "不要推测首轮结果，也不要评价证据能否证明事实。必须检查拆分、归并、角色、转述、否定、条件及引用。"
                        "每个语义事项均须分别给出可回切的 polarity、modality 两条属性，存在明确回应时给出 stance，仅有明确的转述来源时给出 speaker。"
@@ -26,10 +26,14 @@ REVIEW_INSTRUCTIONS = ("你是独立的第二轮文书拆解复核人员。仅�
                        "\n在顶层 JSON 额外输出 field_observations 数组，每条含 region_id、rule_id、state（PRESENT/ABSENT/UNCERTAIN）和 input_ids（本批实际检查范围）。"
                        "仅填写输入 field_rules 明确列出的 rule_id。若本批没有字段规则，field_observations 必须为空数组；不要填写 N/A 等占位规则。"
                        "ABSENT 仅指实际读取范围中未见内容，不能跨未读范围；判断不清用 UNCERTAIN。")
-REPAIR_INSTRUCTIONS = ("你负责局部重读并重新拆解文书。输入仅含受影响原文和待复核问题类型，独立重新列出该范围的全部事项。"
+REPAIR_INSTRUCTIONS = ("你负责局部重读并重新拆解文书。根据受影响原文独立重新列出该范围的全部事项，逐项检查所列问题。"
                        "修复遗漏、过拆、归属、否定、条件、数值、定位及关系；原文没有内容时不得补写。"
                        "issues 中若有 input_id 对应的 boundary_groups，每组是本块出现过宽边界时从受管原文机械切出的多个逐字片段。"
+                       "boundary_candidates 是同一原文中待复核范围内由程序先行定位的完整候选片段，未附语义结论。逐一独立判断是否有完整且独立的查证事项；有则尽量按该逐字边界输出，需补必要限定或拆合时改用完整原文，不成立则省略或标记 unresolved。"
+                       "semantic_hints 是本次局部重读中由原文显式规则产生的类型待核建议，不是首轮模型的结果。逐一独立核对 quote 是否构成完整事项，独立判断 suggested_element 是否正确，确认时输出该逐字范围的真实类型、属性及来源，类型不准则按原文纠正，无法确认仍输出 unresolved。不可照搬建议或自行添加文中没有的内容。"
+                       "如果 issues 列出 verification_targets，请逐项独立判定并在 target_reviews 中按 target_id 各登记一次 decision 和 reason。完整、正确、可独立查证的事项返回 CONFIRMED 和 COMPLETE_ASSERTION，并在 checks 写入完全相同的逐字锚点和真实类型、必要属性及来源；原文边界或类型要修正时返回 CORRECTED 和 INCOMPLETE_SCOPE 或 WRONG_CATEGORY，并写入修正后的原文 checks；仅为上下文、重复或非独立事项时返回 NOT_INDEPENDENT 和 CONTEXT_ONLY 或 DUPLICATE_OCCURRENCE；语义或来源不确定时返回 UNCERTAIN 和 SEMANTIC_CONFLICT、INSUFFICIENT_SOURCE 或 OTHER，并登记原文 unresolved。"
                        "请逐一判断组内片段是否各自能独立核验；若是设备清单与另列总价等独立事实，必须分别生成 checks 并完整给出属性和来源。"
+                       "当 issues 给出 review_spans 时，只重新检查与这些逐字范围相交的事项。可读取范围周围的完整句子以保留归属、否定和条件，不能对其余上下文生成新的核验事项。"
                        "同时重新检查本批全部原文和必要限定；机械片段仅提示需要检查的分隔位置，无法确认语义或边界时保留 unresolved。"
                        "对无法解决的范围明确输出 unresolved；不能直接照搬问题清单中的描述。语义属性、来源和定位要求与独立复核相同。\n" + REVIEW_INSTRUCTIONS)
 MAX_REPAIRS = 2
@@ -70,7 +74,8 @@ def key_overlap(left, right):
 
 def gap_overlap(row, gaps):
     return any(overlaps(a, gap) for a in row["anchors"] for gap in gaps
-               if all(k in gap for k in ("origin", "block_id", "start", "end")))
+               if all(k in gap for k in ("origin", "block_id", "start", "end"))
+               and gap.get("element_type", row["element_type"]) == row["element_type"])
 
 
 def connector_gap(gap, selected, verified, indexed):
@@ -116,13 +121,18 @@ def review_inputs(structure, blocks, regions):
     return inputs
 
 
+def check_target_reviews(response, batch, issues, candidates):
+    from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+    return invoke_skill("F9", "targets", response, batch, issues, candidates)
+
+
 def run_model(inputs, regions, invoke, *, marker=None, progress=None, issues=None, attempt=None):
     rows, gaps, calls, field_observations = [], [], [], []
     stage = "decomposition_review" if attempt is None else f"decomposition_repair_{attempt}"
     version = REVIEW_PROMPT_VERSION if attempt is None else REPAIR_PROMPT_VERSION
     phase = f"{stage}:{REVIEW_RULE_VERSION}:{version}"
     def execute(batch, allow_provider):
-        data = [item for item, _, _ in batch]
+        data = [{key: value for key, value in item.items() if key != "repair_focus"} for item, _, _ in batch]
         ranges = [range_record(anchor(block, start, start + len(item["text"])), "MODEL_REVIEW_INPUT") for item, block, start in batch]
         call = {"input_ids": [item["id"] for item in data], "ranges": ranges}
         if attempt is not None:
@@ -136,13 +146,25 @@ def run_model(inputs, regions, invoke, *, marker=None, progress=None, issues=Non
             payload = {"blocks": data, "issues": local_issues}
             call.update(checkpoint_key(marker, phase, payload))
             def validate(response):
-                fields = read_field_observations(response, data)
-                candidates, unresolved = read_model_candidates({key: value for key, value in response.items() if key != "field_observations"}, batch, regions)
-                return candidates, unresolved, fields
-            candidates, unresolved, fields = evaluate_batch(marker, phase,
+                if not isinstance(response, dict):
+                    raise ValueError("Invalid model review response")
+                fields = usable_field_observations(response, data)
+                excluded_fields = {"field_observations"}
+                if any(issue.get("verification_targets") for issue in local_issues or []):
+                    excluded_fields.add("target_reviews")
+                candidates, unresolved = read_model_candidates({key: value for key, value in response.items() if key not in excluded_fields}, batch, regions)
+                target_reviews, unconfirmed = (check_target_reviews(response, batch, local_issues, candidates)
+                                                if "target_reviews" in excluded_fields else ([], set()))
+                scoped = [span for item, _, _ in batch for span in item.get("repair_focus", [])]
+                candidates = [row for row in candidates if check_signature(row) not in unconfirmed
+                              and (not scoped or any(overlaps(source, focus) for source in row["anchors"] for focus in scoped))]
+                return candidates, unresolved, fields, target_reviews
+            candidates, unresolved, fields, target_reviews = evaluate_batch(marker, phase,
                 payload, lambda: invoke(data) if local_issues is None else invoke(data, local_issues),
                 validate, allow_provider)
             call.update(state="CANDIDATE", candidate_count=len(candidates))
+            if target_reviews:
+                call["target_reviews"] = target_reviews
             return candidates, unresolved, call, fields
         except (ValueError, TypeError, KeyError, OSError, RecursionError) as error:
             call.update(state="UNRESOLVED", reason=model_failure_reason(error))
@@ -168,16 +190,63 @@ def repair_ranges(selected, verified, gaps, indexed):
         and not gap_covered(gap, selected, verified, indexed)]
 
 
-def repair_issues(targets, boundary_ranges, regions, blocks):
-    """仅为已发现过宽边界的当前输入，回切原文机械分隔位置。"""
+def merged_intervals(intervals):
+    from importlib import import_module
+    return import_module("harness.evidence_harness.skills.harness-semantic-assessment.scripts.focus").merged_intervals(intervals)
+
+
+def focused_repair_inputs(targets, pending):
+    from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+    yield from invoke_skill("F7", "focus", targets, pending)
+
+
+def repair_issues(targets, boundary_ranges, regions, blocks, pending_ranges=(), review_candidates=()):
+    """从待核原文定位边界建议和本批可以逐项判断的复核目标。"""
     headers = [block for block in blocks if block["kind"] == "table_header"]
+    indexed = source_index(blocks)
     issues = []
     for item, block, start in targets:
         issue = {"block_id": block["block_id"], "input_id": item["id"], "reason": "LOCAL_REVIEW_DIFFERENCE_OR_UNRESOLVED"}
         source = anchor(block, start, start + len(item["text"]))
+        if item.get("repair_focus"):
+            issue["review_spans"] = [span["quote"] for span in item["repair_focus"]]
+            issue["review_offsets"] = [[span["start"] - source["start"], span["end"] - source["start"]]
+                                       for span in item["repair_focus"]]
+        verification = []
+        for row in review_candidates:
+            if row["region_id"] != item["region_id"] or not all(contains(source, a) and item["text"].count(a["quote"]) == 1 for a in row["anchors"]):
+                continue
+            row = {**row, "state": "CANDIDATE"}
+            if not original_semantics_supported(row, indexed, regions):
+                continue
+            verification.append({"target_id": stable_id("repair-target", check_signature(row)), "element_type": row["element_type"],
+                                 "anchors": [{"id": item["id"], "quote": a["quote"]} for a in row["anchors"]]})
+            if len(verification) == 8:
+                break
+        if verification:
+            issue["verification_targets"] = verification
         conflicts = [span for span in boundary_ranges if contains(source, span)]
-        if conflicts:
+        pending = [span for span in pending_ranges if overlaps(source, span)]
+        if conflicts or pending:
             candidates = local_candidates(block, regions[item["region_id"]], table_columns=table_columns(block, headers))
+            hints = []
+            semantic_hints = []
+            for row in candidates:
+                if len(row["anchors"]) != 1 or row.get("continuation"):
+                    continue
+                part = row["anchors"][0]
+                if (not contains(source, part) or item["text"].count(part["quote"]) != 1
+                        or not any(overlaps(part, span) for span in pending)):
+                    continue
+                if original_semantics_supported({**row, "fields": fields_for(row)}, indexed, regions):
+                    if part["quote"] not in hints:
+                        hints.append(part["quote"])
+                    hint = {"quote": part["quote"], "suggested_element": row["element_type"]}
+                    if hint not in semantic_hints:
+                        semantic_hints.append(hint)
+            if hints:
+                issue["boundary_candidates"] = hints
+                issue["semantic_hints"] = semantic_hints
             exact = {anchor_key(row["anchors"][0]): row["anchors"][0] for row in candidates
                      if row["element_type"] == "E-FACT" and len(row["anchors"]) == 1 and not row.get("continuation")
                      and contains(source, row["anchors"][0]) and item["text"].count(row["anchors"][0]["quote"]) == 1}
@@ -220,6 +289,29 @@ def read_field_observations(response, data):
             seen.add(key)
         result.append(dict(item))
     return result
+
+
+def usable_field_observations(response, data):
+    """错误的附加产品字段观察不应使已定位的独立主张整批失效。"""
+    try:
+        return read_field_observations(response, data)
+    except (TypeError, KeyError, ValueError):
+        pass
+    if not isinstance(response, dict) or not isinstance(response.get("field_observations"), list):
+        return []
+    observations = {}
+    for item in response["field_observations"]:
+        try:
+            valid = read_field_observations({"field_observations": [item]}, data)
+        except (TypeError, KeyError, ValueError):
+            continue
+        for row in valid:
+            for bid in row["input_ids"]:
+                key = (row["region_id"], row["rule_id"], bid)
+                prior = observations.get(key)
+                observations[key] = row["state"] if prior in {None, row["state"]} else "UNCERTAIN"
+    return [{"region_id": region, "rule_id": rule, "state": state, "input_ids": [bid]}
+            for (region, rule, bid), state in observations.items()]
 
 
 def first_pass_identity_ok(structure, first):
@@ -382,27 +474,74 @@ def compare_inventories(first, independent, invalid, mechanical, first_gaps, ind
     return differences, affected
 
 
-def choose_candidates(first, corrected, mechanical, independent, observations):
+def choose_candidates(first, corrected, mechanical, independent, observations, prior_verified=None):
     """以独立机械证据或至少两次可对照抽取加原文校验作为放行候选证据。"""
     all_rows = dict(first)
     all_rows.update({key: row for key, row in corrected.items() if key not in all_rows})
     all_rows.update(independent)
     all_rows.update(mechanical)
+    prior_verified = prior_verified or {}
+    all_rows.update({key:row for key,row in prior_verified.items() if key not in mechanical})
     seen = defaultdict(set)
-    for key in first:
-        if first[key]["state"] == "CANDIDATE":
+    occurrence_evidence = defaultdict(set)
+
+    def repeated_occurrences(row):
+        """仅关联完全相同断言的重复原文位置，禁止把不同摘录组成的复合主张当作重复。"""
+        statement = text_key(row["statement"])
+        if not statement or any(text_key(source["quote"]) != statement for source in row["anchors"]):
+            return set()
+        return {occurrence_key(source) for source in row["anchors"]}
+
+    def observe_occurrences(row, name):
+        for occurrence in repeated_occurrences(row):
+            occurrence_evidence[semantic_key(row), occurrence].add(name)
+
+    supported_rows = set(mechanical) | set(prior_verified)
+    for key, row in first.items():
+        if row["state"] == "CANDIDATE":
             seen[key].add("FIRST")
+            observe_occurrences(row, "FIRST")
+    for row in mechanical.values():
+        observe_occurrences(row, "MECHANICAL")
+    for row in prior_verified.values():
+        observe_occurrences(row, "PRIOR_VERIFIED")
     for name, observed, supported in observations:
         for key, row in observed.items():
-            all_rows[key] = row
+            if key in supported or key not in supported_rows:
+                all_rows[key] = row
             if key in supported:
                 seen[key].add(name)
-    verified = {key for key in mechanical if key in all_rows}
+                supported_rows.add(key)
+                observe_occurrences(row, name)
+    verified = {key for key in set(mechanical) | set(prior_verified) if key in all_rows}
     verified.update(key for key in all_rows if len(seen[key]) >= 2 and seen[key] - {"FIRST"})
+    for key, row in all_rows.items():
+        occurrences = repeated_occurrences(row)
+        if occurrences and all(len(occurrence_evidence[semantic_key(row), occurrence]) >= 2 for occurrence in occurrences):
+            verified.add(key)
+    # 重复主张的某个原文位置先闭合后，只有所有其他位置也闭合才能采用合并项。
+    # 已全部闭合的合并项优先，避免同一断言的单个位置与合并位置相互制造冲突。
+    occurrences_by_key = {key: repeated_occurrences(all_rows[key]) for key in verified}
+    repeated_subsets = {key for key in verified if occurrences_by_key[key] and any(
+        occurrences_by_key[key] < occurrences_by_key[other] and semantic_key(all_rows[key]) == semantic_key(all_rows[other])
+        for other in verified if other != key)}
+    citation_subsets = set()
+    for key in verified:
+        row = all_rows[key]
+        pattern = {"E-LAW": LAW, "E-CASE": CASE}.get(row["element_type"])
+        if pattern is None or not all(pattern.fullmatch(source["quote"].strip()) for source in row["anchors"]):
+            continue
+        if any(other != key and all_rows[other]["element_type"] == row["element_type"]
+               and all_rows[other]["region_id"] == row["region_id"]
+               and all(any(contains(full, source) for full in all_rows[other]["anchors"]) for source in row["anchors"])
+               and any(any(contains(full, source) and anchor_key(full) != anchor_key(source) for full in all_rows[other]["anchors"])
+                       for source in row["anchors"]) for other in verified):
+            citation_subsets.add(key)
+    verified -= repeated_subsets | citation_subsets
     # 同类型边界彼此冲突且均有独立证据时，一并保留待解析，禁止用顺序强行选中一个。
     conflicts = {key for key in verified if any(other != key and key_overlap(all_rows[key], all_rows[other]) for other in verified)}
     verified -= conflicts
-    superseded = set()
+    superseded = repeated_subsets | citation_subsets
     for key, row in all_rows.items():
         if key not in verified and key not in conflicts and any(key_overlap(row, all_rows[other]) for other in verified):
             superseded.add(key)
@@ -514,51 +653,8 @@ def finalize_states(plan, verified, conflicts, mechanical, indexed, regions, fie
 
 
 def validate_final_graph(plan):
-    checks = {row["check_id"]: row for row in plan["checks"]}
-    groups = {row["group_id"]: row for row in plan["groups"]}
-    relations = {row["relation_id"]: row for row in plan["relations"]}
-    requirements = {row["requirement_id"]: row for row in plan["source_requirements"]}
-    if any(len(mapping) != len(plan[name]) for mapping, name in ((checks, "checks"), (groups, "groups"), (relations, "relations"), (requirements, "source_requirements"))):
-        raise ValueError("D5 派生对象 ID 重复")
-    scopes = {"DOCUMENT": "CURRENT_DOCUMENT", "CASE_EVIDENCE": "CURRENT_CASE_EVIDENCE",
-              "PROCEDURE_SOURCE": "CURRENT_CASE_PROCEDURE", "STATUTE": "AUTHORIZED_LEGAL_SOURCE", "PRECEDENT": "AUTHORIZED_LEGAL_SOURCE"}
-    by_check_requirements, by_check_groups, by_check_relations = defaultdict(set), defaultdict(set), defaultdict(set)
-    for rid, requirement in requirements.items():
-        by_check_requirements[requirement["check_id"]].add(rid)
-    for gid, group in groups.items():
-        for cid in group["member_check_ids"]:
-            by_check_groups[cid].add(gid)
-    for rid, relation in relations.items():
-        by_check_relations[relation["source_check_id"]].add(rid)
-        by_check_relations[relation["target_check_id"]].add(rid)
-    for cid, row in checks.items():
-        actual_requirements = by_check_requirements[cid]
-        if (set(row["source_requirements"]) != actual_requirements or not any(requirements[rid]["source_kind"] == "DOCUMENT" and requirements[rid]["required"] for rid in actual_requirements) or
-                set(row["group_ids"]) != by_check_groups[cid] or set(row["relations"]) != by_check_relations[cid]):
-            raise ValueError("D5 主张派生对象引用不闭合")
-    for group in groups.values():
-        if (not group["member_check_ids"] or len(set(group["member_check_ids"])) != len(group["member_check_ids"]) or
-                any(cid not in checks or checks[cid]["region_id"] != group["region_id"] for cid in group["member_check_ids"]) or
-                group["target_check_id"] is not None and group["target_check_id"] not in group["member_check_ids"]):
-            raise ValueError("D5 主张组成员或目标无效")
-    for relation in relations.values():
-        a, b = checks.get(relation["source_check_id"]), checks.get(relation["target_check_id"])
-        if not a or not b or a is b or a["region_id"] != b["region_id"]:
-            raise ValueError("D5 关系目标无效")
-    permissions = plan["input_identity"]["legal_permissions"]
-    for requirement in requirements.values():
-        if (requirement["check_id"] not in checks or scopes.get(requirement["source_kind"]) != requirement["source_scope"] or
-                requirement["source_kind"] == "STATUTE" and not permissions["statutes"] and requirement["state"] != "PERMISSION_REQUIRED"):
-            raise ValueError("D5 来源计划范围或许可无效")
-        if requirement["source_kind"] == "PRECEDENT":
-            cases = values(checks[requirement["check_id"]], "case_number")
-            authorized = bool(cases) and all(permissions["guiding_cases"] if case.startswith("指导案例") else case in permissions["external_case_numbers"] for case in cases)
-            if not authorized and requirement["state"] != "PERMISSION_REQUIRED":
-                raise ValueError("D5 案例来源许可无效")
-        if requirement["source_kind"] == "PROCEDURE_SOURCE" and not plan["input_identity"]["procedure_sources"] and requirement["state"] != "SOURCE_SCOPE_UNCONFIRMED":
-            raise ValueError("D5 专项来源范围未获确认")
-    if set(plan["review"]["released_check_ids"]) != {cid for cid, row in checks.items() if row["state"] == "VERIFIED"} or plan["dispatch_mapping"]:
-        raise ValueError("D5 放行清单无效")
+    from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+    invoke_skill("F9", "release", plan)
 
 
 def unavailable(structure, reason):
@@ -571,7 +667,8 @@ def unavailable(structure, reason):
     return {**plan, "plan_digest": fingerprint(plan)}
 
 
-def review_decomposition(structure, first, marker=None, *, progress=None, _independent_model_result=None):
+def review_decomposition(structure, first, marker=None, *, progress=None, _independent_model_result=None,
+                         prior_reviewed=None, verify_payments=False):
     from desktop_backend.files import MAX_MESSAGE
 
     validate_structure(structure)
@@ -589,16 +686,22 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
     permitted = identity["model_transfer_allowed"]
 
     # 独立轮次只从 D0–D2 原文及适用规则构建数据，以下调用完成后才读取首轮检查项。
-    mechanical_plan = normalized(structure, identity, mechanical_inventory(blocks, regions), [], blocks)
+    mechanical_plan = normalized(structure, identity, mechanical_inventory(blocks, regions, verify_payments=verify_payments), [], blocks)
     mechanical, _ = validate_inventory(mechanical_plan, indexed, regions)
     mechanical = {key: row for key, row in mechanical.items() if original_semantics_supported(row, indexed, regions)}
-    if permitted and _independent_model_result is not None:
+    if verify_payments:
+        model_rows, model_gaps, calls, field_observations = [], [], [], []
+    elif permitted and _independent_model_result is not None:
         model_rows, model_gaps, calls, field_observations = _independent_model_result
     else:
         model_rows, model_gaps, calls, field_observations = run_model(inputs, regions, getattr(marker, "review_claims", None),
                                                                      marker=marker, progress=progress) if permitted else ([], [], [], [])
-    independent_plan = normalized(structure, identity, model_rows, model_gaps, blocks)
-    independent_model, independent_invalid = validate_inventory(independent_plan, indexed, regions)
+    if verify_payments:
+        independent_plan = mechanical_plan
+        independent_model, independent_invalid = {}, []
+    else:
+        independent_plan = normalized(structure, identity, model_rows, model_gaps, blocks)
+        independent_model, independent_invalid = validate_inventory(independent_plan, indexed, regions)
     independent = {**mechanical, **independent_model}
     supported = {key for key, row in independent_model.items() if semantic_evidence(independent_plan, row, independent_plan["review"]["unresolved_ranges"], indexed, regions)}
     observations = [("INDEPENDENT", independent_model, supported)]
@@ -610,6 +713,24 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
 
     # 首轮检查、关系、来源计划及原始定位均在独立清单完成之后比对。
     first_valid, first_invalid = validate_inventory(first, indexed, regions)
+    # An explicit retry must not erase independently closed source items merely because another extraction omitted them.
+    # Rebind and validate the same-version, same-source plan before using its earlier proof.
+    prior_verified = {}
+    rebound_prior = None
+    if prior_reviewed and permitted:
+        from .decomposition_reuse import reuse_reviewed
+        rebound_prior = reuse_reviewed(structure, prior_reviewed)
+        if rebound_prior:
+            for old in rebound_prior["checks"]:
+                if old["state"] != "VERIFIED":
+                    continue
+                old = deepcopy(old)
+                old["state"] = "CANDIDATE"
+                for field in old["fields"]:
+                    field["state"] = "CANDIDATE"
+                row, problems = canonical_row(first, old, indexed, regions)
+                if not problems and original_semantics_supported(row, indexed, regions):
+                    prior_verified[check_signature(row)] = row
     corrected = {item["key"]: item["row"] for item in first_invalid if "row" in item}
     first_expected = normalized(structure, identity, list(first_valid.values()), [], blocks)
     graph_errors = graph_difference(first, first_expected)
@@ -629,14 +750,20 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
                                "check_ids": [mechanical[k]["check_id"] for k in sorted(corrected_keys)], "graph_rebuilt": graph_errors,
                                "invalid_first_check_ids": [item["check_id"] for item in first_invalid],
                                "block_ids": [list(key) for key in sorted(local_repaired_blocks)]})
-    selected, verified, superseded, conflicts = choose_candidates(first_valid, corrected, mechanical, independent, observations)
-    # 仅对未闭合的实质范围局部重新读取。模型只看到当前范围的原文及问题类型。
+    selected, verified, superseded, conflicts = choose_candidates(first_valid, corrected, mechanical, independent, observations, prior_verified)
+    # 局部重读仅处理尚未闭合的原文范围。
     repair = getattr(marker, "repair_claims", None) if permitted else None
     unresolved_gaps = first_gaps + independent_plan["review"]["unresolved_ranges"]
     defer_transient = getattr(marker, "claim_defer_transient", False)
+    focused_repair = getattr(marker, "claim_focused_repair", False)
     deferred = (failed_input_ids(first["extraction"].get("model_batches", [])) & failed_input_ids(calls)) if defer_transient else set()
+    repair_supported = set()
     for attempt in range(1, MAX_REPAIRS + 1):
         pending = repair_ranges(selected, verified, unresolved_gaps, indexed)
+        if focused_repair and attempt > 1:
+            # Escalate remaining independently observed disagreements, rather than re-reading every unclassified gap.
+            actionable = supported | repair_supported | conflicts
+            pending = [source for key in actionable - verified if key in selected for source in selected[key]["anchors"]]
         targets = []
         for item, block, start in inputs:
             source = anchor(block, start, start + len(item["text"]))
@@ -648,26 +775,32 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
                 targets.append((item, block, start))
         if repair is None or not targets:
             break
+        if focused_repair:
+            targets = list(focused_repair_inputs(targets, pending))
+            if not targets:
+                break
         target_blocks = {(item[1]["origin"], item[1].get("attachment_id", ""), item[1]["block_id"]) for item in targets}
         # 边界问题由当前原文重新切分，未向独立复核输入首轮候选或任何语义结论。
         boundary_ranges = [gap for gap in pending if gap.get("reason") == "MODEL_RULE_BOUNDARY_DIFFERENCE"]
         boundary_ranges.extend(a for key, row in selected.items() if key not in verified and row["element_type"] == "E-FACT"
                                and "MODEL" in row["methods"] for a in row["anchors"])
-        issues = repair_issues(targets, boundary_ranges, regions, blocks)
+        review_candidates = [row for key, row in selected.items() if key not in verified] if getattr(marker, "claim_target_decisions", False) else ()
+        issues = repair_issues(targets, boundary_ranges, regions, blocks, pending, review_candidates)
         rows, gaps, records, repaired_fields = run_model(targets, regions, repair, marker=marker, progress=progress, issues=issues, attempt=attempt)
         attempted_ids = {key for record in records if record.get("reason") != "MODEL_CIRCUIT_OPEN" for key in record["input_ids"]}
         attempted_blocks = {(block["origin"], block.get("attachment_id", ""), block["block_id"]) for item, block, _ in targets if item["id"] in attempted_ids}
         for key in attempted_blocks:
             attempts_by_block[key] += 1
         if defer_transient:
-            deferred.update(failed_input_ids(records))
+            deferred.update(key.split("~", 1)[0] for key in failed_input_ids(records))
         field_observations.extend(repaired_fields)
         repaired_plan = normalized(structure, identity, rows, gaps, blocks)
         valid, invalid = validate_inventory(repaired_plan, indexed, regions)
         evidence = {key for key, row in valid.items() if semantic_evidence(repaired_plan, row, repaired_plan["review"]["unresolved_ranges"], indexed, regions)}
+        repair_supported.update(evidence)
         observations.append((f"REPAIR_{attempt}", valid, evidence))
         previous = set(verified)
-        selected, verified, superseded, conflicts = choose_candidates(first_valid, corrected, mechanical, independent, observations)
+        selected, verified, superseded, conflicts = choose_candidates(first_valid, corrected, mechanical, independent, observations, prior_verified)
         repair_history.append({"attempt": attempt, "method": "MODEL_LOCAL_REEXTRACTION", "calls": records,
                                "checks": [audit_item(row) for row in valid.values()], "unresolved_ranges": gaps,
                                "field_observations": repaired_fields,
@@ -675,17 +808,28 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
                                "newly_closed_check_ids": [selected[key]["check_id"] for key in sorted(verified - previous)],
                                "block_attempts": [{"block": list(key), "attempt": attempts_by_block[key]} for key in sorted(attempted_blocks)],
                                "state": "CANDIDATE" if records and all(r["state"] == "CANDIDATE" for r in records) else "UNRESOLVED"})
-        successful_ranges = [r for record in records if record["state"] == "CANDIDATE" for r in record["ranges"]]
-        unresolved_gaps = [gap for gap in unresolved_gaps if not any(anchor_key(r)[:3] == anchor_key(gap)[:3] and
-                           r["start"] <= gap["start"] < gap["end"] <= r["end"] for r in successful_ranges)]
-        unresolved_gaps.extend(gap for gap in repaired_plan["review"]["unresolved_ranges"] if anchor_key(gap)[:3] in target_blocks)
+        if focused_repair:
+            unresolved_gaps.extend(gaps)
+        else:
+            successful_ranges = [r for record in records if record["state"] == "CANDIDATE" for r in record["ranges"]]
+            unresolved_gaps = [gap for gap in unresolved_gaps if not any(contains(r, gap) for r in successful_ranges)]
+            unresolved_gaps.extend(gap for gap in repaired_plan["review"]["unresolved_ranges"] if anchor_key(gap)[:3] in target_blocks)
 
     # 最终归并重新建立所有组、关系、来源计划及覆盖，不复用首轮的任意旧引用。
-    final_rows = list(selected.values())
+    final_rows = []
+    rejected_gaps = []
+    for key, row in selected.items():
+        if (key not in verified and set(row["methods"]) == {"MODEL"}
+                and not original_semantics_supported({**row, "state": "CANDIDATE"}, indexed, regions)):
+            # 未能证实的模型片段保留原文待核范围，避免把错误标签或残句作为独立主张。
+            rejected_gaps.extend({**source, "reason": "UNCONFIRMED_MODEL_CANDIDATE_RETAINED_AS_ORIGINAL"}
+                                 for source in row["anchors"])
+            continue
+        final_rows.append(row)
     for row in final_rows:
         if row["state"] == "UNRESOLVED" and check_signature(row) in verified:
             row["state"] = "CANDIDATE"
-    remaining_gaps = list({(*anchor_key(gap), gap.get("reason")): gap for gap in unresolved_gaps
+    remaining_gaps = list({(*anchor_key(gap), gap.get("reason"), gap.get("element_type")): gap for gap in unresolved_gaps + rejected_gaps
                            if not gap_covered(gap, selected, verified, indexed)}.values())
     plan = normalized(structure, identity, final_rows, remaining_gaps, blocks)
     plan["extraction"] = deepcopy(first["extraction"])
@@ -719,9 +863,15 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
                           bound_run_key=plan["run_key"], bound_snapshot=plan["snapshot"],
                           first_pass_ref=first_ref, first_pass_digest=first["plan_digest"], independent_pass_ref=independent_ref,
                           first_pass=inventory_audit(first, first_ref), independent_pass=independent_audit,
-                          differences=differences, repair_history=repair_history, model_status="NOT_AUTHORIZED" if not permitted else "ATTEMPTED" if calls else "UNAVAILABLE",
+                          differences=differences, repair_history=repair_history,
+                          model_status="NOT_NEEDED" if verify_payments else "NOT_AUTHORIZED" if not permitted else "ATTEMPTED" if calls else "UNAVAILABLE",
                           repair_limit_per_block=MAX_REPAIRS,
                           repair_budget=[{"block": list(key), "attempts": count} for key, count in sorted(attempts_by_block.items()) if count])
+    if rebound_prior:
+        plan["review"]["prior_verified_recheck"] = {"plan_digest": prior_reviewed["plan_digest"],
+            "previous_review_run_id": prior_reviewed["review"].get("run_id"),
+            "eligible_check_ids": sorted(row["check_id"] for row in prior_verified.values()),
+            "retained_check_ids": sorted(row["check_id"] for row in prior_verified.values() if row["check_id"] in released)}
     result = {**plan, "plan_digest": fingerprint(plan)}
     if len(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")) + 1 > MAX_MESSAGE:
         limited = unavailable(structure, "D5_REVIEW_OUTPUT_LIMIT")

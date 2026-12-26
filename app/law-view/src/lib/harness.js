@@ -8,6 +8,7 @@ const executionLabels={TIMEOUT:'模型调用超时',DOCUMENT_REVIEW_DEADLINE:'�
   MCP_EGRESS_NOT_AUTHORIZED:'未获法源查询授权',SOURCE_UNAVAILABLE:'法源暂不可用'};
 
 const businessLabels={...stateLabel,...executionLabels,
+  ALL_SUPPORTED:'事实均获支持',
   'E-SUBJ':'主体','E-CLAIM':'诉讼请求','E-REQUEST':'诉讼请求','E-FACT':'事实陈述','E-CALC':'金额与计算','E-EVID':'证据提及','E-PURP':'证明目的','E-LAW':'法律依据','E-LEGAL':'法律依据','E-CASE':'案例提及','E-FOCUS':'争点','E-PROC':'程序事项','E-CROSS':'专项文书对照','E-ERR':'原审判项及请求',
   DOCUMENT:'文书原文',CASE_EVIDENCE:'案内证据',PROCEDURE_SOURCE:'程序文书',STATUTE:'法条',PRECEDENT:'类案',
   VERIFIED:'已复核',UNRESOLVED:'待复核',UNAVAILABLE:'暂不可用',MISSING_EVIDENCE:'缺少证据',PENDING:'待核验',UNKNOWN:'待确认',NOT_SUPPORTED:'依据不足',BOUND:'已确认',NOT_APPLICABLE:'不适用',ALL_CHECKED_SUPPORTED:'系统核验支持',NO_VERIFIABLE_CONTENT:'无可核验事项',
@@ -65,13 +66,35 @@ export function claimDecisionCurrent(receipt,claim){
   return Boolean(decision&&decision.decision==='CONFIRMED'&&decision.runId===receipt.historyRunId&&decision.claimBinding===claim.binding&&decision.decisionId);
 }
 
+export function fieldReviewCurrent(receipt,field){
+  const decision=receipt?.fieldDecisions?.[field.field_id];
+  return Boolean(field.kind==='MISSING_FIELD'&&field.field_id&&field.field&&decision?.decision==='NOT_APPLICABLE'&&
+    decision.runId===receipt.historyRunId&&decision.decisionId&&decision.reason?.trim());
+}
+
+export function claimSourcesReady(receipt){
+  const review=receipt?.claimReview;
+  if(!review||!Array.isArray(review.checks)||!review.checks.every(claim=>claim.status==='SUPPORTED'))return false;
+  const diagnostics=array(review.diagnostics);
+  return review.status==='COMPLETE'&&!diagnostics.length||review.status==='PARTIAL'&&diagnostics.length>0&&
+    diagnostics.every(field=>fieldReviewCurrent(receipt,field));
+}
+
+export function sourceCoverageReady(receipt){
+  const audit=receipt?.recheck;
+  if(!receipt?.claimReview&&audit==null)return true;
+  if(receipt.coverage?.status!=='COMPLETE')return false;
+  return audit==null||Array.isArray(audit.tasks)&&Array.isArray(audit.uncovered)&&!audit.uncovered.length;
+}
+
 export function claimReviewReady(record,documentId){
   if(record.documents?.find(doc=>doc.id===documentId)?.reviewContext?.claimConfirmationPending===true)return false;
   const receipt=record.harnessReceipts?.[documentId],review=receipt?.claimReview;
   const ledger=record.documents?.find(doc=>doc.id===documentId)?.claimEdits;
   if(ledger&&(review?.binding?.edit_revision!==ledger.revision||review.binding?.edit_digest!==ledger.digest))return false;
+  if(!sourceCoverageReady(receipt))return false;
   if(!review)return true;
-  return review.schema_version===1&&review.status==='COMPLETE'&&receipt.coverage?.status==='COMPLETE'&&review.binding?.document_version===receipt.document?.sha256&&
+  return review.schema_version===1&&claimSourcesReady(receipt)&&review.binding?.document_version===receipt.document?.sha256&&
     review.binding?.index_generation===receipt.scope?.index_generation&&Array.isArray(review.checks)&&
     review.checks.every(claim=>claim.status==='SUPPORTED'&&claimDecisionCurrent(receipt,claim)&&
       record.items.some(item=>item.docId===documentId&&item.fragmentId===claim.fragment_id&&array(claim.anchors).some(anchor=>item.text.includes(anchor.quote))));
@@ -243,6 +266,22 @@ function coverageFor(item,caseReview){
   ];
 }
 
+export function summarizeCoverage(items){
+  return (items.find(item=>item.coverage?.length)?.coverage||[]).map(([name],index)=>{
+    const states=items.map(item=>item.coverage?.[index]?.[1]).filter(Boolean);
+    const counts=states.reduce((summary,status)=>({...summary,[status]:(summary[status]||0)+1}),{});
+    return [name,Object.entries(counts).map(([status,count])=>`${count} 项${status}`).join(' · ')];
+  });
+}
+
+// 已保存案卷中的覆盖摘要是展示字段。重新打开时按原回执恢复枚举含义。
+export function restoreCoverage(record){
+  if(!record.harnessCoverage?.length||!record.items.some(item=>item.harnessResult?.evidence?.summary?.status==='ALL_SUPPORTED'))return record;
+  const items=record.items.map(item=>item.harnessResult?.evidence?.summary?.status==='ALL_SUPPORTED'
+    ?{...item,coverage:coverageFor(item,record.harnessReceipts?.[item.docId]?.caseReview)}:item);
+  return {...record,items,harnessCoverage:summarizeCoverage(items)};
+}
+
 function relatedCaseFindings(report,checkIds,fragmentId){
   const matches=ids=>array(ids).some(id=>checkIds.has(id));
   const events=array(report?.events).filter(row=>matches(row.check_ids));
@@ -304,11 +343,7 @@ export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inh
     return {...updated,coverage:coverageFor(updated,receipt.case_review)};
   });
   const allItems=record.items.filter(item=>item.docId!==documentId).concat(rows);
-  const coverage=rows[0].coverage.map(([name],index)=>{
-    const states=allItems.filter(item=>item.coverage).map(item=>item.coverage[index]?.[1]).filter(Boolean);
-    const counts=states.reduce((summary,status)=>({...summary,[status]:(summary[status]||0)+1}),{});
-    return [name,Object.entries(counts).map(([status,count])=>`${count} 项${status}`).join(' · ')];
-  });
+  const coverage=summarizeCoverage(allItems);
   const priorReceipt=record.harnessReceipts?.[documentId];
   const claimDecisions=claimReview&&receipt.history_run_id===priorReceipt?.historyRunId&&sameValue(claimReview,priorReceipt?.claimReview)?{...priorReceipt.claimDecisions}:{};
   for(const decision of inheritAudits?array(receipt.inherited_claim_decisions):[]){
@@ -318,8 +353,9 @@ export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inh
     }
   }
   const summary={document:receipt.document,scope:receipt.scope,snapshot:receipt.snapshot,coverage:receipt.coverage,caseReview:receipt.case_review,reviewPlan:receipt.review_plan,specialtyConfiguration:receipt.specialty_configuration||[],limitations:receipt.limitations||[],historyRunId:receipt.history_run_id,
+    ...(receipt.recheck!=null?{recheck:receipt.recheck}:{}),
     ...(receipt.reuse?.claimSelection?{reuse:receipt.reuse}:{}),
-    ...(claimReview?{claimReview,claimDecisions}:{})};
+    ...(claimReview?{claimReview,claimDecisions,fieldDecisions:receipt.history_run_id===priorReceipt?.historyRunId&&sameValue(claimReview,priorReceipt?.claimReview)?priorReceipt?.fieldDecisions||{}:{}}:{})};
   return {...record,items:allItems,...(record.documents?{documents:record.documents.map(doc=>doc.id===documentId?{
     ...doc,...(nextReviewNumber!=null?{nextReviewNumber}:{}),phase:receipt.summary?.complete===false?'awaiting':'complete',evidenceScopeStale:false,
   }:doc)}:{}),harnessCoverage:coverage,harnessReceipts:{...record.harnessReceipts,[documentId]:summary}};

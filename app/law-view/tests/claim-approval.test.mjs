@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {approvalIdentity,approvalStorageKey,readApprovalDraft,saveApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,canApproveClaim,approvalIssue,approvalTotals,finalizeClaimChoices,loadClaimRows} from '../src/lib/claim-approval.js';
+import {approvalIdentity,approvalStorageKey,readApprovalDraft,saveApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,canApproveClaim,approvalIssue,approvalTotals,bulkApprovalEntries,finalizeClaimChoices,loadClaimRows,originalApprovalBindings,claimApprovalBindings,groupClaimRows,approvalGroupDecision,approvalGroupTotals} from '../src/lib/claim-approval.js';
 
 const row=(id='one',changes={})=>({candidate_id:id,statement:'已支付100元',anchors:[{start:3,end:10,quote:'已支付100元'}],claim:{binding:'binding-'+id},fragmentId:'fragment-'+id,state:'VERIFIED',sources:[{id:'source',version:'v1'}],...changes});
 const validation={materialTypes:['收款凭证'],caseInfo:{plaintiff:'甲',defendant:'乙',side:'原告'},procedureSources:[{id:'filing'}]};
@@ -18,6 +18,43 @@ test('分页身份变化、重复行、零进度均停止批准',async()=>{
   for(const page of [{planBinding:{planDigest:'other'},offset:0,total:1,rows:[{check_id:'c'}]},{planBinding:binding,offset:0,total:2,rows:[{check_id:'c'},{check_id:'c'}]},{planBinding:binding,offset:0,total:1,rows:[]}])await assert.rejects(loadClaimRows(doc,binding,async()=>page));
   assert.equal(await loadClaimRows(doc,binding,async()=>({}),()=>{},()=>false),null);
 });
+test('一键批准跨三页保存所有可批准主张，重跑不改已保存的决定',async()=>{
+  const binding={planDigest:'p'},doc={id:'d'},all=Array.from({length:237},(_,i)=>{
+    const id='c'+i;
+    return {...row(id,{anchors:[{start:i*10,end:i*10+7,quote:'已支付100元'}]}),check_id:id};
+  });
+  const rows=await loadClaimRows(doc,binding,async(_,q)=>({planBinding:binding,offset:q.offset,total:all.length,rows:all.slice(q.offset,q.offset+q.limit)}));
+  const draft=state({c0:entry(rows[0],'deferred',boundCheckChoice(rows[0],{approved:false})),c1:entry(rows[1],'approved',choice(rows[1]))});
+  const batch=bulkApprovalEntries(rows,draft,()=>({approved:false}),validation);
+  assert.equal(batch.approved,235);
+  assert.deepEqual(batch.needsReview,[]);
+  assert.equal(batch.entries.c0,undefined);
+  assert.equal(batch.entries.c1,undefined);
+  assert.equal(batch.entries.c236.binding,approvalRowIdentity(rows.at(-1)));
+  const saved=state({...draft.entries,...batch.entries});
+  assert.deepEqual(approvalTotals(rows,saved),{total:237,eligible:237,approved:236,deferred:1,pending:0,unavailable:0});
+  assert.deepEqual(finalizeClaimChoices(rows,saved,validation),{c1:choice(rows[1])});
+  assert.deepEqual(bulkApprovalEntries(rows,saved,()=>assert.fail('already decided'),validation),{entries:{},approved:0,needsReview:[]});
+});
+test('一键批准保留无法绑定和专项配置未完成的主张，保留每个有效原文绑定',()=>{
+  const first=row('first'),duplicate=row('duplicate'),special=row('special');
+  const raw=row('raw',{state:'UNRESOLVED',fragmentId:null,originalScope:true});
+  const unavailable=row('unavailable',{state:'UNRESOLVED',fragmentId:null});
+  const invalid=row('invalid');
+  const draft=state({first:entry(first,'approved',choice(first))});
+  const picked=r=>r===invalid?{...choice(r),evidenceId:'missing'}:choice(r);
+  const rows=[first,duplicate,special,raw,unavailable,invalid];
+  const batch=bulkApprovalEntries(rows,draft,picked,validation);
+  assert.deepEqual(Object.keys(batch.entries),['duplicate','special','raw']);
+  assert.deepEqual(batch.needsReview,['invalid']);
+  assert.equal(batch.entries.raw.choice.approved,false);
+  const saved=state({...draft.entries,...batch.entries});
+  assert.equal(saved.entries.first,draft.entries.first);
+  assert.deepEqual(Object.keys(claimApprovalBindings(rows,saved)),['first','duplicate','special']);
+  assert.deepEqual(Object.keys(originalApprovalBindings(rows,saved)),['raw']);
+  assert.equal(approvalTotals(rows,saved).unavailable,1);
+  assert.equal(approvalTotals(rows,saved).pending,1);
+});
 test('本机草稿恢复、版本隔离与写入失败',()=>{
   const values=new Map(),storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
   const doc={id:'d',file:{hash:'hash'},reviewContext:{confirmedAt:'first'}},record={id:'case'},upstream={sourceKey:'s',decomposition:{planBinding:{planDigest:'p'}}};
@@ -30,12 +67,48 @@ test('本机草稿恢复、版本隔离与写入失败',()=>{
   assert.throws(()=>saveApprovalDraft({...storage,setItem:()=>{throw Error('quota')}},key,identity,p=>({...p,entries:{}})),/quota/);
   assert.deepEqual(readApprovalDraft(storage,key,identity),saved);
 });
+test('同一方案重新准备仅恢复原文和来源仍匹配的批准记录',()=>{
+  const doc={id:'d',file:{hash:'hash'},reviewContext:{confirmedAt:'first'}},record={id:'case'},upstream={sourceKey:'s',decomposition:{planBinding:{planDigest:'old'}}};
+  const ordinary=row('ordinary',{claim:undefined}),first=approvalIdentity(record,doc,upstream);
+  const draft={identity:first,entries:{ordinary:entry(ordinary,'approved',boundCheckChoice(ordinary,{}))},lastSelected:'ordinary'};
+  const second=approvalIdentity(record,doc,{...upstream,decomposition:{planBinding:{planDigest:'new'}}});
+  const restored=restoreApprovalDraft(draft,second,doc);
+  assert.equal(approvalEntry(restored,ordinary).decision,'approved');
+  assert.equal(approvalEntry(restored,{...ordinary,anchors:[{start:4,end:11,quote:'已支付100元'}]}),null);
+  assert.deepEqual(originalApprovalBindings([ordinary],restored),{ordinary:{binding:approvalRowIdentity(ordinary),decision:'approved'}});
+});
 test('普通范围批准、专项批准、待核登记和无法映射分别统计',()=>{
   const ordinary=row('ordinary'),special=row('special'),deferred=row('deferred'),unavailable=row('unavailable',{state:'UNRESOLVED',fragmentId:null});
   const rows=[ordinary,special,deferred,unavailable],draft=state({ordinary:entry(ordinary,'approved',boundCheckChoice(ordinary,{})),special:entry(special,'approved',choice(special)),deferred:entry(deferred,'deferred',choice(deferred)),unavailable:entry(unavailable,'approved',choice(unavailable))});
   assert.deepEqual(approvalTotals(rows,draft),{total:4,eligible:3,approved:2,deferred:1,pending:0,unavailable:1});
   assert.deepEqual(finalizeClaimChoices(rows,draft,validation),{special:choice(special)});
   delete draft.entries.ordinary;assert.throws(()=>finalizeClaimChoices(rows,draft,validation),/仍有待批准/);
+});
+test('独立复核未完成但原文可校验的主张只批准原文核验范围',()=>{
+  const raw=row('unresolved',{state:'UNRESOLVED',originalScope:true,fragmentId:null,sources:[]});
+  assert.equal(canApproveClaim(raw),true);
+  assert.equal(canApproveClaim({...raw,originalScope:false}),false);
+  const draft=state({unresolved:entry(raw,'approved',boundCheckChoice(raw,{approved:false}))});
+  assert.equal(approvalTotals([raw],draft).approved,1);
+  assert.deepEqual(claimApprovalBindings([raw],draft),{});
+  assert.deepEqual(finalizeClaimChoices([raw],draft,validation),{});
+  assert.deepEqual(originalApprovalBindings([raw],draft),{unresolved:{binding:approvalRowIdentity(raw),decision:'approved',anchors:raw.anchors}});
+});
+test('同一原文仅边缘标点不同的候选合并办理，保留所有绑定及不同位置',()=>{
+  const a=row('a',{statement:'已支付100元。',anchors:[{start:3,end:11,quote:'已支付100元。'}],kind:'事实'});
+  const b=row('b',{statement:'已支付100元',anchors:[{start:3,end:10,quote:'已支付100元'}],kind:'金额'});
+  const other=row('other',{statement:b.statement,anchors:[{start:30,end:37,quote:b.statement}]});
+  const internal=row('internal',{statement:'已支付1.00元',anchors:[{start:3,end:11,quote:'已支付1.00元'}]});
+  const groups=groupClaimRows([a,b,other,internal]);
+  assert.equal(groups.length,3);
+  assert.deepEqual(groups[0].members,[a,b]);
+  assert.equal(groups[0].kind,'事实、金额');
+  const draft=state({a:entry(a,'approved',boundCheckChoice(a,{}))});
+  assert.equal(approvalGroupDecision(groups[0],draft),'pending');
+  draft.entries.b=entry(b,'approved',boundCheckChoice(b,{}));
+  assert.equal(approvalGroupDecision(groups[0],draft),'approved');
+  assert.deepEqual(approvalGroupTotals(groups,draft),{total:3,eligible:3,approved:1,deferred:0,unavailable:0,pending:2});
+  assert.equal(Object.keys(claimApprovalBindings([a,b],draft)).length,2);
 });
 test('原文、绑定及专项必要信息校验保留',()=>{
   const r=row();

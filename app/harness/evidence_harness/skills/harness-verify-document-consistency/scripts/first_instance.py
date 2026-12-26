@@ -3,7 +3,7 @@ import re
 from evidence_harness.core.calculation_inputs import field_value
 from evidence_harness.core.contracts import HarnessError, get_array, get_text, require
 from evidence_harness.legal.legal_egress import identity_text
-from evidence_harness.verification.procedure_review import PROFILE_ERROR, finding, report, source_reference, procedure_source
+from .procedure import PROFILE_ERROR, finding, report, source_reference, procedure_source
 from evidence_harness.core.service_contracts import fields
 
 

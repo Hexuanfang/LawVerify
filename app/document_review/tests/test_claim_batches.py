@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import json
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Lock
 from time import sleep
@@ -7,16 +10,18 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from desktop_backend.gateway import GatewayHTTPError
 from document_review.claim_batches import BatchDeferred, ClaimBatchCache, PriorBatchUnresolved, execute_batches
 from document_review.decomposition_claims import extract_decomposition
 from document_review.decomposition_review import review_decomposition
 from document_review.paragraph_marker import QwenParagraphMarker
+from document_review.task_flow import DocumentFlow, bind
 import test_decomposition_review as review_fixture
 from test_decomposition_review import FixedReview, FACT_SOURCES
 
 
 class BatchExecutionTests(unittest.TestCase):
-    def test_default_waits_for_original_wave_before_starting_next_batch(self):
+    def test_reused_unresolved_does_not_clear_failure_guard_for_lookahead(self):
         marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
         release, second, third = Event(), Event(), Event()
         def execute(batch, allowed):
@@ -24,6 +29,7 @@ class BatchExecutionTests(unittest.TestCase):
                 self.assertTrue(release.wait(3))
             elif batch == 1:
                 second.set()
+                return [], [], {"id": batch, "reason": "MODEL_TIMEOUT", "reused_unresolved": True}
             elif batch == 2:
                 third.set()
             return [], [], {"id": batch, "state": "CANDIDATE"}
@@ -37,29 +43,29 @@ class BatchExecutionTests(unittest.TestCase):
             result = task.result(timeout=3)
         self.assertEqual([row[2]["id"] for row in result], [0, 1, 2])
 
-    @patch("document_review.claim_batches._ENABLE_BATCH_LOOKAHEAD", True)
-    def test_successful_wave_can_use_idle_slot_without_changing_batch_order(self):
+    def test_successful_waves_keep_idle_slot_working_while_first_batch_is_slow(self):
         marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
-        third = Event()
+        fifth = Event()
         calls = []
         def execute(batch, allowed):
             calls.append((batch, allowed))
             if batch == 0:
-                self.assertTrue(third.wait(3), "next wave waited for the entire successful pair")
-            if batch == 2:
-                third.set()
+                self.assertTrue(fifth.wait(3), "an idle slot waited for the slow first batch")
+            if batch == 4:
+                fifth.set()
             return [], [], {"id": batch, "state": "CANDIDATE"}
         output = execute_batches(range(5), execute, marker)
         self.assertEqual([row[2]["id"] for row in output], list(range(5)))
         self.assertEqual(sorted(calls), [(i, True) for i in range(5)])
 
-    @patch("document_review.claim_batches._ENABLE_BATCH_LOOKAHEAD", True)
     def test_lookahead_preserves_original_wave_circuit_decisions(self):
         marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
         for statuses in (("ok", "failure", "failure", "failure", "ok", "ok"),
                          ("failure", "reused", "failure", "ok", "failure", "failure", "ok"),
                          ("failure", "failure", "ok", "ok"),
-                         ("ok", "ok", "failure", "reused", "failure", "reused", "ok")):
+                         ("ok", "ok", "failure", "reused", "failure", "reused", "ok"),
+                         ("ok", "ok", "failure", "failure", "ok", "ok"),
+                         ("failure", "ok", "ok", "failure", "failure", "failure", "ok")):
             with self.subTest(statuses=statuses):
                 expected, failures, opened = [], 0, False
                 for start in range(0, len(statuses), 2):
@@ -103,6 +109,69 @@ class BatchExecutionTests(unittest.TestCase):
             self.assertEqual(schema["properties"]["checks"]["items"]["properties"]["element_type"]["enum"], ["E-FACT"])
         review_schema = captured[1][0]["response_format"]["json_schema"]["schema"]
         self.assertEqual(review_schema["properties"]["field_observations"]["maxItems"], 0)
+
+    def test_gateway_only_retries_admission_rejection_with_same_id_and_downgrades(self):
+        with (patch("desktop_backend.gateway.desktop_gateway", return_value=True),
+              patch("desktop_backend.gateway.gateway_origin", return_value="http://127.0.0.1:1234"),
+              patch("desktop_backend.gateway.gateway_token", return_value="fixture-token")):
+            marker = QwenParagraphMarker("")
+        admitted = []
+
+        def request_once(body, headers, deadline, enforce_deadline):
+            admitted.append((body, headers["X-Ai-Request-Id"], deadline, enforce_deadline))
+            if len(admitted) == 1:
+                raise GatewayHTTPError(429, headers["X-Ai-Request-Id"], "AI_CONCURRENCY_LIMIT")
+            return b"fixture"
+
+        payload = {"max_completion_tokens": 1024}
+        with (patch.object(marker, "request_once", side_effect=request_once),
+              patch("document_review.paragraph_marker.sleep") as delay):
+            self.assertEqual(marker.request(payload, timeout=120, enforce_deadline=True), b"fixture")
+            delay.assert_called_once()
+        self.assertEqual(admitted[0], admitted[1])
+        self.assertEqual(admitted[0][0], b'{"max_tokens": 1024}')
+        self.assertEqual(payload, {"max_completion_tokens": 1024})
+        self.assertEqual(marker._claim_limit, 2)
+        self.assertEqual(marker._claim_active, 0)
+        for status, code in ((429, None), (502, "AI_UPSTREAM_FAILED"), (401, "UNAUTHORIZED")):
+            with self.subTest(status=status, code=code), patch.object(
+                    marker, "request_once", side_effect=GatewayHTTPError(status, "fixture", code)) as send:
+                with self.assertRaises(GatewayHTTPError):
+                    marker.request(payload, timeout=120, enforce_deadline=True)
+                send.assert_called_once()
+        self.assertEqual(marker._claim_limit, 2)
+        self.assertEqual(marker._claim_active, 0)
+
+    def test_screening_and_claim_requests_share_the_same_gateway_capacity(self):
+        with (patch("desktop_backend.gateway.desktop_gateway", return_value=True),
+              patch("desktop_backend.gateway.gateway_origin", return_value="http://127.0.0.1:1234"),
+              patch("desktop_backend.gateway.gateway_token", return_value="fixture-token")):
+            marker = QwenParagraphMarker("")
+        lock, overlapped = Lock(), Event()
+        active = set()
+        peak = 0
+
+        def request_once(body, headers, deadline, enforce_deadline):
+            nonlocal peak
+            item = headers["X-Ai-Request-Id"], enforce_deadline
+            with lock:
+                active.add(item)
+                peak = max(peak, len(active))
+                if len(active) == 3 and {mode for _, mode in active} == {True, False}:
+                    overlapped.set()
+            if not overlapped.wait(3):
+                raise AssertionError("screening and claim requests did not overlap")
+            sleep(.005)
+            with lock:
+                active.remove(item)
+            return body
+
+        with patch.object(marker, "request_once", side_effect=request_once), ThreadPoolExecutor(max_workers=6) as pool:
+            requests = [pool.submit(marker.request, {"max_completion_tokens": 1024}, timeout=5, enforce_deadline=index%2==0)
+                        for index in range(6)]
+            self.assertEqual([request.result() for request in requests], [b'{"max_tokens": 1024}']*6)
+        self.assertEqual(peak, 3)
+        self.assertEqual(marker._claim_active, 0)
 
     def test_parallelism_order_progress_and_circuit_breaker(self):
         marker = SimpleNamespace(claim_parallelism=2, claim_defer_transient=True)
@@ -159,6 +228,30 @@ class BatchExecutionTests(unittest.TestCase):
             self.assertEqual([f.result() for f in futures], [1, 1])
         self.assertEqual(len(calls), 2)
 
+    def test_process_exit_after_gateway_send_blocks_unknown_reissue(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        child = """
+import os, sys
+from document_review.claim_batches import ClaimBatchCache, gateway_request_id
+cache = ClaimBatchCache(sys.argv[1], {"gateway": True, "authorization": "test"})
+cache.evaluate("D3", {"id": "first"}, lambda: 123, int, True)
+def send():
+    print(gateway_request_id.get(), flush=True)
+    os._exit(73)
+cache.evaluate("D5", {"id": "second"}, send, int, True)
+"""
+        result = subprocess.run([sys.executable, "-c", child, str(folder)], cwd=Path(__file__).resolve().parents[2],
+                                check=False, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        cache = ClaimBatchCache(folder, {"gateway": True, "authorization": "test"})
+        key = cache.key("D5", {"id": "second"})
+        pending = json.loads((folder / f"{key}.pending").read_text("utf8"))
+        self.assertEqual(pending, {"key": key, "request_id": result.stdout.strip()})
+        self.assertEqual(cache.evaluate("D3", {"id": "first"}, lambda: self.fail("repeated"), int, True), 123)
+        for resumed in (cache, ClaimBatchCache(folder, cache.identity, generation=1, retry=True)):
+            with self.assertRaisesRegex(PriorBatchUnresolved, "MODEL_REQUEST_UNCONFIRMED"):
+                resumed.evaluate("D5", {"id": "second"}, lambda: self.fail("repeated"), int, True)
+
     def test_completed_checkpoints_replay_business_results_without_model_calls(self):
         fixture = review_fixture.D5ReviewTests()
         fixture.setUp()
@@ -172,13 +265,25 @@ class BatchExecutionTests(unittest.TestCase):
         marker.claim_parallelism = 2
         marker.claim_defer_transient = True
         marker.claim_batch_items = 4
-        first = extract_decomposition(structure, marker)
-        expected = review_decomposition(structure, first, marker)
+        def prepare(run, progress=None):
+            trace = []
+            flow = DocumentFlow(run, observer=lambda event, parents: trace.append((event, parents)))
+            with bind(flow):
+                flow.restored("D2", structure["run_key"])
+                first = extract_decomposition(structure, marker, progress=progress)
+                result = flow.task("D5", first["plan_digest"],
+                                   lambda: review_decomposition(structure, first, marker, progress=progress),
+                                   after=("D4",))
+            return result, [(event.state, parents) for event, parents in trace if event.action == "F7.prepare"]
+
+        expected, sent = prepare("first")
         self.assertTrue(marker.events)
         marker.events.clear()
         progress = []
-        replay = extract_decomposition(structure, marker, progress=lambda *event: progress.append(event))
-        actual = review_decomposition(structure, replay, marker, progress=lambda *event: progress.append(event))
+        actual, cached = prepare("resume", lambda *event: progress.append(event))
+        self.assertEqual([state for state, _ in sent].count("started"), 8)
+        self.assertEqual([state for state, _ in cached], ["reused"] * 8)
+        self.assertTrue(all(parents for _, parents in cached))
         self.assertEqual(marker.events, [])
         self.assertEqual(expected, actual)
         self.assertIn(("decomposition_extract", 4, 4), progress)

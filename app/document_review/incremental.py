@@ -89,7 +89,7 @@ def related_config(profile, check_ids):
                              selected.intersection(value.get("required_check_ids", []))}}
 
 
-def fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors):
+def fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors, *, payment_proofs=None):
     scope, materials, projection = material_dependencies(work, authority)
     profile = profile or {}
     procedure_sources = [source.evidence.public() | {"kind": source.scope.kind, "matter": source.scope.matter}
@@ -130,11 +130,31 @@ def fragment_dependencies(work, authority, settings, legal, profile, connections
         entries[fragment] = entry
         if fragment in edited_fragments:
             entry["manual_edits"] = sorted(set(edited_fragments[fragment]))
-        if (projection or not ids or not span or block.get("verification_error") or mapping["invalid"]
+        proof = (payment_proofs or {}).get(fragment)
+        if (projection or not span or block.get("verification_error") or mapping["invalid"]
                 or block.get("initial_evidence_omitted") or authority.text.count(block["text"]) != 1):
+            continue
+        if not ids:
+            # 桌面默认审批只确认核验范围。普通付款仍须在本轮重新证明交易号唯一及原件身份。
+            if proof and fragment not in edited_fragments and proof[0] in claim_checks:
+                from evidence_harness.core.payment_records import payment_record, payment_records
+
+                source = proof[2]
+                target = payment_record(block["text"])
+                records = list(payment_records(source.text, path=source.document.path))
+                if not target or len(records) != 1 or target.amount != records[0].amount:
+                    continue
+                claim = claim_checks[proof[0]]
+                dependency = {"general": general_id, "position": entry["position"], "text": block["text"],
+                              "source": source.public(), "material": materials[source.document.document_id],
+                              "claim": claim, "requirements": [row for row in claim_requirements if row["check_id"] == proof[0]],
+                              "related": related_config(profile, [proof[0]])}
+                entry.update(eligible=True, reason="CLOSED_ORDINARY_PAYMENT", payment_source=source.evidence_id,
+                             payment_claim=proof[0], fingerprint=fingerprint(dependency))
             continue
         try:
             scoped_checks, spans, matters = [], [], set()
+            explicit_payment = False
             for key in ids:
                 definition = definitions[key]
                 issue = issues[definition["issue_id"]]
@@ -151,7 +171,10 @@ def fragment_dependencies(work, authority, settings, legal, profile, connections
                     relative.append({"start": left, "end": right, "quote": absolute["quote"]})
                     spans.append((left, right))
                 for requirement in expected.requirements:
-                    if not requirement.evidence_id or not requirement.matter or requirement.complete_period or requirement.period is not None:
+                    # 单笔付款已经在本轮完整索引中重查交易号及唯一原件，仍需核对批准的来源条件。
+                    explicit_payment = (proof and ids == [proof[0]] and len(expected.requirements) == 1
+                                        and requirement.evidence_id == proof[2].evidence_id)
+                    if not requirement.evidence_id or not (requirement.matter or explicit_payment) or requirement.complete_period or requirement.period is not None:
                         raise ValueError("OPEN_SOURCE_DEPENDENCY")
                     evidence = settings.catalog.initial.get(requirement.evidence_id)
                     if evidence is None or not requirement.accepts(evidence, authority.materials[evidence.document.document_id]):
@@ -161,6 +184,10 @@ def fragment_dependencies(work, authority, settings, legal, profile, connections
             if has_unchecked_text(block["text"], spans, ()):
                 raise ValueError("ORDINARY_TEXT_DEPENDENCY")
             related = {key: value for key, value in materials.items() if not value["matter"] or value["matter"] in matters}
+            if explicit_payment:
+                original = proof[2]
+                related = {original.document.document_id: materials[original.document.document_id]}
+                entry["payment_source"] = original.evidence_id
             config = related_config(profile, ids)
             for key in ("case_events", "case_calculations"):
                 section = profile.get(key)
@@ -168,6 +195,8 @@ def fragment_dependencies(work, authority, settings, legal, profile, connections
                     raise ValueError("RELATED_APPROVAL_NOT_CURRENT")
             dependency = {"general": general_id, "position": entry["position"], "text": block["text"],
                           "checks": scoped_checks, "related": config, "materials": related}
+            if "payment_source" in entry:
+                dependency["payment"] = proof[2].public()
             if fragment in edited_fragments:
                 dependency["manual_edits"] = entry["manual_edits"]
             if ids and all(cid in claim_checks for cid in ids):
@@ -187,6 +216,34 @@ def fragment_dependencies(work, authority, settings, legal, profile, connections
             "profile_sha256": fingerprint({"profile": profile, "procedure_sources": procedure_sources}) if procedure_sources else fingerprint(profile),
             "runtime_sha256": runtime, "event_date": connections.get("event_date"), "materials": materials, "projection": projection is not None,
             "projection_sha256": projection, "fragments": entries}
+
+
+def closed_payment(row, entry, receipt):
+    """仅沿用单笔交易的完整支持回执，禁止沿用反证、缺失、部分引文或多来源结果。"""
+    result = row["result"]
+    # D7 部分检查点包含未返回片段的占位结果，此时尚无证据和法源字段。
+    if result["conclusion"]["status"] != "ALL_CHECKED_SUPPORTED":
+        return False
+    evidence = result["evidence"]
+    legal = result["legal_references"]
+    claims = evidence["claims"]
+    checks = [check for check in receipt.get("claim_review", {}).get("checks", [])
+              if check["fragment_id"] == row["fragment_id"]]
+    if (len(claims) != 1 or len(checks) != 1 or result.get("review") is not None
+            or result["fragment_id"] != row["fragment_id"]
+            or evidence["run_status"] != "COMPLETE" or evidence["summary"]["status"] != "ALL_SUPPORTED"
+            or evidence["summary"]["incomplete"] or any(evidence.get(key) for key in ("issues", "excluded_spans", "unprocessed_spans"))
+            or legal["status"] != "COMPLETE" or legal["items"] or legal.get("issues")
+            or checks[0]["check_id"] != entry["payment_claim"] or checks[0]["status"] != "SUPPORTED"
+            or checks[0]["dispatch_state"] != "ORDINARY_EXECUTED"):
+        return False
+    claim = claims[0]
+    refs = claim["references"]
+    return (claim["verdict"] == "SUPPORTED" and claim["assessment_complete"] is True
+            and claim["search_status"] == "NOT_NEEDED" and not claim["missing"]
+            and claim["quote"] == claim["statement"] == row["text"] and claim["start"] == 0
+            and claim["end"] == len(row["text"]) and len(refs) == 1 and refs[0]["relation"] == "SUPPORT"
+            and refs[0]["evidence_id"] == entry["payment_source"])
 
 
 def closed_result(result, ids):
@@ -242,7 +299,8 @@ def rebind_result(result, authority, profile, span, evidence):
     return result
 
 
-def plan_reuse(work, authority, settings, profile, dependencies, anchors, previous):
+def plan_reuse(work, authority, settings, profile, dependencies, anchors, previous, *, allow_partial_checkpoint=False,
+               supplement_payment_only=False):
     entries = dependencies["fragments"]
     reused, reasons = {}, {key: row["reason"] if not row["eligible"] else "NO_COMPATIBLE_HISTORY" for key, row in entries.items()}
     if previous is None:
@@ -251,16 +309,34 @@ def plan_reuse(work, authority, settings, profile, dependencies, anchors, previo
         prior, old = previous["receipt"], previous["dependencies"]
         if (old["schema_version"] != 1 or prior["snapshot"] != old["snapshot"] or prior["scope"] != old["scope"]
                 or old["snapshot"]["case_id"] != authority.snapshot.case_id or prior["procedure"] != previous["procedure"]
-                or fingerprint(prior) != previous["receipt_sha256"] or not prior["summary"]["complete"]):
+                or fingerprint(prior) != previous["receipt_sha256"]
+                or not prior["summary"]["complete"] and not (supplement_payment_only and previous.get("status") == "PARTIAL"
+                    and not prior.get("omitted_materials") and not previous.get("identity")
+                    and prior["document"]["sha256"] == authority.snapshot.document_version)
+                and not (allow_partial_checkpoint and previous.get("status") == "PARTIAL"
+                    and old["snapshot"] == dependencies["snapshot"] and old["scope"] == dependencies["scope"]
+                    and all(old.get(key) == dependencies.get(key) for key in ("profile_sha256", "runtime_sha256", "projection_sha256", "materials")))):
             raise ValueError("HISTORY_SCOPE_MISMATCH")
         previous_items = {row["fragment_id"]: row for row in prior["items"]}
+        targets = audit_targets(prior)
         candidates = {}
         references = []
         for key, entry in entries.items():
+            if key in targets:
+                reasons[key] = "INDEPENDENT_AUDIT_RECHECK"
+                continue
             prior_entry = old["fragments"].get(key, {})
             prior_result = previous_items.get(key, {}).get("result", {})
+            if supplement_payment_only and not entry.get("payment_source"):
+                continue
             if (entry["eligible"] and prior_entry.get("eligible") and prior_entry.get("fingerprint") == entry["fingerprint"]
-                    and fingerprint(previous_items[key]["text"]) == entry["text_sha256"] and closed_result(prior_result, prior_entry["check_ids"])):
+                    and fingerprint(previous_items[key]["text"]) == entry["text_sha256"]
+                    and (closed_payment(previous_items[key], entry, prior) if entry.get("payment_claim")
+                         else closed_result(prior_result, prior_entry["check_ids"]))):
+                if entry.get("payment_claim"):
+                    candidates[key] = prior_result
+                    references.extend(prior_result["evidence"]["claims"][0]["references"])
+                    continue
                 if entry["check_ids"] == prior_entry["check_ids"]:
                     candidates[key] = prior_result
                 elif entry.get("claim_aliases") and prior_entry.get("claim_aliases") and set(entry["claim_aliases"].values()) == set(prior_entry["claim_aliases"].values()):
@@ -277,7 +353,14 @@ def plan_reuse(work, authority, settings, profile, dependencies, anchors, previo
         evidence = {key: settings.catalog.retrieved(row["evidence"] | {"location": row["evidence"]["locator"]["location"]}) for key, row in found.items()}
         for key, prior_result in candidates.items():
             try:
-                reused[key] = rebind_result(prior_result, authority, profile, anchors[key], evidence)
+                if entries[key].get("payment_claim"):
+                    ref = prior_result["evidence"]["claims"][0]["references"][0]
+                    checked = validate_reference(authority, evidence, ref)
+                    if checked is None or ref["quote"] != checked[0].text.strip():
+                        raise ValueError("HISTORICAL_SOURCE_REVALIDATION_FAILED")
+                    reused[key] = prior_result
+                else:
+                    reused[key] = rebind_result(prior_result, authority, profile, anchors[key], evidence)
                 reasons[key] = "CURRENT_CLOSED_DEPENDENCIES_AND_REFERENCES_MATCH"
             except (KeyError, ValueError, TypeError, HarnessError):
                 reasons[key] = "HISTORICAL_SOURCE_REVALIDATION_FAILED"
@@ -315,7 +398,11 @@ def plan_resume(work, authority, settings, dependencies, connections, previous):
             raise ValueError("PARTIAL_INPUT_CHANGED")
 
         candidates, references = {}, {}
+        targets = audit_targets(prior)
         for key, block in current_rows.items():
+            if key in targets:
+                reasons[key] = "INDEPENDENT_AUDIT_RECHECK"
+                continue
             row = prior_rows[key]
             reasons[key] = "PARTIAL_FRAGMENT_REQUIRES_REVIEW"
             try:
@@ -353,12 +440,22 @@ def plan_resume(work, authority, settings, dependencies, connections, previous):
                     "rerun_fragment_ids": [key for key in entries if key not in reused], "reasons": reasons}
 
 
+def audit_targets(receipt):
+    """只从已核验的同案回执读取目标。输入变更仍按原有依赖校验。"""
+    return {task["fragment_id"] for task in receipt.get("recheck", {}).get("tasks", [])
+            if task.get("fragment_id") and task.get("action") in {"REVERIFY", "REVIEW_CONFLICT"}}
+
+
 def finish_dependencies(dependencies, receipt):
     case = receipt.get("case_review", {})
+    targets = audit_targets(receipt)
     blocked = {key for event in case.get("events", []) if event["status"] != "VERIFIED" for key in event["check_ids"]}
     for row in receipt["items"]:
         entry = dependencies["fragments"][row["fragment_id"]]
-        if entry["eligible"] and (case.get("status") == "INVALID" or blocked.intersection(entry["check_ids"]) or
-                                  not closed_result(row["result"], entry["check_ids"])):
+        if row["fragment_id"] in targets:
+            entry.update(eligible=False, reason="INDEPENDENT_AUDIT_RECHECK")
+        elif entry["eligible"] and (case.get("status") == "INVALID" or blocked.intersection(entry["check_ids"]) or
+                                  not (closed_payment(row, entry, receipt) if entry.get("payment_claim")
+                                       else closed_result(row["result"], entry["check_ids"]))):
             entry.update(eligible=False, reason="RESULT_NOT_CLOSED_AND_SUCCESSFUL")
     return dependencies

@@ -9,6 +9,10 @@ class ReviewServices:
         self.authority = authority
         self.catalog = catalog
         self.profile = get_object(profile if profile is not None else {}, "INVALID_REVIEW_PROFILE")
+        categories = self.profile.get("review_categories", ["facts", "amounts", "legal"])
+        require(isinstance(categories, list) and bool(categories) and
+                all(value in ("facts", "amounts", "legal") for value in categories), "INVALID_REVIEW_PROFILE")
+        self.categories = frozenset(categories)
         self.egress = LegalEgress.load(self.profile.get("legal_egress"))
         self.citation_policy = (CitationPolicy(authority, self.profile["citation_policy"])
                                 if "citation_policy" in self.profile else None)
@@ -20,7 +24,7 @@ class ReviewServices:
             code = "INVALID_CASE_CONTEXT"
             context = fields(self.profile["case_context"], code, ("case", "scope"))
             values = fields(context["case"], code, (), ("type", "plaintiff", "defendant", "side", "court", "range", "document_type", "stage", "document_roles"))
-            require(context["scope"] in ("full", "facts", "requests"), code)
+            require(context["scope"] in ("full", "facts", "requests", "facts_evidence", "facts_amounts"), code)
             self.case_context = {"case": {key: get_text(value, code, 500) for key, value in values.items() if value != ""},
                                  "scope": context["scope"]}
 

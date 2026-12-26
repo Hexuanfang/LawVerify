@@ -3,21 +3,12 @@
 import sqlite3
 
 from evidence_harness.core.contracts import HarnessError
+from evidence_harness.runtime.skill_runtime import skill_run
 from evidence_harness.verification.case_review import aggregate_case, fingerprint
 from evidence_harness.verification.case_rules import review_case_rules
 from evidence_harness.verification.review_services import ReviewServices
 
-from .case_sources import current_sources
-
-
-def receipt_references(receipt):
-    for row in receipt["items"]:
-        result = row["result"]
-        for claim in result.get("evidence", {}).get("claims", []):
-            yield from claim.get("references", [])
-        for check in result.get("review", {}).get("checks", []):
-            for source in check.get("sources", []):
-                yield from source.get("references", [])
+from .case_sources import current_sources, receipt_references
 
 
 def unavailable_case_review(receipt, reason, profile=None):
@@ -26,10 +17,11 @@ def unavailable_case_review(receipt, reason, profile=None):
             "events": [], "conflicts": [], "limitations": [{"reason": reason}]}
 
 
-def review_case(work, authority, catalog, profile, mapping, spans, receipt, draft, legal_results=None):
+@skill_run
+def review_case(work, authority, catalog, profile, mapping, spans, receipt, draft, legal_results=None, *, sources=None):
     evidence, structures = {}, {}
     try:
-        found = current_sources(work / "index.sqlite", receipt["scope"], receipt_references(receipt))
+        found = sources if sources is not None else current_sources(work / "index.sqlite", receipt["scope"], receipt_references(receipt))
         for key, source in found.items():
             raw = source["evidence"]
             item = catalog.retrieved(raw | {"location": raw["locator"]["location"]})

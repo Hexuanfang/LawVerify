@@ -4,14 +4,16 @@ import re
 from collections import defaultdict
 from unicodedata import normalize
 
+from harness.evidence_harness.core.payment_records import payment_record, payment_records
+
 from .decomposition import fingerprint, utf16_size
 from .decomposition_claims import AMOUNT, NEGATIVE
-from .decomposition_normalization import FACT_CONTEXT_REASON, anchor_key, amount_value, date_value, numeric_amounts, stable_id, values
+from .decomposition_normalization import FACT_CONTEXT_REASON, anchor_key, amount_currency, amount_value, compatible_amount, date_value, monetary_fields, monetary_values, stable_id, values
 from .statement_patterns import IDENTIFIER
 
 
-QUERY_RULE_VERSION = "claim-query-v1.2"
-ALLOCATION_RULE_VERSION = "claim-allocation-v1.4"
+QUERY_RULE_VERSION = "claim-query-v1.3"
+ALLOCATION_RULE_VERSION = "claim-allocation-v1.5"
 FRAGMENT_LIMIT = 4000
 INITIAL_LIMIT = 20
 CATALOG_LIMIT = 500
@@ -205,7 +207,8 @@ def identified_numbers(text):
 def identified_totals(text):
     result = defaultdict(set)
     for match in IDENTIFIED_TOTAL.finditer(text):
-        result[match[1]].update(numeric_amounts([amount_value(match["amount"])]))
+        raw = match["amount"]
+        result[match[1]].update(monetary_values([(amount_value(raw), amount_currency(raw))]))
     return result
 
 
@@ -222,9 +225,9 @@ def candidate_features(check, evidence, requirement):
     exact_account = bool(accounts & evidence_accounts)
     raw_key = compact(raw)
     hints = [compact(v) for v in requirement["source_hint"] if v]
-    amount = numeric_amounts(amount_value(match.group()) for match in AMOUNT.finditer(raw))
-    expected_amount = numeric_amounts(values(check, "amount"))
-    same_amount = bool(amount & expected_amount)
+    amount = monetary_values((amount_value(match.group()), amount_currency(match.group())) for match in AMOUNT.finditer(raw))
+    expected_amount = monetary_fields(check)
+    same_amount = any(compatible_amount(a, b) for a in amount for b in expected_amount)
     claim_dates = {date_value(match.group()) for match in EVIDENCE_DATE.finditer(claim)} - {None}
     evidence_dates = {date_value(match.group()) for match in EVIDENCE_DATE.finditer(raw)} - {None}
     same_date = bool(claim_dates & evidence_dates)
@@ -238,13 +241,25 @@ def candidate_features(check, evidence, requirement):
         claim_totals, evidence_totals = identified_totals(claim), identified_totals(raw)
         counter |= any(len(identifiers[kind]) == len(evidence_ids[kind]) == 1 and
                        len(claim_totals[kind]) == len(evidence_totals[kind]) == 1 and
-                       claim_totals[kind] != evidence_totals[kind]
+                       not any(compatible_amount(a, b) for a in claim_totals[kind] for b in evidence_totals[kind])
                        for kind in matched_kinds & {"合同", "订单"})
     identity_match = 4 if exact_transaction else 0
     identity_match += 3 * len(matched_kinds & {"合同", "订单"})
     identity_match += 3 if exact_account else 0
     identity_match += 2 * sum(bool(hint in raw_key) for hint in hints)
     field_match = int(same_amount) + int(same_date)
+    # 单笔交易以完整事件身份聚合。不同编号的同额记录不能挤占必要来源名额。
+    target = payment_record(check["statement"]) if check["polarity"] == "AFFIRM" else None
+    if target:
+        records = list(payment_records(evidence["text"], path=evidence.get("path", "")))
+        matched = [record for record in records if record.identity == target.identity]
+        if matched:
+            identity_match = max(identity_match, 4)
+            field_match = 1 + int(any(record.amount == target.amount for record in matched))
+            counter = any(record.amount != target.amount for record in matched)
+            scope_conflict = False
+        elif records and len(records) == len(evidence["text"].strip().splitlines()):
+            scope_conflict = True
     material_kind = evidence.get("material_kind", "")
     if material_kind and any(kind in material_kind or material_kind in kind for kind in requirement["expected_material_kinds"]):
         field_match += 1

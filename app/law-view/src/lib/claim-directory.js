@@ -75,11 +75,12 @@ function uniqueClaims(rows){
 
 export function claimDirectory(record,documentId,mode='doc',filter='all',query='',native=false,options={}){
   const documents=caseDocuments(record,true),caseRows=rowsForCase(record,documents);
-  if(options.type&&options.type!=='all'||options.sort==='risk'){
+  if(options.type||options.sort){
     const findings=new Map(reviewFindings(record,caseDocuments(record,native)).map(row=>[JSON.stringify([row.itemId,row.claimId||null]),row]));
     for(const row of caseRows){
       const found=findings.get(JSON.stringify([row.item.id,row.claim?.check_id||null]));
-      row.category=row.done?'confirmed':row.fragmentOnly?'review':found?.category||(row.state==='error'?'conflict':row.state==='warn'?'review':'supported');
+      row.systemCategory=row.fragmentOnly?'review':found?.category||(row.state==='error'?'conflict':row.state==='warn'?'review':'supported');
+      row.category=row.done?'confirmed':row.systemCategory;
     }
   }
   const all=caseRows.filter(row=>mode!=='doc'||row.item.docId===documentId);

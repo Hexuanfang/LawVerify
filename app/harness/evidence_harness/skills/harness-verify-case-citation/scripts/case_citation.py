@@ -2,8 +2,9 @@ import re
 from unicodedata import normalize
 
 from evidence_harness.legal.citations import (
-    JUDGMENT_SECTIONS, approved_source, case_effective_status, compare_text, lookup, with_source_target,
+    approved_source, case_effective_status, compare_text, lookup, with_source_target,
 )
+from evidence_harness.runtime.skill_runtime import invoke_skill
 from evidence_harness.core.contracts import get_object, get_text, require
 from evidence_harness.core.service_contracts import fields
 from evidence_harness.legal.legal_mcp import unresolved
@@ -21,18 +22,16 @@ def case_file_review(context, number, evidence_id, part, mode, asserted, source_
     if context.authority.materials[excerpt["document_id"]].kind not in JUDGMENT_KINDS:
         return pending
     text = excerpt["text"]
-    sections = list(JUDGMENT_SECTIONS.finditer(text))
+    sections = invoke_skill("F2", "sections", text)
     if not sections:
         return pending
-    header = normalize("NFKC", text[:sections[0].start()])
+    header = normalize("NFKC", text[:sections[0][1]])
     case_number = re.escape(normalize("NFKC", number))
     if not re.search(rf"(?m)^[ \t]*(?:案号:[ \t]*)?{case_number}[ \t]*\r?$", header):
         return pending
-    for index, section in enumerate(sections):
-        if section.lastgroup != part:
+    for kind, _, start, end in sections:
+        if kind != part:
             continue
-        start = section.end()
-        end = sections[index + 1].start() if index + 1 < len(sections) else len(text)
         if not text[start:end].strip():
             return pending
         citation = compare_text({"text": text[start:end]}, mode, asserted)
@@ -41,6 +40,8 @@ def case_file_review(context, number, evidence_id, part, mode, asserted, source_
         for span in citation["spans"]:
             span["start"] += start
             span["end"] += start
+        if citation["spans"]:
+            invoke_skill("F9", "quote", text, citation)
         return {**pending, "source_status": "LOCATED", "part": part, "citation": citation,
                 "source": {key: value for key, value in excerpt.items() if key != "text"}}
     return pending
@@ -63,8 +64,10 @@ def case_citation_review(context, value, *, source_only=False, source_task=None)
 
     delivery = {}
     if context.legal_sources is not None:
-        attempts, records = (source_task.result() if source_task is not None else
-                             context.legal_sources.case(number, court, version, None if source_only else part))
+        from evidence_harness.legal.legal_references import resolve_citation_source
+
+        args = (number, court, version, None if source_only else part)
+        attempts, records = resolve_citation_source(context, "case", args, source_task)
         delivery["providers"] = attempts
         status, raw = ("LOCATED", records[0]) if records else (unresolved(attempts), None)
     else:

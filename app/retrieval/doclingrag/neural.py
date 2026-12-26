@@ -2,7 +2,7 @@ import hashlib
 import heapq
 import math
 import os
-from collections import Counter
+from collections import Counter, OrderedDict, deque
 from functools import cached_property
 from pathlib import Path
 
@@ -65,6 +65,10 @@ class OnnxModel:
         feed = {item.name: arrays[item.name] for item in self.session.get_inputs()}
         return self.session.run(None, feed)[0], mask
 
+    def load(self):
+        """在本轮工作线程中初始化本地分词器和只读推理会话。"""
+        return self.tokenizer, self.session
+
 
 class Encoder(OnnxModel):
     def __init__(self, directory, *, threads=2):
@@ -93,24 +97,160 @@ class Reranker(OnnxModel):
         return output.reshape(-1).tolist()
 
 
-def add_vectors(db, encoder, *, progress=None):
+class SharedEncoder(Encoder):
+    @cached_property
+    def fingerprint(self):
+        from .model_channel import fingerprint
+
+        return fingerprint("encoder")
+
+    def load(self):
+        # 会话在桌面宿主加载，分词器仅在需要逐词定位时才在本进程初始化。
+        return None
+
+    def encode(self, texts, *, query=False):
+        from .model_channel import invoke
+
+        return invoke("/query" if query else "/passage", texts)
+
+    def encode_batches(self, batches):
+        from .model_channel import invoke
+
+        return invoke("/passages", batches)
+
+    def span_features(self, texts, query):
+        from .model_channel import invoke
+
+        packed = invoke("/query-spans" if query else "/passage-spans", texts)
+        pooled = packed[:, 0, 1:]
+        rows = [row[1:1 + int(row[0, 0])] for row in packed]
+        return pooled, [row[:, 1:] for row in rows], [row[:, 0].astype(int).tolist() for row in rows]
+
+    def run(self, inputs):
+        import numpy as np
+        from .model_channel import invoke
+
+        result = invoke("/tokens", inputs)
+        encodings = self.tokenizer.encode_batch(inputs)
+        mask = np.zeros(result.shape[:2], dtype=np.int64)
+        for i, item in enumerate(encodings):
+            mask[i, :len(item.ids)] = item.attention_mask
+        return result, mask
+
+
+class SharedReranker(Reranker):
+    @cached_property
+    def fingerprint(self):
+        from .model_channel import fingerprint
+
+        return fingerprint("reranker")
+
+    def load(self):
+        return None
+
+    def run(self, inputs):
+        from .model_channel import invoke
+
+        return invoke("/rank", inputs), None
+
+
+class PassageVectors:
+    """按原始 ID 顺序编码，保留四行批次与跨批原文复用。"""
+
+    def __init__(self, encoder):
+        self.encoder = encoder
+        self.recent = OrderedDict()
+
+    def encode(self, rows):
+        if isinstance(self.encoder, SharedEncoder):
+            return self.encode_remote(rows)
+        encoded = []
+        for start in range(0, len(rows), 4):
+            batch = rows[start:start+4]
+            missing = list(dict.fromkeys(text for _, text in batch if text not in self.recent))
+            if missing:
+                for text, vector in zip(missing, self.encoder.encode(missing), strict=True):
+                    self.recent[text] = vector.tobytes()
+            encoded.extend((key, self.recent[text]) for key, text in batch)
+            while len(self.recent) > 256:
+                self.recent.popitem(last=False)
+        return encoded
+
+    def encode_remote(self, rows):
+        # 合并传输，保留每个原始四行批次及窗口淘汰顺序。
+        batches = []
+        retained = {}
+        for start in range(0, len(rows), 4):
+            batch = rows[start:start + 4]
+            missing = list(dict.fromkeys(text for _, text in batch if text not in self.recent))
+            if missing:
+                batches.append(missing)
+                self.recent.update(dict.fromkeys(missing))
+            retained.update((text, self.recent[text]) for _, text in batch)
+            while len(self.recent) > 256:
+                self.recent.popitem(last=False)
+        if batches:
+            vectors = self.encoder.encode_batches(batches)
+            for text, vector in zip((t for batch in batches for t in batch), vectors, strict=True):
+                retained[text] = vector.tobytes()
+                if text in self.recent:
+                    self.recent[text] = retained[text]
+        return [(key, retained[text]) for key, text in rows]
+
+
+class VectorPipeline:
+    """主线程独占 SQLite。单个后台工作线程只接收已入库的完整批次。"""
+
+    def __init__(self, db, encoder, pool):
+        self.db = db
+        self.passages = PassageVectors(encoder)
+        self.pool = pool
+        self.pending = deque()
+        self.last_id = 0
+
+    def submit_available(self):
+        while True:
+            rows = self.db.execute("SELECT id,body FROM evidence WHERE id>? ORDER BY id LIMIT 64",
+                                   (self.last_id,)).fetchall()
+            rows = rows[:len(rows) // 4 * 4]
+            if not rows:
+                return
+            # 让短文档连贯入库，最多积压四个 64 行任务。
+            if len(self.pending) == 4:
+                self.write_next()
+            self.pending.append(self.pool.submit(self.passages.encode, rows))
+            self.last_id = rows[-1][0]
+            if len(rows) < 64:
+                return
+
+    def write_next(self):
+        rows = self.pending.popleft().result()
+        self.db.executemany("INSERT INTO e5_vector VALUES (?,?)", rows)
+
+
+def initialize_vectors(db):
     db.execute("CREATE TABLE e5_meta (fingerprint TEXT NOT NULL)")
     db.execute("CREATE TABLE e5_vector (id INTEGER PRIMARY KEY, vector BLOB NOT NULL)")
+
+
+def add_vectors(db, encoder, *, progress=None, pipeline=None):
+    if pipeline is None:
+        initialize_vectors(db)
     db.execute("INSERT INTO e5_meta VALUES (?)", (encoder.fingerprint,))
+    done = 0
+    if pipeline is not None:
+        pipeline.submit_available()
+        while pipeline.pending:
+            pipeline.write_next()
+        done = db.execute("SELECT count(*) FROM e5_vector").fetchone()[0]
     if progress is not None:
         total = db.execute("SELECT count(*) FROM evidence").fetchone()[0]
-        done = 0
         progress("index_vectors", done, total)
-    cursor = db.execute("SELECT id,body FROM evidence ORDER BY id")
+    last_id = pipeline.last_id if pipeline is not None else 0
+    passages = pipeline.passages if pipeline is not None else PassageVectors(encoder)
+    cursor = db.execute("SELECT id,body FROM evidence WHERE id>? ORDER BY id", (last_id,))
     while rows := cursor.fetchmany(4):
-        vectors = encoder.encode([text for _, text in rows])
-        db.executemany(
-            "INSERT INTO e5_vector VALUES (?,?)",
-            [
-                (row[0], vector.tobytes())
-                for row, vector in zip(rows, vectors, strict=True)
-            ],
-        )
+        db.executemany("INSERT INTO e5_vector VALUES (?,?)", passages.encode(rows))
         if progress is not None:
             done += len(rows)
             progress("index_vectors", done, total)
@@ -176,8 +316,16 @@ def model_directory():
     return Path(configured) / "retrieval/models" if configured else MODEL_DIR
 
 
-def bundled_models(*, threads=None, rerank_workers=1, rerank_cache=None, direct_query=False):
+def bundled_models(*, threads=None, rerank_workers=1, rerank_cache=None, direct_query=False, local_only=False):
+    from .model_channel import CHANNEL
+
     directory = model_directory()
+    if not local_only and os.environ.get(CHANNEL):
+        return {
+            "encoder": SharedEncoder(directory / "e5", threads=2),
+            "reranker": SharedReranker(directory / "rerank", threads=2, batch_workers=rerank_workers,
+                                      batch_cache=rerank_cache),
+        }
     # 结构化单查询的E5较短，单线程避免空转及竞争；批量关联仍使用调用方的预算。
     encoder_threads = threads
     if encoder_threads is None:

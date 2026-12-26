@@ -52,20 +52,6 @@ export async function saveWorkingFile(blob, name, caseId = '') {
   return id;
 }
 
-// 浏览器工作台仅清理目标案卷独占的、仍由案卷记录引用的文件。
-export async function removeCaseFiles(record, remainingCases) {
-  const fileIds = row => [...row.documents, ...row.materials].flatMap(entry =>
-    [entry.fileId, entry.workingFileId].filter(Boolean));
-  const shared = new Set(remainingCases.flatMap(fileIds));
-  const removable = [...new Set(fileIds(record))].filter(id => !shared.has(id));
-  if (!removable.length) return;
-  await fileStore('readwrite', store => {
-    let request;
-    for (const id of removable) request = store.delete(id);
-    return request;
-  });
-}
-
 export async function loadFile(entry, working = false) {
   if (!entry) return null;
   const ref=working?entry.workingFile||entry.file:entry.file;
@@ -126,11 +112,11 @@ export async function initialParsed(file) {
   return '';
 }
 
-export async function parseImportedMaterial(file,entry,caseId,supplement=false,update=()=>{},cloudAuthorized=false){
+export async function parseImportedMaterial(file,entry,caseId,supplement=false,update=()=>{},cloudAuthorized=false,companion=false){
   if(nativeAvailable()&&caseId){
     const visual=isVisualOcr(file.name);
     if(visual&&!cloudAuthorized)return {...entry,status:'error',error:'请登录后继续解析此材料。',parseRevision:entry.parseRevision||0};
-    try{return await parseMaterial(file,entry,caseId,supplement,update,visual&&cloudAuthorized);}
+    try{return await parseMaterial(file,entry,caseId,supplement,update,visual&&cloudAuthorized,companion);}
     catch(issue){return {...entry,status:'error',error:issue.message||String(issue),parseRevision:(entry.parseRevision||0)+1};}
   }
   update({done:0,total:0,phase:'local'});

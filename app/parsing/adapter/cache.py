@@ -101,17 +101,24 @@ def _entry_lock(directory):
             release()
 
 
-def _receipts(directory, digest):
-    records = []
-    for path in sorted(directory.glob("*.json"), key=lambda item: (item.stat().st_mtime_ns, item.name)):
-        if path.is_symlink() or path.is_junction():
-            raise ValueError("OCR 缓存回执路径无效")
-        receipt = json.loads(path.read_text(encoding="utf-8"))
-        if (receipt.get("source_sha256") != digest or receipt.get("request_id") != path.stem
+def _read_receipt(path):
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("OCR 缓存回执路径无效")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    if (receipt.get("request_id") != path.stem
                 or receipt.get("status") not in ("submitted", "success", "unknown", "rejected")
                 or not isinstance(receipt.get("page"), int) or not isinstance(receipt.get("crop_sha256"), str)
                 or not 1 <= receipt.get("page_count", 0) <= 30
                 or not isinstance(receipt.get("bbox"), list) or len(receipt["bbox"]) != 4):
+        raise ValueError("OCR 缓存回执损坏，无法确认既往请求状态")
+    return receipt
+
+
+def _receipts(directory, digest):
+    records = []
+    for path in sorted(directory.glob("*.json"), key=lambda item: (item.stat().st_mtime_ns, item.name)):
+        receipt = _read_receipt(path)
+        if receipt.get("source_sha256") != digest:
             raise ValueError("OCR 缓存回执损坏，无法确认既往请求状态")
         records.append(receipt)
     return records
@@ -129,6 +136,24 @@ class _DocumentClient:
         self.reused = 0
         self.lock = Lock()
         self.inflight = {}
+
+    @property
+    def scan_workers(self):
+        # 旧网关没有容量声明，按历史三个槽位保守调度。
+        if not self.key or os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") != "1":
+            return 4
+        from desktop_backend.gateway import gateway_origin
+        from desktop_backend.account import NoRedirect
+        from urllib.request import Request, build_opener
+
+        try:
+            request = Request(gateway_origin() + "/api/ai/status",
+                              headers={"Authorization": "Bearer " + self.key})
+            with build_opener(NoRedirect()).open(request, timeout=3) as response:
+                capacity = json.loads(response.read(65537)).get("maxConcurrentRequestsPerActor")
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 3
+        return min(capacity, 4) if type(capacity) is int and capacity > 0 else 3
 
     def request_document(self, crop, *, expected_pages, source_sha256, authorized):
         if not authorized or source_sha256 != self.digest:
@@ -162,7 +187,8 @@ class _DocumentClient:
             receipt = client.request_document(crop, source_sha256=source_sha256, authorized=True,
                                               expected_pages=expected_pages)
             with self.lock:
-                self.records.append(receipt)
+                if receipt["status"] != "not_sent":
+                    self.records.append(receipt)
             future.set_result(receipt)
             return receipt
         except BaseException as error:
@@ -240,6 +266,55 @@ class CachedVisual:
     audit: dict
 
 
+def _gateway_charges():
+    from document_review.task_flow import current
+    from desktop_backend.task_cost import ocr_charges
+
+    flow = current()
+    if flow is None or flow.audit is None:
+        return {}
+    return ocr_charges(flow.audit.path)
+
+
+def _refunded_regions(records, charges):
+    return {row["request_id"] for row in records
+            if row["status"] != "success" and charges.get(row.get("gateway_request_id")) == "refunded"
+            and row["request_id"] == "hybrid-" + row["gateway_request_id"].replace("-", "")}
+
+
+def _recover_receipts(root, requests, digest, records, charges):
+    """升级后只找本案已派发的原始回执，当前解析器重新校验分段并生成转换结果。"""
+    from uuid import UUID
+    from desktop_backend.files import directory, is_digest
+
+    missing = {"hybrid-" + UUID(rid).hex: rid for rid, state in charges.items() if state != "refunded"}
+    for row in records:
+        missing.pop(row["request_id"], None)
+    if not missing:
+        return
+    for prefix in root.iterdir():
+        if len(prefix.name) != 2 or not is_digest(prefix.name + "0" * 62):
+            continue
+        for profile in directory(prefix).iterdir():
+            if not is_digest(profile.name) or not profile.name.startswith(prefix.name):
+                continue
+            prior = directory(profile) / "requests"
+            if prior == requests or not prior.is_dir():
+                continue
+            for path in directory(prior).glob("hybrid-*.json"):
+                if path.stem not in missing:
+                    continue
+                row = _read_receipt(path)
+                if row.get("gateway_request_id") != missing[path.stem]:
+                    raise ValueError("OCR 缓存回执与账务请求不符")
+                if row.get("source_sha256") == digest:
+                    write_json(requests / path.name, row)
+                    records.append(row)
+                del missing[path.stem]
+            if not missing:
+                return
+
+
 def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
                         cloud=True, supplement=False, max_file_size=100 * 1024**2, max_pages=500, progress=None):
     """缓存读取不要求联网；未命中时仅在获准且有凭据的情况下提交。"""
@@ -257,6 +332,8 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
         requests = _private_directory(directory / "requests")
         before = _receipts(requests, digest)
         prior_ids = {row["request_id"] for row in before}
+        charges = _gateway_charges() if gateway and cloud and credential else {}
+        refunded = _refunded_regions(before, charges)
         entry = directory / "entry.json"
         payload = _load_entry(entry, profile)
         hit = payload is not None
@@ -266,6 +343,10 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
             # 缺失回执意味着无法安全确定既往计费状态，禁止盲目重新发送。
             if not {row["request_id"] for row in payload["regions"]["requests"] if row.get("request_id")} <= prior_ids:
                 raise ValueError("缓存请求回执缺失")
+            if cloud and credential and any(row["status"] == "not_sent" or row.get("request_id") in refunded
+                                            for row in payload["regions"]["requests"]):
+                # 仅重新处理未派发或已确认退款的分段，保留其他回执。
+                hit = False
             try:
                 conversion = _restore_conversion(payload["conversion"], path)
                 pending = payload["pending"]
@@ -281,7 +362,11 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
                 raise ValueError("没有可复用的解析结果，请授权整份材料进行在线解析。")
             if not credential:
                 raise ValueError("请登录 LawVerify 后使用 GLM-OCR 解析。")
-            client = _DocumentClient(requests, digest, before, credential)
+            if charges:
+                _recover_receipts(root, requests, digest, before, charges)
+                prior_ids.update(row["request_id"] for row in before)
+            reusable = [row for row in before if row["request_id"] not in refunded]
+            client = _DocumentClient(requests, digest, reusable, credential)
             conversion, pending, regions, result = parse_document(path, digest, client, max_pages=max_pages,
                                                                     supplement=supplement, progress=progress)
             audit.mkdir(parents=True, exist_ok=False)

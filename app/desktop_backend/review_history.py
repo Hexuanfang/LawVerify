@@ -3,9 +3,12 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import re
+import sqlite3
+from contextlib import closing
 from uuid import uuid4
 
-from .files import MAX_MESSAGE, RequestError, directory, encode, is_digest, is_id, publish, read_file
+from .files import MAX_FILE, MAX_MESSAGE, RequestError, directory, encode, is_digest, is_id, publish, read_file
 
 
 def digest(value):
@@ -92,9 +95,22 @@ class ReviewHistory:
                 current = self.workspace.latest(case_id)["snapshot"]
                 if not any(row["id"] == record["document_id"] for row in current["documents"]):
                     raise RequestError("当前案卷已撤去对应文书。")
-                materials = {row.get("id") for row in current["materials"] if row.get("file") is not None}
-                if set(record.get("materials", {})) - materials:
-                    raise RequestError("当前案卷已撤去历史核验所用材料。")
+                materials = {row.get("id"): row for row in current["materials"] if row.get("file") is not None}
+                prior = {row.get("id"): row for row in old["snapshot"]["materials"] if row.get("file") is not None}
+                for key, source in record.get("materials", {}).items():
+                    if key not in materials:
+                        raise RequestError("当前案卷已撤去历史核验所用材料。")
+                    material = materials[key]
+                    original = prior[key]
+                    version = str(material.get("parseRevision") or 1)
+                    if (material["file"]["hash"] != original["file"]["hash"]
+                            or source.get("sha256", original["file"]["hash"]) != material["file"]["hash"]
+                            or version != str(original.get("parseRevision") or 1)
+                            or source.get("document_version", version) != version):
+                        raise RequestError("历史核验所用材料版本已变化。")
+                    if (material.get("evidenceScope") == "exclude"
+                            or set(material.get("evidenceExcludedPages", [])) - set(original.get("evidenceExcludedPages", []))):
+                        raise RequestError("当前案卷已缩小历史核验所用材料的授权范围。")
             return record
         except FileNotFoundError as error:
             raise RequestError("核验历史不存在。") from error
@@ -123,10 +139,28 @@ class ReviewHistory:
                 rows.append({"run_id": path.stem, "status": "INVALID", "reason": "HISTORY_RECEIPT_INVALID"})
         return sorted(rows, key=lambda row: (row.get("revision", 0), row.get("created_at", ""), row["run_id"]), reverse=True)
 
+    def unpublished_runs(self, case_id):
+        """审计只用于排除未完成发布的运行。没有审计记录的旧回执仍由原有校验决定。"""
+        from .task_audit import _DB
+
+        self.workspace.require_live(case_id)
+        path = directory(self.workspace.root / "cases" / case_id) / _DB
+        if path.is_symlink() or path.is_junction():
+            raise RequestError("任务审计路径无效。")
+        if not path.exists():
+            return set()
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                return {row[0] for row in db.execute(
+                    "SELECT run_id FROM runs WHERE state NOT IN ('completed', 'partial')")}
+        except sqlite3.Error as error:
+            raise RequestError("任务审计不可用，请核对核验记录。") from error
+
     def select(self, case_id, document_id, revision, *, include_partial=False):
         statuses = {"COMPLETE", "PARTIAL"} if include_partial else {"COMPLETE"}
+        unpublished = self.unpublished_runs(case_id)
         for row in self.list(case_id, document_id):
-            if row.get("status") not in statuses or row.get("revision", 0) > revision:
+            if row["run_id"] in unpublished or row.get("status") not in statuses or row.get("revision", 0) > revision:
                 continue
             try:
                 record = self.read(case_id, row["run_id"])
@@ -137,6 +171,28 @@ class ReviewHistory:
             if include_partial and record["status"] == "PARTIAL":
                 # 最新部分回执缺少依赖时也应全量核验，避免绕回更早的一轮。
                 return None
+        return None
+
+    def earlier_payment_review(self, current, manifest):
+        """只找同稿件、当前仍可读取的完整历史。实际复用由 D7 重新证明。"""
+        case_id, doc_id = current["case_id"], current["document_id"]
+        sources = {item["document_id"]: (item["sha256"], item["document_version"]) for item in manifest["documents"]}
+        unpublished = self.unpublished_runs(case_id)
+        for row in self.list(case_id, doc_id):
+            if (row["run_id"] in unpublished or row.get("status") != "COMPLETE" or row["revision"] >= current["revision"]
+                    or row.get("document_sha256") != current["document_sha256"]):
+                continue
+            try:
+                record = self.read(case_id, row["run_id"])
+            except RequestError:
+                continue
+            dependencies = record.get("dependencies", {})
+            if (not any(entry.get("eligible") and entry.get("payment_claim") for entry in dependencies.get("fragments", {}).values())
+                    or record["receipt"].get("omitted_materials") or dependencies.get("projection")):
+                continue
+            if all(sources.get(key) == (value.get("sha256"), value.get("document_version"))
+                   for key, value in record["materials"].items()):
+                return record
         return None
 
     def save(self, case_id, document_id, revision, run_id, receipt, dependencies, materials):
@@ -167,6 +223,155 @@ class ReviewHistory:
                 raise RequestError("核验运行标识已存在且内容不符。") from None
         return run_id
 
+    def verify_review_files(self, document_hash, materials, checked):
+        """历史回执只证明当时的输入。当前复核和导出还须核对受管原件的实际内容。"""
+        hashes = {document_hash}
+        hashes.update(row["file"]["hash"] for row in materials if row.get("file"))
+        for value in hashes - checked:
+            try:
+                self.workspace.blob(value)
+            except (OSError, ValueError) as error:
+                raise RequestError("文书或材料原件缺失或损坏，请恢复原件后重新核验。") from error
+            checked.add(value)
+
+    def current_review(self, record, snapshot, *, require_projection, checked_files=None):
+        """复核和导出共用当前输入约束。历史读取仍允许查看已失效的旧版本。"""
+        from document_review.upstream import CASE_FIELDS
+
+        case_id, doc_id = record["case_id"], record["document_id"]
+        if record["run_id"] in self.unpublished_runs(case_id):
+            raise RequestError("核验任务未完成发布，请重新核验当前版本。")
+        folder = self.workspace.root / "cases" / case_id
+        prior = self.workspace.read_version(folder, record["revision"])["snapshot"]
+        document = next((row for row in snapshot["documents"] if row["id"] == doc_id), {})
+        earlier = next((row for row in prior["documents"] if row["id"] == doc_id), {})
+        receipt = snapshot.get("harnessReceipts", {}).get(doc_id, {})
+        original = record["receipt"]
+        context = document.get("reviewContext") or {}
+        working = document.get("workingFile") or document.get("file") or {}
+        if (working.get("hash") != record["document_sha256"]
+                or document.get("evidenceScopeStale") or context.get("claimConfirmationPending")
+                or snapshot["materials"] != prior["materials"]
+                or any(snapshot.get(key) != prior.get(key) for key in CASE_FIELDS)
+                or any(document.get(key) != earlier.get(key) for key in ("documentType", "reviewContext", "claimEdits"))
+                or (require_projection or receipt) and receipt.get("historyRunId") != record["run_id"]
+                or receipt.get("claimReview") != original.get("claim_review")
+                or receipt.get("recheck") != original.get("recheck")
+                or any(key in receipt and receipt[key] != original.get(key) for key in ("document", "scope", "coverage"))):
+            raise RequestError("文书、材料或核验依据已变化，请重新核验当前版本。")
+        sources = record.get("materials", {})
+        materials = (row for row in snapshot["materials"] if row.get("id") in sources)
+        self.verify_review_files(record["document_sha256"], materials, checked_files if checked_files is not None else set())
+        return document, receipt
+
+    @staticmethod
+    def require_export_approval(record, receipt, rows):
+        """依据落盘的复核记录核对主张与缺项，防止以空意见列表通过导出。"""
+        original = record["receipt"]
+        if record["status"] != "COMPLETE" or original["summary"]["complete"] is not True:
+            raise RequestError("核验尚未完成，请完成核验后再导出。")
+        audit = original.get("recheck")
+        if audit is not None and (not isinstance(audit, dict)
+                                  or not isinstance(audit.get("tasks"), list)
+                                  or audit.get("uncovered") != []
+                                  or original.get("coverage", {}).get("status") != "COMPLETE"):
+            raise RequestError("独立审计仍有未覆盖原文或审计记录不完整，请重新核验。")
+        review = original.get("claim_review")
+        if review is None:
+            return
+        binding = review.get("binding", {})
+        diagnostics = review.get("diagnostics", [])
+        if (original.get("coverage", {}).get("status") != "COMPLETE"
+                or binding.get("document_version") != record["document_sha256"]
+                or binding.get("index_generation") != original["scope"].get("index_generation")
+                or review.get("status") != ("PARTIAL" if diagnostics else "COMPLETE")):
+            raise RequestError("主张或覆盖范围未完成核验。")
+        latest = {(row.get("targetType", "CHECK"), row["checkId"]): row for row in rows}
+        for claim in review["checks"]:
+            key = claim["check_id"]
+            decision = latest.get(("CLAIM", key), {})
+            cached = receipt.get("claimDecisions", {}).get(key, {})
+            if (claim["status"] != "SUPPORTED" or decision.get("decision") != "CONFIRMED"
+                    or decision.get("claimBinding") != claim["binding"]
+                    or decision["decision_id"] != cached.get("decisionId")
+                    or cached.get("runId") != record["run_id"] or cached.get("decision") != "CONFIRMED"
+                    or cached.get("claimBinding") != claim["binding"] or cached.get("reason") != decision["reason"]):
+                raise RequestError("当前主张缺少有效的律师复核记录。")
+        for field in diagnostics:
+            key = field.get("field_id")
+            decision = latest.get(("FIELD", key), {})
+            cached = receipt.get("fieldDecisions", {}).get(key, {})
+            if (field.get("kind") != "MISSING_FIELD" or not key or not field.get("field")
+                    or decision.get("decision") != "NOT_APPLICABLE" or decision["decision_id"] != cached.get("decisionId")
+                    or cached.get("runId") != record["run_id"] or cached.get("decision") != "NOT_APPLICABLE"
+                    or cached.get("reason") != decision["reason"]):
+                raise RequestError("缺项复核记录已变化或尚未完成。")
+
+    def publish_word(self, request, downloads):
+        """将最后一次案卷和审阅核对与文件发布放在同一工作区锁内。"""
+        name = request["name"]
+        stem = name.removesuffix(".docx")
+        if (name == stem or not stem or len(stem.encode("utf8")) >= 160
+                or stem.startswith(".") or stem.endswith((" ", "."))
+                or re.search(r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f]', stem)):
+            raise RequestError("无效的 Word 文件名。")
+        if not re.fullmatch(r"word-[0-9]+\.bin", request["file"]):
+            raise RequestError("导出暂存文件无效。")
+        data = read_file(self.workspace.staging / request["file"], MAX_FILE)
+        if not data.startswith(b"PK\x03\x04"):
+            raise RequestError("无效的 Word 文件。")
+        guard = request["guard"]
+        case_id, revision, reviews = guard["caseId"], guard["revision"], guard["reviews"]
+        if not is_id(case_id) or type(revision) is not int or not isinstance(reviews, dict):
+            raise RequestError("导出核对信息无效。")
+        with self.workspace.lock():
+            current = self.workspace.latest(case_id)
+            if not current or current["revision"] != revision:
+                raise RequestError("案卷在导出期间已更新，请重新确认后导出。")
+            snapshot = current["snapshot"]
+            receipts = snapshot.get("harnessReceipts", {})
+            required = {}
+            checked_files = set()
+            for doc in snapshot["documents"]:
+                context = doc.get("reviewContext") or {}
+                if (context.get("confirmed") is True and
+                        (context.get("caseDetails") or {}).get("documentPurpose") in ("historical", "opponent")):
+                    continue
+                receipt = receipts.get(doc["id"]) or {}
+                run_id = receipt.get("historyRunId")
+                if run_id:
+                    if run_id in required:
+                        raise RequestError("核验历史与文书对应关系无效。")
+                    required[run_id] = doc["id"]
+                else:
+                    # 旧案卷可能仅有工作稿指纹，尚未写入独立的复核历史。
+                    file = doc.get("workingFile") or doc.get("file") or {}
+                    if (not is_digest(file.get("hash")) or (receipt.get("document") or {}).get("sha256") != file["hash"]
+                            or receipt.get("claimReview") or receipt.get("recheck") is not None
+                            or doc.get("phase") == "awaiting"):
+                        raise RequestError("导出核验范围已变化，请重新确认。")
+                    self.verify_review_files(file["hash"], snapshot["materials"], checked_files)
+            if not snapshot["documents"] or required.keys() != reviews.keys():
+                raise RequestError("导出核验范围已变化，请重新确认。")
+            for run_id, doc_id in required.items():
+                history = self.read(case_id, run_id)
+                rows = self.decisions(case_id, run_id)
+                if (history["document_id"] != doc_id or rows != reviews[run_id]
+                        or self.decision_conflicts(rows)):
+                    raise RequestError("导出期间复核记录已变化或存在冲突，请重新确认。")
+                document, receipt = self.current_review(history, snapshot, require_projection=True, checked_files=checked_files)
+                if document.get("phase") == "awaiting":
+                    raise RequestError("当前文书仍待核验。")
+                self.require_export_approval(history, receipt, rows)
+            for index in range(100):
+                path = downloads / (name if not index else f"{stem} ({index}).docx")
+                try:
+                    publish(path, data)
+                except FileExistsError:
+                    continue
+                return str(path)
+        raise RequestError("下载目录下的同名文件过多，请先整理目录。")
+
     def decisions(self, case_id, run_id):
         try:
             folder = directory(self.folder(case_id) / f"{run_id}.decisions")
@@ -183,6 +388,22 @@ class ReviewHistory:
             rows.append(value)
         return sorted(rows, key=lambda row: (row["created_at"], row["decision_id"]))
 
+    @staticmethod
+    def decision_conflicts(rows):
+        """保留每位复核人的最新意见。自报姓名用于识别冲突，不能证明签署身份。"""
+        latest = {}
+        for row in rows:
+            key = (row.get("targetType", "CHECK"), row["checkId"])
+            reviewer = row["reviewer"].strip().casefold()
+            latest.setdefault(key, {})[reviewer] = row
+        conflicts = []
+        for (target, check_id), reviewers in latest.items():
+            opinions = {(row["decision"], digest(row.get("value"))) for row in reviewers.values()}
+            if len(opinions) > 1:
+                conflicts.append({"targetType": target, "checkId": check_id,
+                                  "decisionIds": [row["decision_id"] for row in reviewers.values()]})
+        return conflicts
+
     def inherit_claim_decisions(self, case_id, document_id, run_id, snapshot, result):
         """仅为已安全复用且当前仍完全有效的主张生成本轮追加审计。调用方持有工作区锁。"""
         reuse = result.get("reuse") or {}
@@ -193,13 +414,20 @@ class ReviewHistory:
             return []
         try:
             previous = self.read(case_id, source_id)
+            if source_id in self.unpublished_runs(case_id):
+                return []
             current = self.read(case_id, run_id)
             old = previous["receipt"]
             new = current["receipt"]
             if previous["document_id"] != document_id or current["document_id"] != document_id or old.get("claim_review") != cached.get("claimReview"):
                 return []
-            prior_decisions = {row["checkId"]: row for row in self.decisions(case_id, source_id) if row.get("targetType") == "CLAIM"}
-            current_decisions = {row["checkId"]: row for row in self.decisions(case_id, run_id) if row.get("targetType") == "CLAIM"}
+            prior_rows = self.decisions(case_id, source_id)
+            current_rows = self.decisions(case_id, run_id)
+            conflicts = {row["checkId"] for row in self.decision_conflicts(prior_rows) + self.decision_conflicts(current_rows)
+                         if row["targetType"] == "CLAIM"}
+            prior_decisions = {row["checkId"]: row for row in prior_rows if row.get("targetType") == "CLAIM"
+                               and row["checkId"] not in conflicts}
+            current_decisions = {row["checkId"]: row for row in current_rows if row.get("targetType") == "CLAIM"}
         except (RequestError, OSError, KeyError, ValueError):
             return []
         old_rows = {row["check_id"]: row for row in old.get("claim_review", {}).get("checks", [])}
@@ -211,11 +439,16 @@ class ReviewHistory:
             cid, fragment = row["check_id"], row.get("fragment_id")
             decision = prior_decisions.get(cid)
             cache = cached.get("claimDecisions", {}).get(cid, {})
-            if (cid in affected or row.get("status") != "SUPPORTED" or old_rows.get(cid) != row or not fragment
+            prior_row = old_rows.get(cid, {})
+            rebinding = (scope.get("supplement_task_ids") and fragment
+                         and previous.get("dependencies", {}).get("fragments", {}).get(fragment, {}).get("payment_source")
+                         and previous["dependencies"]["fragments"][fragment] == current.get("dependencies", {}).get("fragments", {}).get(fragment)
+                         and {**prior_row, "binding": row.get("binding")} == row)
+            if (cid in affected or row.get("status") != "SUPPORTED" or not (prior_row == row or rebinding) or not fragment
                     or reuse.get("reasons", {}).get(fragment) != "CURRENT_CLOSED_DEPENDENCIES_AND_REFERENCES_MATCH"
-                    or not decision or decision.get("decision") != "CONFIRMED" or decision.get("claimBinding") != row["binding"]
+                    or not decision or decision.get("decision") != "CONFIRMED" or decision.get("claimBinding") != prior_row.get("binding")
                     or cache.get("decisionId") != decision.get("decision_id") or cache.get("runId") != source_id
-                    or cache.get("claimBinding") != row["binding"] or cache.get("decision") != "CONFIRMED"):
+                    or cache.get("claimBinding") != prior_row.get("binding") or cache.get("decision") != "CONFIRMED"):
                 continue
             old_result = old_items.get(fragment, {}).get("result", {})
             new_result = new_items.get(fragment, {}).get("result", {})
@@ -248,33 +481,31 @@ class ReviewHistory:
         target = decision.get("targetType", "CHECK") if isinstance(decision, dict) else None
         if (not isinstance(decision, dict) or not {"checkId", "decision", "reviewer", "reason"} <= decision.keys()
                 or set(decision) - {"checkId", "decision", "reviewer", "reason", "value", "targetType", "claimBinding"}
-                or target not in ("CHECK", "CLAIM") or not isinstance(decision["checkId"], str)
+                or target not in ("CHECK", "CLAIM", "FIELD") or not isinstance(decision["checkId"], str)
                 or target == "CHECK" and (decision["checkId"] not in checks or "claimBinding" in decision)
-                or decision["decision"] not in ("CONFIRMED", "CORRECTED", "NEEDS_REVIEW")
+                or decision["decision"] not in (("NOT_APPLICABLE", "NEEDS_REVIEW") if target == "FIELD" else ("CONFIRMED", "CORRECTED", "NEEDS_REVIEW"))
                 or any(not isinstance(decision[key], str) or not decision[key].strip() or len(decision[key]) > limit
                        for key, limit in (("reviewer", 160), ("reason", 2000))) or len(encode(decision)) > 8192):
             raise RequestError("人工复核记录无效。")
-        if target == "CLAIM":
-            claims = record["receipt"].get("claim_review", {}).get("checks", [])
-            matches = [row for row in claims if row["check_id"] == decision["checkId"]]
-            current = self.workspace.latest(case_id)["snapshot"]
-            prior = self.workspace.read_version(self.workspace.root / "cases" / case_id, record["revision"])["snapshot"]
-            document = next((row for row in current["documents"] if row["id"] == record["document_id"]), {})
-            earlier = next((row for row in prior["documents"] if row["id"] == record["document_id"]), {})
-            receipt = current.get("harnessReceipts", {}).get(record["document_id"], {})
+        current = self.workspace.latest(case_id)["snapshot"]
+        document, _ = self.current_review(record, current, require_projection=target != "CHECK")
+        if target in ("CLAIM", "FIELD"):
+            review = record["receipt"].get("claim_review", {})
+            if target == "FIELD":
+                matches = [row for row in review.get("diagnostics", []) if row.get("kind") == "MISSING_FIELD"
+                           and row.get("field_id") == decision["checkId"] and row.get("field")]
+                if (not record["receipt"]["summary"]["complete"] or record["receipt"].get("coverage", {}).get("status") != "COMPLETE"
+                        or "claimBinding" in decision or not decision["checkId"]):
+                    raise RequestError("当前回执缺少完整原文覆盖，不能确认缺项适用性。")
+            else:
+                matches = [row for row in review.get("checks", []) if row["check_id"] == decision["checkId"]]
             ledger = document.get("claimEdits")
             binding = record["receipt"].get("claim_review", {}).get("binding", {})
-            if (len(matches) != 1 or not is_digest(decision.get("claimBinding")) or matches[0].get("binding") != decision["claimBinding"]
-                    or receipt.get("historyRunId") != run_id or receipt.get("claimReview") != record["receipt"].get("claim_review")
-                    or (document.get("workingFile") or document.get("file") or {}).get("hash") != record["document_sha256"]
-                    or current["materials"] != prior["materials"] or document.get("reviewContext") != earlier.get("reviewContext")
-                    or document.get("claimEdits") != earlier.get("claimEdits")
+            if (len(matches) != 1 or target == "CLAIM" and (not is_digest(decision.get("claimBinding")) or matches[0].get("binding") != decision["claimBinding"])
                     or ledger and (binding.get("edit_revision") != ledger["revision"] or binding.get("edit_digest") != ledger["digest"])
                     or decision["decision"] == "CONFIRMED" and matches[0]["status"] != "SUPPORTED"):
                 raise RequestError("主张、案卷或本轮核验依据已变化，或该主张仍存在待核风险。")
         elif target == "CHECK":
-            current = self.workspace.latest(case_id)["snapshot"]
-            document = next((row for row in current["documents"] if row["id"] == record["document_id"]), {})
             if document.get("claimEdits"):
                 binding = record["receipt"].get("claim_review", {}).get("binding", {})
                 if (binding.get("edit_digest") != document["claimEdits"]["digest"] or

@@ -1,10 +1,19 @@
-from evidence_harness.core.contracts import MAX_CLAIMS, MAX_EVIDENCE, TOP_K, Evidence, HarnessError, get_text, require
-from evidence_harness.verification.procedure_review import statement_document_ids, statement_evidence
+from importlib import import_module
+from evidence_harness.core.contracts import MAX_CLAIMS, MAX_EVIDENCE, HarnessError, get_text, require
+from evidence_harness.runtime.skill_runtime import invoke_skill
+
+_scope = import_module("...harness-source-projection.scripts.source_scope", __package__)
+statement_document_ids, statement_evidence = _scope.statement_document_ids, _scope.statement_evidence
 
 from .evidence_rules import SETTLED
 from .facts import _Run
 from .material_usage import summarize_materials
-from .supplement_search import MAX_ROUNDS, mark_search, queries_for, unresolved_claim
+from .payment_proof import local_payment
+_search = import_module("evidence_harness.skills.harness-evidence-retrieval.scripts.supplement_search")
+MAX_ROUNDS = _search.MAX_ROUNDS
+mark_search = _search.mark_search
+queries_for = _search.queries_for
+unresolved_claim = _search.unresolved_claim
 
 
 class _ReviewedRun(_Run):
@@ -92,20 +101,20 @@ class _ReviewedRun(_Run):
             if row.get("procedural"):
                 continue
             req = self.requirements[row["claim_id"]]
-            candidates, seen = {}, set()
-            for item in self.evidence.values():
-                if self.private_evidence(item):
-                    continue
-                if not req.accepts(item, self.authority.materials[item.document.document_id]):
-                    continue
-                key = item.source_key()
-                if key not in seen:
-                    candidates[item.evidence_id] = item
-                    seen.add(key)
+            candidates = invoke_skill("F5", "candidates", self.authority, self.evidence, req, self.private_evidence)
             row["eligible_ids"] = list(candidates)
             if not candidates:
                 row.update(coverage="NONE", assessment_complete=True, reason="当前范围内未取得对应材料。")
                 continue
+            if (self.parent is not None and self.payment_proofs and len(self.value.checks) == 1
+                    and len(self.claims) == len(candidates) == 1 and req.necessary and req.evidence_id
+                    and not req.period and not req.complete_period and not req.evidence_fields):
+                check = self.value.checks[0]
+                if len(check.anchors) == 1 and row["statement"].rstrip("。.") == row["quote"].rstrip("。."):
+                    result = local_payment(self, row["quote"], candidates, check_id=check.check_id)
+                    if result:
+                        row.update(result)
+                        continue
             active.append(row)
             evidence.update(candidates)
             routes[row["claim_id"]] = (candidates, {
@@ -114,7 +123,17 @@ class _ReviewedRun(_Run):
                 "period": req.period.label() if req.period else None,
             })
         if active:
-            self.assess(evidence.values(), stage, claims=active, scopes=routes)
+            from .batch_evidence import MAX_GROUP_CLAIMS, MAX_REASSESS_GROUP_CLAIMS
+
+            # 每次请求只携带该组所有主张均获准使用的材料，隔离跨账户、期间和事项的失败。
+            groups = {}
+            for row in active:
+                groups.setdefault(tuple(row["eligible_ids"]), []).append(row)
+            limit = MAX_REASSESS_GROUP_CLAIMS if stage == "reassess" else MAX_GROUP_CLAIMS
+            for ids, group in groups.items():
+                for start in range(0, len(group), limit):
+                    self.assess([evidence[key] for key in ids], stage,
+                                claims=group[start:start + limit], scopes=routes)
         for row in active:
             req = self.requirements[row["claim_id"]]
             supports = [evidence[ref["evidence_id"]] for ref in row["references"] if ref["relation"] == "SUPPORT"]
@@ -165,8 +184,10 @@ class _ReviewedRun(_Run):
             words.extend([pending[0]["statement"], pending[0]["quote"]])
             query = " ".join(dict.fromkeys(word for word in words if word))[:1200]
             try:
-                hits = self.call(lambda budget: self.retrieval.search(query, budget), self.settings.retrieval.timeout)
-                require(len(hits) <= TOP_K, "INVALID_SEARCH_RESPONSE")
+                hits, error = invoke_skill("F5", "supplement", self, query)
+                if error:
+                    # 独立核验接口沿用未授权来源的统一错误码。
+                    raise HarnessError("UNAUTHORIZED_SEARCH_RESULT" if error == "SEARCH_DOCUMENT_VERSION_MISMATCH" else error)
                 self.add_evidence(hits)
                 for row in pending:
                     req = self.requirements[row["claim_id"]]
@@ -180,7 +201,10 @@ class _ReviewedRun(_Run):
                     self.issue(error.code, "search", row)
         added = [item for item in self.evidence.values() if item.source_key() not in initial_keys]
         if added:
-            self.evaluate("reassess")
+            affected = [row for row in self.claims if not row.get("procedural") and any(
+                self.requirements[row["claim_id"]].accepts(item, self.authority.materials[item.document.document_id])
+                for item in added)]
+            self.evaluate("reassess", affected)
         for row in self.claims:
             if row["retrieval_error"]:
                 row["assessment_complete"] = False

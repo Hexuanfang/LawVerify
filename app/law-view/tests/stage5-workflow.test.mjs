@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimDirectory, nextContinuousReview, rowClaimId } from '../src/lib/claim-directory.js';
-import { recordClaimDecision } from '../src/lib/harness.js';
+import { claimReviewReady, recordClaimDecision } from '../src/lib/harness.js';
 import { attachmentBinding, pendingSupplementTasks, registerSupplementTask, recordSupplementRun, recordSupplementDecision, supplementTaskState } from '../src/lib/supplement-tasks.js';
 import { fromSnapshot, toSnapshot, runReview } from '../src/lib/native.js';
 import { reportGateTarget } from '../src/lib/report-navigation.js';
@@ -24,6 +24,29 @@ test('筛选范围结束时显式续办，普通连续复核仍可跨事项',()=
   assert.ok(nextContinuousReview(record,after,'one','a','a',{sort:'risk'}));
 });
 
+test('缺项确认仅在当前回执完整覆盖且每个诊断均有有效决定时解除导出阻断',()=>{
+  const record=fixture(),receipt=record.harnessReceipts.two;
+  const [claim]=receipt.claimReview.checks;
+  receipt.claimDecisions.c={runId:receipt.historyRunId,decisionId:'audit',decision:'CONFIRMED',claimBinding:claim.binding};
+  const field={kind:'MISSING_FIELD',field_id:'f',field:'独立诉请'};
+  receipt.claimReview.status='PARTIAL';
+  receipt.claimReview.diagnostics=[field];
+  assert.equal(claimReviewReady(record,'two'),false);
+  const decision={runId:receipt.historyRunId,decisionId:'field-audit',decision:'NOT_APPLICABLE',reason:'合成付款样本'};
+  receipt.fieldDecisions={f:decision};
+  assert.equal(claimReviewReady(record,'two'),true);
+  for(const invalid of [{runId:'previous'},{reason:' '},{decision:'NEEDS_REVIEW'}]){
+    receipt.fieldDecisions.f={...decision,...invalid};
+    assert.equal(claimReviewReady(record,'two'),false);
+  }
+  receipt.fieldDecisions.f=decision;
+  receipt.claimReview.diagnostics.push({kind:'DECOMPOSITION_UNRESOLVED'});
+  assert.equal(claimReviewReady(record,'two'),false);
+  receipt.claimReview.diagnostics.pop();
+  receipt.coverage.status='PARTIAL';
+  assert.equal(claimReviewReady(record,'two'),false);
+});
+
 test('覆盖阻断项以唯一原文锚点定位，歧义不猜测位置',()=>{
   const record=fixture();
   record.items[0].text='独立付款期限为六月十日';
@@ -33,6 +56,23 @@ test('覆盖阻断项以唯一原文锚点定位，歧义不猜测位置',()=>{
   assert.deepEqual(reportGateTarget(record,rows,[],1,true),{documentId:'one',stage:5,itemId:'a',claimId:''});
   record.items[1].text=record.items[0].text;
   assert.deepEqual(reportGateTarget(record,rows,[],1,true),{documentId:'one',stage:3});
+});
+
+test('独立审计未覆盖原文阻断导出，定位仅使用唯一片段',()=>{
+  const record=fixture(),receipt=record.harnessReceipts.two;
+  const [claim]=receipt.claimReview.checks;
+  receipt.claimDecisions.c={runId:receipt.historyRunId,decisionId:'audit',decision:'CONFIRMED',claimBinding:claim.binding};
+  assert.equal(claimReviewReady(record,'two'),true);
+  receipt.recheck={tasks:[],uncovered:[{unit_id:'u',fragment_ids:['c'],status:'PARTIAL'}]};
+  assert.equal(claimReviewReady(record,'two'),false);
+  const rows=record.documents.map(document=>({document,stale:false,items:record.items.filter(item=>item.docId===document.id)}));
+  assert.deepEqual(reportGateTarget(record,rows,[],1,true),{documentId:'two',stage:5,itemId:'c',claimId:''});
+  receipt.recheck.uncovered[0].fragment_ids=['c','d'];
+  assert.deepEqual(reportGateTarget(record,rows,[],1,true),{documentId:'two',stage:3});
+  receipt.recheck.uncovered=[];
+  assert.equal(claimReviewReady(record,'two'),true);
+  delete receipt.recheck.uncovered;
+  assert.equal(claimReviewReady(record,'two'),false);
 });
 
 test('专属补证使用已解析案卷材料，保留另一份回执并追加完整历史',()=>{

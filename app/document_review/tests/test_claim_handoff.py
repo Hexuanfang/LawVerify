@@ -4,7 +4,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import test_decomposition_association as d6
-from document_review.association import associate, get_json, put_json
+from document_review.association import PreparationCacheMiss, associate, get_json, put_json
 from document_review.claim_handoff import claim_binding, merge_claim_evidence
 from document_review.claim_results import build_claim_review
 from document_review.decomposition import PLAN_FILE
@@ -20,6 +20,235 @@ class Marker(d6.d5.FixedReview):
 
 
 class D7Tests(unittest.TestCase):
+    def test_payment_after_explicit_denial_requires_review_of_both_originals(self):
+        from document_review.claim_results import payment_period_conflicts
+
+        denial = "被告自2023年4月1日后未再付"
+        payment = "被告于2023年4月11日支付利息35,000元"
+        fragments = {}
+
+        def claim(fid, text, polarity):
+            fragments[fid] = {"text": text + "。", "region_id": "body"}
+            return {"element_type": "E-FACT", "speaker": "原告", "modality": "ASSERTED",
+                    "fragment_id": fid, "polarity": polarity, "statement": text,
+                    "anchors": [{"origin": "WORKING_DOCUMENT", "block_id": fid, "quote": text}],
+                    "source_results": [{"source_kind": "DOCUMENT", "status": "SUPPORTED"}]}
+
+        first = claim("b2", denial, "NEGATE")
+        second = claim("b3", payment, "AFFIRM")
+        self.assertEqual(list(payment_period_conflicts([second, first], fragments)), [(first, second)])
+        for text in (payment.replace("11日", "1日"), payment.replace("11日", "31日"),
+                     payment.replace("被告", "原告"), payment.replace("35,000", "0")):
+            other = claim("b4", text, "AFFIRM")
+            self.assertFalse(list(payment_period_conflicts([first, other], fragments)))
+        for variant in ({"speaker": "被告"}, {"modality": "REPORTED"}, {"original_only": True}):
+            self.assertFalse(list(payment_period_conflicts([first, {**second, **variant}], fragments)))
+        fragments["b3"]["text"] = "原告称" + payment + "。"
+        self.assertFalse(list(payment_period_conflicts([first, second], fragments)))
+
+    def test_confirmed_payment_draft_keeps_missing_and_conflicting_sources_in_review(self):
+        text = "甲公司于2026年3月1日支付编号A-101的货款人民币1200元。"
+        missing = text.replace("A-101", "A-102")
+        conflicting = text.replace("1200", "1500")
+        specs = [d6.spec(row.rstrip("。")) for row in (text, missing)]
+        case = d6.D6AssociationTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.case("民事起诉状", ["事实与理由", text, missing], [("回单.docx", "bank", conflicting)], specs)
+        _, index, scope, _, _, _, _ = case.info
+        work = index.parent
+        corpus = work / "materials"
+        corpus.mkdir()
+        put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+        marker = Marker(specs)
+        marker.gateway = True
+        upstream = context_input({"materials": [{"id": "bank"}]},
+                                 {"reviewContext": {"confirmed": True, "sourceKey": "key", "documentType": "民事起诉状"}},
+                                 {"documents": [{"document_id": "bank"}]}, "key", "first_instance")
+        args = (work, work / "draft.docx", marker, {"track": "litigation", "stage": "first_instance"})
+        options = {"upstream": upstream, "top_k": None, "decomposition_context": {
+            "confirmed_type": "民事起诉状", "model_transfer_allowed": True, "policy_mode": "online"}}
+        with patch.object(marker, "mark", side_effect=AssertionError("重复筛选")), \
+                patch.object(marker, "extract_claims", side_effect=AssertionError("重复抽取")), \
+                patch.object(marker, "review_claims", side_effect=AssertionError("重复复核")), \
+                patch("document_review.association.retrieve_candidates",
+                      side_effect=lambda blocks, *args, **kwargs: {b["text"]: case.retrieve([b["text"]])[b["text"]]
+                                                                  for b in blocks}):
+            with self.assertRaises(PreparationCacheMiss):
+                associate(*args, **options, cache_only=True)
+            associate(*args, **options)
+        plan = get_json(work / "associated" / PLAN_FILE)
+        self.assertEqual(plan["review"]["state"], "VERIFIED")
+        self.assertEqual([row["statement"] for row in plan["checks"]], [text[:-1], missing[:-1]])
+        self.assertTrue(all(row["review_basis"] == "INDEPENDENT_MECHANICAL" for row in plan["checks"]))
+        self.assertFalse(plan["extraction"]["model_batches"])
+        self.assertFalse(plan["review"]["independent_pass"]["calls"])
+        self.assertIn(conflicting, [row["text"] for row in plan["association"]["candidate_catalog"]])
+        self.assertEqual(len(plan["dispatch_mapping"]), 2)
+
+    def test_confirmation_only_reuses_validated_d5_and_screening(self):
+        text = "甲公司于2026年3月1日支付编号A-101的货款人民币1200元。"
+        specs = [d6.spec(text.rstrip("。"))]
+        case = d6.D6AssociationTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.case("民事起诉状", ["事实与理由", text], [("回单.docx", "bank", text)], specs,
+                  material_scopes={"bank": {"kind": "银行回单"}})
+        _, index, scope, _, _, authority, _ = case.info
+        work = index.parent
+        corpus = work / "materials"
+        corpus.mkdir()
+        put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+        put_json(work / "authority.json", authority)
+        procedure = {"track": "litigation", "stage": "first_instance"}
+        context = {"confirmed_type": "民事起诉状", "model_transfer_allowed": True, "persist_reviewed": True}
+        args = (work, work / "draft.docx", Marker(specs), procedure)
+        options = {"approved": work / "authority.json", "top_k": None, "decomposition_context": context}
+        associate(*args, **options)
+        old = work / "associated"
+        previous = {"connections": get_json(old / "connections.json"), "selection": get_json(old / "ordinary-selection.json")}
+        reviewed = get_json(old / "decomposition-reviewed.json")
+        old.rename(work / "previous")
+        with patch("document_review.association.retrieve_candidates") as retrieve, \
+                patch.object(args[2], "mark", side_effect=AssertionError("重复筛选")):
+            for prior, d5 in ((None, reviewed), (previous, {**reviewed, "plan_digest": "invalid"})):
+                with self.assertRaises(PreparationCacheMiss):
+                    associate(*args, **options, previous_association=prior, previous_reviewed=d5, cache_only=True)
+                self.assertFalse(old.exists())
+            associate(*args, **options, previous_association=previous, previous_reviewed=reviewed, cache_only=True)
+            retrieve.assert_not_called()
+        plan = get_json(old / PLAN_FILE)
+        self.assertEqual(plan["review"]["reused_from_plan_digest"], reviewed["plan_digest"])
+        self.assertEqual(plan["association"]["state"], "COMPLETE")
+
+    def test_desktop_single_payment_uses_only_the_approved_unique_current_record(self):
+        text = "甲公司于2025年7月5日支付编号TX-019的货款人民币7893元。"
+        for key, competing in (("unique", False), ("competing", True)):
+            with self.subTest(key=key):
+                case = d6.D6AssociationTests()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                rows = [("回单.pdf", "bank", text)]
+                if competing:
+                    rows.append(("转账.pdf", "second", text.replace("7893", "8888")))
+                specs = [d6.spec(text.rstrip("。"))]
+                case.case("民事起诉状", ["事实与理由", text], rows, specs,
+                          material_scopes={doc: {"kind": "银行回单"} for _, doc, _ in rows})
+                _, index, scope, _, _, authority, _ = case.info
+                work = index.parent
+                corpus = work / "materials"
+                corpus.mkdir()
+                put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+                put_json(work / "authority.json", authority)
+                associate(work, work / "draft.docx", Marker(specs), {"track": "litigation", "stage": "first_instance"},
+                          approved=work / "authority.json", models={},
+                          decomposition_context={"confirmed_type": "民事起诉状", "model_transfer_allowed": True})
+                folder = work / "associated"
+                draft = get_json(folder / "review-plan.json")
+                check, = [row for row in draft["candidates"] if "claim" in row]
+                source = next(row for row in get_json(folder / "case.catalog.json")["initial_evidence"]
+                              if row["document_id"] == "bank")
+                profile = {"direction_review": {"approved": True, "snapshot": authority["snapshot"],
+                           "issues": {"payment": {"title": "付款"}}, "checks": {check["candidate_id"]: {
+                               "issue_id": "payment", "statement": check["statement"], "anchors": check["anchors"],
+                               "requirements": [{"requirement_id": "bank", "purpose": "核对付款", "kinds": ["银行回单"],
+                                                 "evidence_id": source["evidence_id"]}]}}}}
+                result, model = self.run_case(work, profile, "candidate.json", bind_desktop_policy=True,
+                                              expected_search_starts=int(competing))
+                self.assertEqual(model.calls, ["assess_requirements"] if competing else [])
+                self.assertEqual(result["claim_review"]["checks"][0]["status"], "SUPPORTED")
+                self.assertEqual(result["coverage"]["status"], "COMPLETE")
+                from document_review.case_sources import current_sources
+
+                checkpoint = work / "checkpoint.json"
+                saved, _ = self.run_case(work, profile, "saved.json", bind_desktop_policy=True,
+                                         checkpoint_path=checkpoint, checkpoint_identity={"runId": "test"})
+                partial = get_json(checkpoint)["receipt"]
+                self.assertFalse(partial["summary"]["complete"])
+                self.assertEqual(partial["case_review"]["status"], "PARTIAL")
+                self.assertEqual(saved["claim_review"], result["claim_review"])
+                self.assertEqual(saved["case_review"], result["case_review"])
+                if not competing:
+                    self.assertEqual(partial["case_review"]["limitations"], [{"reason": "CASE_AUDIT_PENDING"}])
+                else:
+                    self.assertEqual(partial["claim_review"], result["claim_review"])
+
+                with patch("document_review.case_sources.current_sources", wraps=current_sources) as audit, \
+                        patch("document_review.case_pipeline.current_sources", side_effect=AssertionError("重复读取原文")):
+                    full, original = self.run_case(work, profile, "full.json", bind_desktop_policy=True, force_full=True)
+                # D6 验证候选集合一次，F9 验证本次实际引用一次。
+                self.assertEqual(audit.call_count, 2)
+                self.assertEqual(original.calls, ["assess_requirements"])
+                self.assertEqual(result["claim_review"], full["claim_review"])
+
+    def test_ordinary_payment_proof_preserves_unclassified_original_and_counterevidence(self):
+        text = "甲公司于2025年7月5日支付编号TX-019的货款人民币7893元。"
+        for amount, verdict, relation in (("7893", "SUPPORTED", "SUPPORT"), ("9003", "CONTRADICTED", "OPPOSE")):
+            with self.subTest(amount=amount):
+                case = d6.D6AssociationTests()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                specs = [d6.spec(text.rstrip("。"))]
+                source = text.replace("7893", amount)
+                case.case("民事起诉状", ["事实与理由", text], [("原件.docx", "bank", source)], specs)
+                _, index, scope, _, _, authority, _ = case.info
+                work = index.parent
+                corpus = work / "materials"
+                corpus.mkdir()
+                put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+                put_json(work / "authority.json", authority)
+                associate(work, work / "draft.docx", Marker(specs), {"track": "litigation", "stage": "first_instance"},
+                          approved=work / "authority.json", models={},
+                          decomposition_context={"confirmed_type": "民事起诉状", "model_transfer_allowed": True})
+                path = work / "dependencies.json"
+                result, model = self.run_case(work, {}, "local.json", bind_desktop_policy=True, expected_search_starts=0,
+                                              dependency_output=path)
+                self.assertEqual(model.calls, [])
+                claim, = result["items"][0]["result"]["evidence"]["claims"]
+                self.assertEqual(claim["verdict"], verdict)
+                reference, = claim["references"]
+                self.assertEqual((reference["relation"], reference["quote"]), (relation, source))
+                self.assertEqual(result["claim_review"]["checks"][0]["status"], verdict)
+                full, full_model = self.run_case(work, {}, "full.json", bind_desktop_policy=True, force_full=True,
+                                                 expected_search_starts=0)
+                self.assertEqual(full_model.calls, [])
+                self.assertEqual(full["claim_review"], result["claim_review"])
+                self.assertEqual(full["items"][0]["result"]["evidence"], result["items"][0]["result"]["evidence"])
+                from document_review.incremental import closed_payment
+
+                item, = result["items"]
+                dependency = get_json(path)["fragments"][item["fragment_id"]]
+                self.assertEqual(dependency["eligible"], verdict == "SUPPORTED")
+                if dependency["eligible"]:
+                    self.assertTrue(closed_payment(item, dependency, result))
+                    for change in ({"assessment_complete": False}, {"verdict": "CONTRADICTED"},
+                                   {"references": [reference, reference]}, {"quote": text[:-1]}):
+                        altered = deepcopy(item)
+                        altered["result"]["evidence"]["claims"][0].update(change)
+                        self.assertFalse(closed_payment(altered, dependency, result))
+
+    def test_original_scope_can_be_approved_without_releasing_unresolved_claim(self):
+        from document_review.claim_handoff import original_scope_blocks
+        from document_review.association import _ordinary_selection
+
+        quote = "原文📄待核"
+        anchor = {"origin": "WORKING_DOCUMENT", "block_id": "b1", "start": 0, "end": len(quote.encode("utf-16-le"))//2, "quote": quote}
+        plan = {"blocks": [{"block_id": "b1", "snapshot_anchor": {"start": 0}, "text": quote,
+                           "quality": "READABLE", "kind": "paragraph", "in_scope": True}]}
+        self.assertEqual(original_scope_blocks(plan, [anchor]), ["b1"])
+        self.assertFalse(original_scope_blocks(plan, [{**anchor, "quote": "不一致"}]))
+        self.assertFalse(original_scope_blocks(plan, [{**anchor, "origin": "ATTACHMENT"}]))
+        plan["blocks"][0]["in_scope"] = False
+        self.assertFalse(original_scope_blocks(plan, [anchor]))
+        plan["blocks"][0]["in_scope"] = True
+        from types import SimpleNamespace
+        report = {"sha256": "hash", "blocks": [{"id": "b1", "text": quote, "kind": "paragraph", "limitations": [],
+                                                "segments": [{"start": 0, "end": len(quote), "body_index": 1}]}]}
+        marker = SimpleNamespace(mark=lambda value: {**value, "blocks": [], "paragraph_selection": {"model": "synthetic", "marked": 0}})
+        _, marked, blocks, _ = _ordinary_selection(report, report, marker, None, {}, original_scope_blocks(plan, [anchor]))
+        self.assertEqual(marked["ids"], [])
+        self.assertEqual([block["id"] for block in blocks], ["b1"])
+
     def test_adaptive_catalog_handoff_reserves_every_fragments_base_evidence_before_expansion(self):
         rows = [{"evidence_id": f"e{n}", "document_id": "doc", "document_version": "v1",
                  "path": "source.pdf", "text": f"原件第{n}项", "locator": {"location": {"position": f"第{n}页", "pages": [n]}}}
@@ -76,7 +305,7 @@ class D7Tests(unittest.TestCase):
         self.assertEqual(set(profile["direction_review"]["checks"]),{first["candidate_id"]})
         return work, plan, draft, candidates, catalog, authority, first, second, upstream, profile
 
-    def run_case(self, work, profile, name, *, stream=False, fixed_model=None, **options):
+    def run_case(self, work, profile, name, *, stream=False, fixed_model=None, expected_search_starts=None, **options):
         if (work / "profile.json").is_file():
             self.assertEqual(get_json(work / "profile.json"), profile)
         else:
@@ -90,8 +319,10 @@ class D7Tests(unittest.TestCase):
                           .replace('base_url = ""','base_url = "https://example.invalid"'), encoding="utf-8")
         model = fixed_model or Model()
         with patch.dict(os.environ, {"DASHSCOPE_API_KEY":"fixed-test-token"}), patch("document_review.run_local.Qwen",return_value=model), \
-                patch("document_review.run_local.search_server",unused_search):
+                patch("document_review.run_local.search_server", side_effect=unused_search) as search:
             _, output, _ = verify(work,config,10,work/name,progress=(lambda _:None) if stream else None,**options)
+        if expected_search_starts is not None:
+            self.assertEqual(search.call_count, expected_search_starts)
         return get_json(output), model
 
     def test_dc23_three_procedures_real_http_approved_and_unapproved_same_fragment(self):
@@ -180,7 +411,19 @@ class D7Tests(unittest.TestCase):
         result=next(item["result"] for item in forged["items"] if item["fragment_id"]==second["fragment_id"])
         ordinary=next(row for row in result["evidence"]["claims"] if row["quote"]==statement)
         ordinary["references"][0]["quote"]="伪造证据"
-        audited=build_claim_review(plan,forged,None,work/"index.sqlite",authority)
+        from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+
+        ledger = invoke_skill("F9", "ledger", plan, forged, None, work/"index.sqlite", authority)
+        self.assertFalse(ledger["complete"])
+        target = next(task for task in ledger["recheck"] if task["check_id"] == second["candidate_id"])
+        self.assertEqual(target["action"], "REVERIFY")
+        self.assertEqual(target["fragment_id"], second["fragment_id"])
+        self.assertEqual(target["reason"], "REFERENCE_REVALIDATION_FAILED")
+        audited = ledger["review"]
+        self.assertEqual(audited, build_claim_review(plan,forged,None,work/"index.sqlite",authority))
+        wrong_scope = {**forged, "scope": {**forged["scope"], "index_generation": "stale"}}
+        with self.assertRaises(ValueError):
+            invoke_skill("F9", "ledger", plan, wrong_scope, None, work/"index.sqlite", authority)
         actual=next(row for row in audited["checks"] if row["check_id"]==second["candidate_id"])
         self.assertEqual(actual["status"],"NEEDS_REVIEW")
         self.assertTrue(any(row["reason"]=="REFERENCE_REVALIDATION_FAILED" for row in actual["source_results"]))

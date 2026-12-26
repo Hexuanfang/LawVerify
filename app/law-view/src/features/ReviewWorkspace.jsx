@@ -1,16 +1,20 @@
+import { taskOverview } from '../lib/audit-tasks.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, FileBadge, Icon, Modal, Status } from '../components/ui.jsx';
+import { Button, FileBadge, Icon, Status } from '../components/ui.jsx';
 import { SuperDocCanvas } from '../components/SuperDocCanvas.jsx';
-import { useLocalFile, loadFile, downloadFile } from '../lib/files.js';
-import { closed, documentTaskLabel, statusLabels, needsSupply, referenceMark } from '../lib/review.js';
+import { useLocalFile } from '../lib/files.js';
+import { closed, documentTaskLabel, statusLabels } from '../lib/review.js';
 import { canResumeReview, claimDecisionCurrent, isReviewTarget, needsRevisionReview } from '../lib/harness.js';
 import { reviewRunAction } from '../lib/review-run-action.js';
+import { statuteRevision } from '../lib/review-findings.js';
 import { supplementTaskState, supplementStates } from '../lib/supplement-tasks.js';
 import { ReviewPanel } from './ReviewPanel.jsx';
-import { WorkflowShell, WorkflowResizeHandle } from '../components/WorkflowShell.jsx';
+import { pendingEditReview } from '../lib/claim-adjustment.js';
+import { WorkflowShell } from '../components/WorkflowShell.jsx';
 import { WorkflowSourceDrawer } from '../components/WorkflowSourceDrawer.jsx';
 import { ClaimDirectory } from './ClaimDirectory.jsx';
-import { activeDirectoryIndex, claimDirectory, nextRiskRow, rowClaimId, fragmentReviewId } from '../lib/claim-directory.js';
+import { FindingBadge } from './ReviewFindings.jsx';
+import { activeDirectoryIndex, claimDirectory, rowClaimId, fragmentReviewId } from '../lib/claim-directory.js';
 
 function statusText(item){
   if(item.id==='due'&&item.dateChecks&&!closed(item))return documentTaskLabel(item);
@@ -18,74 +22,77 @@ function statusText(item){
   return statusLabels[item.status]||item.status;
 }
 
-function Editor({item,busy,error,onSave,onCancel}){
+function Editor({item,busy,error,onSave,onCancel,proposal}){
   const [text,setText]=useState(item.text),original=item.originalText||item.text;
   const input=useRef(null);
   useEffect(()=>{input.current?.focus({preventScroll:true});},[]);
-  return <section className="inline-editor" aria-label="修订正文"><div className="workflow-title"><h2>修订正文 · {item.title}</h2><button className="link" disabled={busy} onClick={onCancel}>取消编辑</button></div><textarea ref={input} aria-label="修订内容" rows={4} maxLength={Math.max(1500,item.text.length+1500)} disabled={busy} value={text} onChange={event=>setText(event.target.value)}/><div className="edit-diff"><b>修改预览</b><p><del>{item.text}</del></p><p><ins>{text}</ins></p></div>{error&&<p className="error" role="alert">{error}</p>}<div className="dialog-actions"><button className="link" onClick={()=>setText(original)} disabled={text===original||busy}>恢复初稿</button><Button primary data-review-primary disabled={busy||!text.trim()||text===item.text} onClick={()=>onSave(text)}>{busy?'正在保存…':'采纳修改'}</Button></div></section>;
-}
-
-function ReviewRecords({record,onPick}){
-  const [tab,setTab]=useState('current'),[filter,setFilter]=useState('all');
-  const rows=record.items.filter(row=>filter==='all'||(filter==='done'?closed(row):filter==='pending'?row.status==='pending':!closed(row)&&row.status!=='pending'));
-  return <><div className="record-tabs"><button className={tab==='current'?'active':''} onClick={()=>setTab('current')}>当前结论</button><button className={tab==='history'?'active':''} onClick={()=>setTab('history')}>操作历史 {record.history?.length||0}</button></div>
-    {tab==='history'?<div className="history-list">{record.history?.map((row,index)=><div key={index}><div className="between"><button className="link" disabled={!row.itemId} onClick={()=>onPick(row.itemId)}>{record.items.find(item=>item.id===row.itemId)?.title||'案卷记录'}</button><small>{row.time}</small></div><p>{row.message}</p></div>)}{!record.history?.length&&<p className="empty">尚无核验记录。</p>}</div>:<><div className="record-tabs">{[['all','全部'],['done','已完成'],['issues','待处理'],['pending','待核验']].map(([value,label])=><button key={value} className={filter===value?'active':''} onClick={()=>setFilter(value)}>{label}</button>)}</div>{rows.map(row=><button className="record-row" key={row.id} onClick={()=>onPick(row.id)}><div><b>{row.title}</b><p>{row.refs.map(ref=>`${ref.position||ref.title||'引用'} · ${referenceMark(row,ref)||'待核对'}`).join('、')}</p>{row.reason&&<p>{row.reason}</p>}{row.note&&<p>备注 · {row.note}</p>}{row.supplement&&<p>补证 · {row.supplement.title}</p>}</div><Status status={row.status}/></button>)}{!rows.length&&<p className="empty">当前没有该状态的主张。</p>}</>}
-  </>;
+  return <section className="inline-editor" aria-label="修订正文"><div className="workflow-title"><h2>修订正文 · {item.title}</h2><button className="link" disabled={busy} onClick={onCancel}>取消编辑</button></div>{proposal&&<div className="notice"><b>建议复核{proposal.label}</b><p>{proposal.text}</p><small>{proposal.authority} · {proposal.version}</small><button type="button" className="link" disabled={busy||text!==item.text} onClick={()=>setText(proposal.revised)}>填入替代条文</button></div>}<textarea ref={input} aria-label="修订内容" rows={4} maxLength={Math.max(1500,item.text.length+1500)} disabled={busy} value={text} onChange={event=>setText(event.target.value)}/><div className="edit-diff"><b>修改预览</b><p><del>{item.text}</del></p><p><ins>{text}</ins></p></div>{error&&<p className="error" role="alert">{error}</p>}<div className="dialog-actions"><button className="link" onClick={()=>setText(original)} disabled={text===original||busy}>恢复初稿</button><Button primary data-review-primary disabled={busy||!text.trim()||text===item.text} onClick={()=>onSave(text)}>{busy?'正在保存…':'采纳修改'}</Button></div></section>;
 }
 
 function requestDescription(item){return item.reason|| (item.id==='due'?'实际收票凭证、签收主体及收票日期。':item.id==='loss'?'缺少付款记录、损失计算期间及计算依据。':'需补充对应事实的证明材料。');}
 
-function Requests({record,onPick,onSupply,onTaskOpen,onTaskContinue}){
-  const tasks=record.supplementTasks||[];
-  const [taskFilter,setTaskFilter]=useState('pending');
-  const list=record.items.filter(row=>needsSupply(row)&&!tasks.some(task=>task.documentId===row.docId&&task.fragmentId===row.fragmentId));
-  const taskRows=tasks.map(task=>({task,state:supplementTaskState(record,task)}));
-  const activeTasks=taskRows.filter(row=>row.state!=='done').map(row=>row.task);
-  const metrics=[['待补证',taskRows.filter(row=>row.state==='waiting').length+list.filter(row=>!row.supplement?.pending).length],['待解析或纳入',taskRows.filter(row=>['parsing','scope'].includes(row.state)).length+list.filter(row=>row.supplement?.pending).length],['待重核',taskRows.filter(row=>row.state==='recheck').length],['待定位或复核',taskRows.filter(row=>['location','review'].includes(row.state)).length],['已处理',taskRows.filter(row=>row.state==='done').length]];
-  const shownTasks=taskRows.filter(({state})=>taskFilter==='all'||(taskFilter==='done')===(state==='done'));
-  const shownLegacy=taskFilter==='done'?[]:list;
-  const clientList=[...activeTasks.filter(task=>supplementTaskState(record,task)==='waiting').map(task=>({title:task.title,reason:task.requirement})),...list.filter(row=>!row.supplement?.pending)];
-  const exportList=[...activeTasks.map(task=>({title:task.title,reason:`${task.requirement} · ${supplementStates[supplementTaskState(record,task)]}`})),...list];
-  const [client,setClient]=useState(false),[text,setText]=useState(''),[feedback,setFeedback]=useState('');
-  const valueFor=rows=>`${record.title} · 补证清单\n\n${rows.map((row,index)=>`${index+1}. ${row.title}\n${requestDescription(row)}`).join('\n\n')}`;
-  function download(value,name){downloadFile(new File([value],name,{type:'text/plain;charset=utf-8'}),name);}
-  async function copy(){try{await navigator.clipboard.writeText(text);setFeedback('已复制到剪贴板。');}catch{const box=document.querySelector('#client-note');box?.focus();box?.select();setFeedback(document.execCommand('copy')?'已复制。':'请手动复制已选中的文本。');}}
-  if(client)return <><p className="muted">向当事人说明所需材料，可在下方调整表述。</p><textarea className="client-note" id="client-note" aria-label="当事人版清单" rows={9} value={text} onChange={event=>setText(event.target.value)}/><div className="dialog-actions"><button className="link" onClick={()=>setClient(false)}>返回律师版</button><Button onClick={()=>download(text,'当事人补证清单.txt')}>下载文本</Button><Button primary onClick={copy}>复制内容</Button></div><p role="status" className="muted">{feedback}</p></>;
-  return <div className="supplement-overview"><div className="between supplement-overview-heading"><div><h2>补证与待重核</h2><p className="muted">在当前案件中跟踪缺失凭证、材料到件及重核状态。</p></div><div className="top-actions"><Button disabled={!clientList.length} onClick={()=>{setText(valueFor(clientList));setClient(true);}}>当事人版</Button><Button disabled={!exportList.length} icon="download" onClick={()=>download(valueFor(exportList),'补证清单.txt')}>导出清单</Button></div></div>
-    <div className="supplement-metrics" aria-label="补证办理状态">{metrics.map(([label,count])=><div key={label}><b>{count}</b><span>{label}</span></div>)}</div>
-    <section className="supplement-table" aria-label="补证待办清单"><div className="supplement-table-title"><div><h3>补证清单</h3><p className="muted">共 {activeTasks.length+list.length} 项待办理</p></div><div className="claim-directory-filters" role="group" aria-label="补证状态筛选">{[['pending','待办理'],['done','已完成'],['all','全部']].map(([value,label])=><button key={value} aria-pressed={taskFilter===value} onClick={()=>setTaskFilter(value)}>{label}</button>)}</div></div>
-      <div className="supplement-table-columns"><span>缺证要求 / 主张</span><span>文书</span><span>到件材料</span><span>状态</span><span>下一步</span></div>
-      {shownTasks.map(({task,state})=><article className="supplement-table-row" key={task.id}><div><b>{task.requirement}</b><p className="muted">{task.title}</p></div><div>{record.documents.find(doc=>doc.id===task.documentId)?.title||'当前文书'}</div><div className="supplement-attachments">{task.attachments.length?task.attachments.map(id=>{const material=record.materials.find(row=>row.id===id);return <div key={id}><FileBadge name={material?.name||material?.title}/><span>{material?.title||material?.name||'已登记凭证'}</span></div>;}):<span className="muted">尚未到件</span>}<small className="muted">{task.attachments.length} 份凭证 · {task.history.length} 条处理记录</small></div><span className={'workflow-tag '+(state==='done'?'success':'warning')}>{supplementStates[state]}</span><div className="supplement-actions"><Button onClick={()=>onTaskOpen(task)}>{state==='done'?'查看或追加凭证':'补充凭证'}</Button>{!['waiting','done'].includes(state)&&<Button primary onClick={()=>onTaskContinue(task)}>继续处理</Button>}</div></article>)}
-      {shownLegacy.map(row=><article className="supplement-table-row" key={row.id}><div><b>{row.id==='due'?'实际收票凭证':row.title}</b><p>{requestDescription(row)}</p>{row.id==='due'&&<div className="request-related"><button className="link" onClick={()=>onPick(row.id,{kind:'all',point:1})}>付款到期日</button><button className="link" onClick={()=>onPick(row.id,{kind:'all',point:2})}>损失起算日</button></div>}</div><div>{record.documents.find(doc=>doc.id===row.docId)?.title||'当前文书'}</div><div>{row.supplement?.title||'尚未到件'}</div><Status status={row.status}/><div className="supplement-actions"><Button onClick={()=>onSupply(row)}>{row.supplement?.pending?'补录原文':row.id==='due'?'登记新回执':'登记补充材料'}</Button></div></article>)}
-      {!shownLegacy.length&&!shownTasks.length&&<p className="empty">当前筛选范围没有补证事项。</p>}
-    </section></div>;
+function Requests({record,onSupply,onTaskOpen,onTaskContinue,onReview,onRecheck,onAudit}){
+  const {audit,rows,legacy,missing,reviewCount,recheckCount}=taskOverview(record);
+  const metrics=[
+    ['待补证',missing.length+rows.filter(row=>row.state==='waiting').length+legacy.filter(row=>!row.supplement?.pending).length],
+    ['待解析',rows.filter(row=>['parsing','scope'].includes(row.state)).length+legacy.filter(row=>row.supplement?.pending).length],
+    ['待重核',recheckCount+rows.filter(row=>row.state==='recheck').length],
+    ['待复核',reviewCount+rows.filter(row=>['location','review'].includes(row.state)).length],
+    ['已处理',rows.filter(row=>row.state==='done').length]
+  ];
+  const changes=record.documents.filter(document=>pendingEditReview(record,document));
+  return <div className="supplement-overview">
+    <header className="heading"><div><h1>补证与待重核</h1><p>在当前案件中集中跟踪缺失凭证、材料到件及重核状态。</p></div></header>
+    <div className="library-summary">{metrics.map(([label,count])=><span key={label}><b>{count}</b> {label}</span>)}</div>
+    {audit.length>0&&<section className="panel" aria-label="独立审计任务">
+      <header className="panel-head"><h2>独立审计任务</h2>
+        <p>{audit.filter(row=>row.action==='REVIEW_CONFLICT').length} 项反证 · {audit.filter(row=>row.action==='SUPPLEMENT').length} 项待补证</p>
+      </header>
+      <div className="table-wrap"><table><thead><tr><th>主张</th><th>文书</th><th>核验结论</th><th>办理状态</th><th>下一步</th></tr></thead>
+        <tbody>{audit.map(row=><tr key={row.id}>
+          <td>{row.title}</td><td>{row.document.name||row.document.title}</td><td>{row.label}</td>
+          <td>{row.stale?'证据或文书已更新':row.supplement?supplementStates[supplementTaskState(record,row.supplement)]:row.reviewed?'已登记复核意见':!row.claim?'待重新定位':row.action==='SUPPLEMENT'?'待补证':row.action==='REVERIFY'?'待重核':'待律师复核'}</td>
+          <td><Button onClick={()=>onAudit(row)}>{row.stale||!row.claim?'查看文书':row.supplement?'查看补证':row.action==='SUPPLEMENT'?'补充凭证':row.action==='REVERIFY'?'定位重核':'定位复核'}</Button></td>
+        </tr>)}</tbody></table></div>
+    </section>}
+    {(rows.length>0||legacy.length>0||!audit.length)&&<section className="panel"><header className="panel-head"><h2>补证清单</h2><p>每个待办关联当前文书及主张。</p></header>
+      {rows.length||legacy.length?<div className="table-wrap"><table><thead><tr><th>缺证要求 / 主张</th><th>文书</th><th>到件材料</th><th>状态</th><th>下一步</th></tr></thead><tbody>
+      {rows.map(({task,state})=><tr key={task.id}><td><b>{task.requirement}</b><p className="small-text">{task.title}</p></td><td>{record.documents.find(doc=>doc.id===task.documentId)?.name||'当前文书'}</td><td>{task.attachments.length?task.attachments.map(id=>{const material=record.materials.find(row=>row.id===id);return <div className="file" key={id}><FileBadge name={material?.name}/><span>{material?.name||'已登记凭证'}</span></div>;}):'尚未到件'}</td><td><span className={'status '+(state==='done'?'green':'amber')}>{supplementStates[state]}</span></td><td><Button onClick={()=>['waiting','done'].includes(state)?onTaskOpen(task):onTaskContinue(task)}>{state==='waiting'?'登记到件':state==='parsing'?'解析材料':state==='recheck'?'确认重核':'定位主张'}</Button></td></tr>)}
+      {legacy.map(row=><tr key={row.id}><td><b>{row.title}</b><p className="small-text">{requestDescription(row)}</p></td><td>{record.documents.find(doc=>doc.id===row.docId)?.name||'当前文书'}</td><td>{row.supplement?.title||'尚未到件'}</td><td><Status status={row.status}/></td><td><Button onClick={()=>onSupply(row)}>{row.supplement?.pending?'解析材料':'登记到件'}</Button></td></tr>)}
+      </tbody></table></div>:<div className="empty supplement-empty"><Icon name="folder" size={30}/><h3>暂无补证待办</h3><p>在律师复核中点击补充凭证，可在此集中跟踪。</p><Button primary onClick={onReview}>进入复核</Button></div>}
+    </section>}
+    <section className="panel"><header className="panel-head"><h2>待确认的定向重核</h2><p>待处理范围已保存，可在此继续确认。</p></header>{changes.length?changes.map(document=><div className="report-row" key={document.id}><div><b>{document.name||document.title}</b><p>待确认当前工作稿的关联主张。</p></div><Button primary onClick={()=>onRecheck(document)}>继续确认</Button></div>):<p className="pad muted">其他待确认重核将在此显示。</p>}</section>
+  </div>;
 }
 
-export function ReviewWorkspace({workflow,record,selection,onCitation,onClaimPick,onDocumentPick,onPick,onLibrary,onCase,onMaterials,onReport,onImportResult,onStartReview,onClaimRecheck,preparationReady,onPreparation,notice,onDismissNotice,onUndo,supply,setSupply,editing,setEditing,busy,error,callbacks,roundEnd,reviewReset,onRecommended,roundAction,requestsOpen=false,onRequestsShown,initialSource,onSourceRestored,onFlowChange,onTaskOpen}){
+export function ReviewWorkspace({workflow,record,selection,onCitation,onClaimPick,onDocumentPick,onPick,onLibrary,onCase,onMaterials,onReport,onStartReview,onClaimRecheck,preparationReady,onPreparation,notice,onDismissNotice,onUndo,supply,setSupply,editing,setEditing,busy,error,callbacks,roundEnd,reviewReset,onRecommended,roundAction,requestsOpen=false,onRequestsShown,initialSource,onSourceRestored,onFlowChange,onTaskOpen}){
   const doc=record.documents.find(row=>row.id===selection.documentId)||record.documents[0],scopeStale=doc?.evidenceScopeStale===true;
   const referenceOnly=doc&&!isReviewTarget(doc);
   const item=scopeStale||referenceOnly?null:record.items.find(row=>row.id===selection.itemId);
-  const [mode,setMode]=useState('doc'),[filter,setFilter]=useState('pending'),[zoom,setZoom]=useState(100),[showRefs,setShowRefs]=useState(true),[modal,setModal]=useState(''),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState('review'),[pages,setPages]=useState(0);
+  const [filter,setFilter]=useState('pending'),[zoom,setZoom]=useState(100),[modal,setModal]=useState(''),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState('review'),[pages,setPages]=useState(0),[layout,setLayout]=useState('standard');
+  const [showItemHistory,setShowItemHistory]=useState(false);
+  useEffect(()=>{setShowItemHistory(false);},[selection.itemId,selection.citation,supply,editing]);
   const [directoryQuery,setDirectoryQuery]=useState(''),[type,setType]=useState('all'),[sort,setSort]=useState('risk');
-  useEffect(()=>{if(reviewReset){setMode('doc');setFilter('pending');setDirectoryQuery('');setType('all');setDrawer(false);setMobile('review');}},[reviewReset]);
-  const [claimFocus,setClaimFocus]=useState(null),[claimDrafts,setClaimDrafts]=useState({}),[sourceRef,setSourceRef]=useState(initialSource||null),[detailWidth,setDetailWidth]=useState(365),[locationRequest,setLocationRequest]=useState(0);
+  useEffect(()=>{if(reviewReset){setFilter('pending');setDirectoryQuery('');setType('all');setDrawer(false);setMobile('review');}},[reviewReset]);
+  const [claimFocus,setClaimFocus]=useState(null),[claimDrafts,setClaimDrafts]=useState({}),[sourceRef,setSourceRef]=useState(initialSource||null),[locationRequest,setLocationRequest]=useState(0);
   useEffect(()=>{if(initialSource)onSourceRestored?.();},[initialSource,onSourceRestored]);
   const focus=claimFocus?.itemId===item?.id?claimFocus:null;
-  const resultInput=useRef(null),inspector=useRef(null);
+  const inspector=useRef(null);
   const {file,loading,error:loadError}=useLocalFile(doc,true);
   const items=useMemo(()=>scopeStale?[]:record.items.filter(row=>row.docId===doc?.id),[record.items,doc?.id,scopeStale]);
   const receipt=record.harnessReceipts?.[doc?.id],claims=(receipt?.claimReview?.checks||[]).filter(claim=>claim.fragment_id===item?.fragmentId);
   const fragmentOnly=selection.claimId===fragmentReviewId||selection.claimId==null&&claims.length>0&&claims.every(claim=>claimDecisionCurrent(receipt,claim));
   const activeClaim=fragmentOnly?null:claims.find(claim=>claim.check_id===selection.claimId)||claims.find(claim=>!claimDecisionCurrent(receipt,claim))||claims[0];
-  const directory=useMemo(()=>claimDirectory(record,doc?.id,mode,filter,directoryQuery,Boolean(onStartReview),{type,sort}),
-    [record,doc?.id,mode,filter,directoryQuery,Boolean(onStartReview),type,sort]);
-  useEffect(()=>onFlowChange?.({mode,filter,query:directoryQuery,type,sort,native:Boolean(onStartReview)}),[mode,filter,directoryQuery,type,sort,onStartReview,onFlowChange]);
+  const directory=useMemo(()=>claimDirectory(record,doc?.id,'doc',filter,directoryQuery,Boolean(onStartReview),{type,sort}),
+    [record,doc?.id,'doc',filter,directoryQuery,Boolean(onStartReview),type,sort]);
+  useEffect(()=>onFlowChange?.({mode:'doc',filter,query:directoryQuery,type,sort,native:Boolean(onStartReview)}),[filter,directoryQuery,type,sort,onStartReview,onFlowChange]);
   const scoped=directory.navigation;
   const selectedClaimId=fragmentOnly?fragmentReviewId:activeClaim?.check_id;
   const scopePosition=activeDirectoryIndex(scoped,item?.id,selectedClaimId);
-  const selectedRow=directory.all.find(row=>row.item.id===item?.id&&rowClaimId(row)===selectedClaimId);
+  const selectedRow=directory.all.find(row=>row.item.id===item?.id&&rowClaimId(row)===(selectedClaimId??null));
+  const decisionDone=selectedRow?.done??(item?closed(item):false);
   const inspectorStatus=selectedRow?({ok:'pass',error:'flagged',pending:'pending',warn:'review'})[selectedRow.state]:item?.status;
-  useEffect(()=>{if(item&&scopePosition<0&&selection.claimId!=null){const row=directory.all.find(row=>row.item.id===item.id&&rowClaimId(row)===selectedClaimId);setFilter(row?.done?'all':'pending');setDirectoryQuery('');setType('all');if(mode==='material')setMode('doc');}},[selection.itemId,selection.claimId,selection.documentId]);
+  useEffect(()=>{if(item&&scopePosition<0&&selection.claimId!=null){const row=directory.all.find(row=>row.item.id===item.id&&rowClaimId(row)===selectedClaimId);setFilter(row?.done?'all':'pending');setDirectoryQuery('');setType('all');}},[selection.itemId,selection.claimId,selection.documentId]);
   useEffect(()=>{if(requestsOpen){setModal('requests');onRequestsShown?.();}},[requestsOpen,onRequestsShown]);
   const revisionPending=Boolean(onStartReview&&!referenceOnly&&needsRevisionReview(record,doc));
   const resume=revisionPending||!scopeStale&&canResumeReview(record,doc);
@@ -93,8 +100,8 @@ export function ReviewWorkspace({workflow,record,selection,onCitation,onClaimPic
   const runAction=reviewRunAction({ready:canStartSelected,hasHistory:Boolean(receipt?.historyRunId),resume});
   const startCurrent=onStartReview&&doc&&!referenceOnly?()=>allowed()&&(canStartSelected?onStartReview(doc.id,runAction.forceFull):onPreparation(doc.reviewContext?.confirmed?3:2)):null;
   function allowed(){return !busy&&(!editing||window.confirm('当前正文修改尚未采纳，是否放弃这次修改？'));}
-  function pickDocument(id){if(!allowed())return;setSourceRef(null);setClaimFocus(null);setFilter('pending');setDirectoryQuery('');setType('all');setMode('doc');setPages(0);onDocumentPick(id);setDrawer(false);setMobile('review');}
-  function pick(id,citation=null,claimId=null,showDoc=false){if(!allowed())return;setSourceRef(null);setClaimFocus(null);setLocationRequest(value=>value+1);if(!scoped.some(row=>row.item.id===id&&(claimId==null||rowClaimId(row)===claimId))){setFilter('all');setDirectoryQuery('');setType('all');if(mode==='material')setMode('doc');}onPick(id,typeof citation==='string'?{kind:citation}:citation,claimId);setDrawer(false);setMobile(showDoc?'doc':'review');}
+  function pickDocument(id){if(!allowed())return;setSourceRef(null);setClaimFocus(null);setFilter('pending');setDirectoryQuery('');setType('all');setPages(0);onDocumentPick(id);setDrawer(false);setMobile('review');}
+  function pick(id,citation=null,claimId=null,showDoc=false){if(!allowed())return;setSourceRef(null);setClaimFocus(null);setLocationRequest(value=>value+1);if(!scoped.some(row=>row.item.id===id&&(claimId==null||rowClaimId(row)===claimId))){setFilter('all');setDirectoryQuery('');setType('all');}onPick(id,typeof citation==='string'?{kind:citation}:citation,claimId);setDrawer(false);setMobile(showDoc?'doc':'review');}
   function locateClaim(claim,showDoc=true){
     if(!claim){setClaimFocus(null);return;}
     const quotes=[...new Set((claim.anchors||[]).filter(anchor=>(!anchor.origin||anchor.origin==='WORKING_DOCUMENT')&&anchor.quote?.trim()).map(anchor=>anchor.quote))];
@@ -103,10 +110,16 @@ export function ReviewWorkspace({workflow,record,selection,onCitation,onClaimPic
   }
   function openSource(ref){if(record.materials.some(material=>material.id===ref?.material))setSourceRef(ref);else onMaterials(ref);}
   function focusLocated(found){setClaimFocus(value=>value?{...value,status:found?'located':'unavailable'}:value);}
-  function modalPick(id,citation){setModal('');pick(id,citation);}
+  function openAudit(row){
+    if(!allowed())return;
+    setModal('');
+    if(row.stale||!row.claim){pickDocument(row.document.id);return;}
+    if(row.supplement){onTaskOpen?.(row.supplement);return;}
+    pick(row.item.id,null,row.claim.check_id);
+    if(row.action==='SUPPLEMENT'&&!row.supplement)setSupply('new');
+  }
   function supplyFor(row){setModal('');pick(row.id);setSupply(row.supplement?.pending?'pending':'new');}
   function go(offset){const row=scoped[scopePosition+offset];if(row)pick(row.item.id,row.ref?{kind:row.ref.kind,refId:row.ref.id}:null,rowClaimId(row));}
-  function nextGap(){const row=nextRiskRow(directory.risks,item?.id,activeClaim?.check_id);if(row)pick(row.item.id,null,rowClaimId(row));}
   function openSupply(value='new'){onCitation(null);setSupply(value==='pending'?'pending':'new');}
   function openEdit(){if(!item||busy)return;setSourceRef(null);onCitation(null);setEditing(true);setMobile('doc');}
   useEffect(()=>{if(inspector.current)inspector.current.scrollTop=0;},[item?.id,item?.step,activeClaim?.check_id,selection.citation,supply,roundEnd]);
@@ -115,41 +128,42 @@ export function ReviewWorkspace({workflow,record,selection,onCitation,onClaimPic
     const keydown=event=>{
       if(event.ctrlKey||event.metaKey||event.altKey||event.repeat||modal||busy||workflow.accountOpen||event.target.closest('input,textarea,select,[contenteditable=true],button'))return;
       const key=event.key.toLowerCase();
-      if(key==='j'||key==='k'){event.preventDefault();go(key==='j'?1:-1);}
+      if(key==='arrowdown'||key==='arrowup'){event.preventDefault();go(key==='arrowdown'?1:-1);}
+      else if(key==='r'){event.preventDefault();setSourceRef(null);onCitation(null);}
       else if(key==='escape'&&editing)setEditing(false);
-      else if(!item||editing||supply||revisionPending||item.id==='due'&&!closed(item))return;
-      else if(key==='s'){event.preventDefault();callbacks.onSkip();}
-      else if(key==='d'){event.preventDefault();callbacks.onFlag();}
-      else if(key==='e'){event.preventDefault();openEdit();}
-      else if(key==='b'&&needsSupply(item)){event.preventDefault();callbacks.onPause(item.reason||'需补充相应材料。');}
-      else if(key==='enter'&&item.status==='pending'&&!['loss','analogy'].includes(item.id)){event.preventDefault();document.querySelector('.review-inspector [data-review-primary]')?.click();}
+      else if(!item||editing||supply||revisionPending)return;
+      else if(key==='enter'){event.preventDefault();document.querySelector('.review-inspector [data-review-primary]')?.click();}
       else if(key===' '){event.preventDefault();const row=document.querySelector('.matrix-row-title[aria-expanded=true]')||document.querySelector('.matrix-row-title');row?.click();}
     };
     document.addEventListener('keydown',keydown);return()=>document.removeEventListener('keydown',keydown);
   });
-  async function originalFile(){if(doc)try{downloadFile(await loadFile(doc),doc.name);}catch(issue){window.alert(issue.message);}}
-  const help=<><h3>连续核验</h3><p>点击正文或三类引用标签，即可查看当前句的出处。上一条、下一条及 J / K 按当前目录的搜索和筛选结果定位。</p><h3>快捷键</h3><p>J / K　下一条 / 上一条<br/>Enter　当前普通核验主操作<br/>B　待补证并下一条<br/>D　标记存疑并下一条<br/>S　暂时跳过<br/>E　修改正文<br/>空格　展开或收起引用<br/>Esc　取消编辑或关闭弹窗</p><p className="muted">指定引导步骤需完成当前事实或日期核验后才能继续。</p></>;
-  return <WorkflowShell {...workflow} onLibrary={()=>allowed()&&onLibrary()} onCase={()=>allowed()&&onCase()} onMaterials={()=>allowed()&&onMaterials()} onReport={()=>allowed()&&onReport()} onDocumentPick={pickDocument} onRequests={()=>allowed()&&setModal('requests')} actions={<Button className="workflow-records" onClick={()=>setModal('history')}>核验记录</Button>}>
-    <div className={'review-frame mobile-'+mobile+(sourceRef?' source-open':'')} style={{'--detail-width':`${detailWidth}px`}}>
+  if(modal==='requests')return <WorkflowShell {...workflow} stage={0} onLibrary={()=>allowed()&&onLibrary()} onCase={()=>allowed()&&onCase()} onMaterials={()=>allowed()&&onMaterials()} onReport={()=>allowed()&&onReport()} onDocumentPick={pickDocument} onRequests={null}>
+    <main className="page supplements-page"><Requests record={record} onAudit={openAudit} onSupply={supplyFor} onTaskOpen={task=>{setModal('');onTaskOpen?.(task);}} onTaskContinue={task=>{setModal('');callbacks.onTaskContinue?.(task);}} onReview={()=>setModal('')} onRecheck={document=>{setModal('');onDocumentPick(document.id);onPreparation?.(3);}}/></main>
+  </WorkflowShell>;
+  return <WorkflowShell {...workflow} onLibrary={()=>allowed()&&onLibrary()} onCase={()=>allowed()&&onCase()} onMaterials={()=>allowed()&&onMaterials()} onReport={()=>allowed()&&onReport()} onDocumentPick={pickDocument} onRequests={()=>allowed()&&setModal('requests')}>
+    <div className={'review-frame doc-workspace review-workspace mobile-'+mobile+(sourceRef?' source-open':'')} style={{'--detail-width':`${layout==='evidence'?435:365}px`}}>
     {drawer&&<button className="drawer-backdrop" aria-label="关闭目录" onClick={()=>setDrawer(false)}/>}
-    <div className={'sidebar-holder '+(drawer?'mobile-open':'')}><ClaimDirectory record={record} doc={doc} itemId={item?.id} claimId={selectedClaimId} onPick={(id,citation,claimId)=>pick(id,citation,claimId)} onNextRisk={directory.risks.length?nextGap:undefined} busy={busy} native={Boolean(onStartReview)} mode={mode} setMode={setMode} filter={filter} setFilter={setFilter} query={directoryQuery} setQuery={setDirectoryQuery} directory={directory} type={type} setType={setType} sort={sort} setSort={setSort} onPrevious={()=>go(-1)} onNext={()=>go(1)} previousDisabled={busy||scopePosition<=0} nextDisabled={busy||scopePosition>=scoped.length-1} onHelp={()=>setModal('help')}/></div>
-    <header className="review-top"><div className="workflow-review-title"><button className="icon-btn mobile-only" onClick={()=>setDrawer(value=>!value)} aria-label="打开目录"><Icon name="menu"/></button><div><h1>{workflow.mode==='guided'?'引导复核':'律师逐主张复核'}</h1><p>{receipt?.historyRunId?'本轮核验结果 · ':''}{receipt?.claimReview?.checks?.length?`${receipt.claimReview.checks.filter(claim=>claimDecisionCurrent(receipt,claim)).length} / ${receipt.claimReview.checks.length} 项已确认`:'按正文核验事项复核'} {notice&&!notice.returnId&&!notice.undoable&&<span className="workflow-inline-notice" role="status" title={notice.message}>{notice.message}</span>}</p></div></div><div className="top-actions"><Button icon="issue" className="next-gap" disabled={busy||!directory.risks.length} onClick={nextGap}>下一疑点</Button></div><nav className="review-mobile-tabs" aria-label="复核工作区"><button type="button" aria-label="打开目录" aria-pressed={drawer} onClick={()=>setDrawer(value=>!value)}>复核清单</button><button type="button" aria-label="返回正文" aria-pressed={!drawer&&mobile==='doc'} onClick={()=>{setDrawer(false);setMobile('doc');}}>文书原文</button><button type="button" aria-label="查看核验详情" aria-pressed={!drawer&&mobile==='review'} onClick={()=>{setDrawer(false);setMobile('review');}}>证据与处理</button></nav></header>
-    <main className="document-pane"><header className="document-toolbar"><div className="document-toolbar-title"><h2 title={doc?.name||doc?.title}><Icon name="file" size={15}/>{doc?.name||doc?.title||'工作稿原文'}</h2>{item&&!activeClaim&&<button type="button" className="link document-edit-link" aria-label="修订正文" title="修订正文" disabled={busy||editing} onClick={openEdit}><Icon name="edit" size={15}/><span>修订正文</span></button>}</div><div className="top-actions"><button className="switch" role="switch" aria-checked={showRefs} onClick={()=>setShowRefs(value=>!value)}>显示引用 <i/></button><button className="icon-btn" aria-label="缩小字号" disabled={zoom<=80} onClick={()=>setZoom(value=>Math.max(80,value-10))}><Icon name="minus"/></button><button className="link zoom-value" onClick={()=>setZoom(100)}>{zoom}%</button><button className="icon-btn" aria-label="放大字号" disabled={zoom>=140} onClick={()=>setZoom(value=>Math.min(140,value+10))}><Icon name="plus"/></button>{focus?.status==='located'&&<button type="button" className="link workflow-located" aria-label="清除主张原文定位" title="已定位主张原文，点击清除" onClick={()=>setClaimFocus(null)}><Icon name="check" size={13}/><span>已定位原文</span></button>}</div></header>
+    <div className={'sidebar-holder review-side '+(drawer?'mobile-open':'')}><ClaimDirectory record={record} doc={doc} itemId={item?.id} claimId={selectedClaimId} onPick={(id,citation,claimId)=>pick(id,citation,claimId)} busy={busy} native={Boolean(onStartReview)} filter={filter} setFilter={setFilter} query={directoryQuery} setQuery={setDirectoryQuery} directory={directory} type={type} setType={setType} sort={sort} setSort={setSort} onPrevious={()=>go(-1)} onNext={()=>go(1)} previousDisabled={busy||scopePosition<=0} nextDisabled={busy||scopePosition>=scoped.length-1}/></div>
+    <header className="review-top"><div className="workflow-review-title"><button className="icon-btn mobile-only" onClick={()=>setDrawer(value=>!value)} aria-label="打开目录"><Icon name="menu"/></button><div><h1>律师逐主张复核</h1><p>{receipt?.historyRunId?'本轮核验结果 · ':''}{receipt?.claimReview?.checks?.length?`${receipt.claimReview.checks.filter(claim=>claimDecisionCurrent(receipt,claim)).length} / ${receipt.claimReview.checks.length} 项已确认`:'按正文核验事项复核'} {notice&&!notice.returnId&&!notice.undoable&&<span className="workflow-inline-notice" role="status" title={notice.message}>{notice.message}</span>}</p></div></div><nav className="review-mobile-tabs" aria-label="复核工作区"><button type="button" aria-label="打开目录" aria-pressed={drawer} onClick={()=>setDrawer(value=>!value)}>复核清单</button><button type="button" aria-label="返回正文" aria-pressed={!drawer&&mobile==='doc'} onClick={()=>{setDrawer(false);setMobile('doc');}}>文书原文</button><button type="button" aria-label="查看核验详情" aria-pressed={!drawer&&mobile==='review'} onClick={()=>{setDrawer(false);setMobile('review');}}>证据与处理</button></nav></header>
+    <main className="document-pane doc-area"><header className="document-toolbar doc-toolbar"><div className="document-toolbar-title"><h2 title={doc?.name||doc?.title}><Icon name="file" size={15}/>{doc?.name||doc?.title||'工作稿原文'}</h2></div><div className="top-actions"><button className="icon-btn" aria-label="缩小字号" disabled={zoom<=80} onClick={()=>setZoom(value=>Math.max(80,value-10))}><Icon name="minus"/></button><button className="link zoom-value" onClick={()=>setZoom(100)}>{zoom}%</button><button className="icon-btn" aria-label="放大字号" disabled={zoom>=140} onClick={()=>setZoom(value=>Math.min(140,value+10))}><Icon name="plus"/></button>{focus?.status==='located'&&<button type="button" className="link workflow-located" aria-label="清除主张原文定位" title="已定位主张原文，点击清除" onClick={()=>setClaimFocus(null)}><Icon name="check" size={13}/><span>已定位原文</span></button>}</div></header>
       {focus&&focus.status!=='located'&&<div className="claim-focus-notice between" role="status"><span><Icon name={focus.status==='located'?'check':'file'} size={15}/>{focus.status==='located'?'已定位主张原文':focus.status==='unavailable'?'主张原文无法唯一定位，请核对当前段落。':'正在定位主张原文…'}</span><button className="icon-btn" aria-label="清除主张原文定位" onClick={()=>setClaimFocus(null)}><Icon name="close" size={15}/></button></div>}
       {scopeStale&&<div className="notice" role="status">证据检索范围已变化，请重新核验后查看和确认引用。</div>}
       {revisionPending&&<div className="notice" role="status">{doc?.claimEdits&&doc.reviewContext?.claimConfirmationPending?'主张调整待批准，此前结果暂供查阅。':doc?.claimEdits&&receipt?.claimReview?.binding?.edit_digest!==doc.claimEdits.digest?'主张调整待定向重核，此前结果暂供查阅。':'工作稿已修订，等待当前版本核验。此前结果暂供查阅。'}</div>}
       {notice&&(notice.returnId||notice.undoable)&&<div className="notice between" role="status"><span>{notice.message}</span><span className="top-actions">{notice.returnId&&<button className="link" onClick={()=>pick(notice.returnId)}>返回待办</button>}{notice.undoable&&<button className="link" onClick={onUndo}>撤销</button>}<button className="icon-btn" aria-label="关闭提示" onClick={onDismissNotice}><Icon name="close" size={15}/></button></span></div>}
       {notice&&!notice.returnId&&!notice.undoable&&<div className="review-desktop-notice" role="status">{notice.message}</div>}
-      <div className="document-scroll">{doc?<>{loading&&<p className="empty">正在读取原件…</p>}{loadError&&<p className="error">{loadError}</p>}{file&&<SuperDocCanvas key={doc.id+':'+(doc.workingFileId||'original')} file={file} items={items} activeId={item?.id} activeCitation={selection.citation} locationRequest={locationRequest} focusText={focus?.quotes} focusTone={activeClaim&&claimDecisionCurrent(receipt,activeClaim)?'green':activeClaim?.status==='CONTRADICTED'?'red':'amber'} onFocusLocated={focusLocated} showReferences={showRefs} zoom={zoom===100?null:zoom} onPick={pick} onPages={setPages}/>}</>:<div className="empty centered"><Icon name="file" size={42}/><h2>导入待核文书</h2><p>{onStartReview?'选择 DOCX 原件后自动完成核验准备。':'选择 DOCX 原件后，再导入本轮核验回执。'}</p><Button primary onClick={()=>allowed()&&onCase()}>返回案件工作台</Button></div>}
-      </div>{editing&&item&&<Editor key={item.id} item={item} busy={busy} error={error} onSave={callbacks.onEditSave} onCancel={()=>setEditing(false)}/>}
-      <footer className="document-footer"><span>{referenceOnly?'专项对照文书':pages?`${pages} 页 · 原格式预览`:'原文件保留'}</span><div>{doc&&<button className="link" onClick={originalFile}>下载原件</button>}{startCurrent&&item&&!revisionPending&&<button className="link" disabled={busy} title={runAction.allowFull?'复用当前仍有效的核验结果，重新检查其他事项':undefined} onClick={startCurrent}>{runAction.label}</button>}{startCurrent&&runAction.allowFull&&<button className="link" disabled={busy} title="重新执行全部核验并刷新法源" onClick={()=>allowed()&&onStartReview(doc.id,true)}>全量重核</button>}{doc&&item&&!startCurrent&&!referenceOnly&&<button className="link" onClick={()=>allowed()&&resultInput.current.click()}>导入智能深度核验回执</button>}</div></footer>
+      <div className="document-scroll doc-scroll">{doc?<>{loading&&<p className="empty">正在读取原件…</p>}{loadError&&<p className="error">{loadError}</p>}{file&&<SuperDocCanvas key={doc.id+':'+(doc.workingFileId||'original')} file={file} items={items} activeId={item?.id} activeCitation={selection.citation} locationRequest={locationRequest} focusText={focus?.quotes} focusTone={activeClaim&&claimDecisionCurrent(receipt,activeClaim)?'green':activeClaim?.status==='CONTRADICTED'?'red':'amber'} onFocusLocated={focusLocated} showReferences zoom={zoom===100?null:zoom} onPick={pick} onPages={setPages}/>}</>:<div className="empty centered"><Icon name="file" size={42}/><h2>导入待核文书</h2><p>{onStartReview?'选择 DOCX 原件后自动完成核验准备。':'请先入卷待核文书。'}</p><Button primary onClick={()=>allowed()&&onCase()}>返回案件工作台</Button></div>}
+      </div>{editing&&item&&<Editor key={item.id} item={item} busy={busy} error={error} proposal={revisionPending?null:statuteRevision(item)} onSave={callbacks.onEditSave} onCancel={()=>setEditing(false)}/>}
+      <footer className="document-footer docfoot"><span>{referenceOnly?'专项对照文书':pages?`${pages} 页 · 原格式预览`:'原文件保留'}</span><div className="layout-controls" role="group" aria-label="复核布局"><button className={layout==='standard'?'small active':'small'} aria-pressed={layout==='standard'} onClick={()=>setLayout('standard')}>标准布局</button><button className={layout==='evidence'?'small active':'small'} aria-pressed={layout==='evidence'} onClick={()=>setLayout('evidence')}>宽证据栏</button></div></footer>
       <button className="mobile-review-link" onClick={()=>setMobile('review')}>查看核验详情 <Icon name="right"/></button>
-      <input ref={resultInput} type="file" accept=".json" className="sr-only" aria-label="导入智能深度核验回执" onChange={event=>{const f=event.target.files[0];if(f&&doc)onImportResult(f,doc.id);event.target.value='';}}/>
     </main>
-    <aside className="review-inspector"><WorkflowResizeHandle width={detailWidth} onChange={setDetailWidth}/><header className="inspector-heading"><div><h2>当前主张</h2>{item&&<Status status={inspectorStatus} label={selectedRow?.label||statusText(item)}/>}</div><div className="top-actions"><button className="link mobile-only" onClick={()=>setMobile('doc')}>返回正文</button><span title="当前目录筛选范围">{item||scoped.length?`${scopePosition>=0?scopePosition+1:'—'} / ${scoped.length} 项`:''}</span><button className="icon-btn review-mobile-pagination" aria-label="上一条主张" disabled={busy||scopePosition<=0} onClick={()=>go(-1)}><Icon name="left"/></button><button className="icon-btn review-mobile-pagination" aria-label="下一条主张" disabled={busy||scopePosition>=scoped.length-1} onClick={()=>go(1)}><Icon name="right"/></button></div></header>
-      <div ref={inspector} className="inspector-scroll">{referenceOnly?<section className="inspector-empty"><Icon name="file" size={30}/><h2>专项对照文书</h2><p>当前文书已确认为历史或对方文书，可供本案专项原文对照。</p>{onPreparation&&<Button primary onClick={()=>onPreparation(2)}>调整文书用途</Button>}</section>:
-        <ReviewPanel canUseCloud={workflow.canUseCloud} key={`${item?.id||'empty'}:${item?.step||''}:${item?.status||''}`} record={record} item={item} citation={selection.citation} supply={supply} editing={editing} busy={busy} error={error} onSource={openSource} activeClaimId={activeClaim?.check_id} fragmentOnly={fragmentOnly} onClaimDraft={(key,value)=>setClaimDrafts(previous=>({...previous,[key]:value}))} claimDrafts={claimDrafts} onRelatedClaim={claim=>{const target=record.items.find(row=>row.docId===doc?.id&&row.fragmentId===claim.fragment_id);if(target)pick(target.id,null,claim.check_id);}} onLocateClaim={locateClaim} onClaimRecheck={onClaimRecheck?claim=>onClaimRecheck(doc,[{checkId:claim.check_id,binding:claim.binding}]):null} onClaimStructure={onPreparation?()=>workflow?.onStage?.(3):null} onCitation={onCitation} onSupply={openSupply} onSupplyCancel={()=>setSupply('')} onEdit={openEdit} onNext={scopePosition>=0&&scopePosition<scoped.length-1?()=>go(1):null} onReport={onReport} onRecommended={onRecommended} roundEnd={roundEnd} roundAction={roundAction} onImportResult={()=>resultInput.current.click()} onStartReview={startCurrent} preparationReady={canStartSelected} revisionPending={revisionPending} {...callbacks}/>}</div></aside>
+    <aside className="review-inspector evidence-side"><header className="inspector-heading side-head claim-finding-heading"><div className="between"><small>{item?`主张 ${selectedRow?directory.all.indexOf(selectedRow)+1:'—'} / ${directory.all.length}`:'当前主张'}</small>{item&&(selectedRow?.systemCategory?<FindingBadge category={selectedRow.systemCategory}/>:<Status status={inspectorStatus} label={selectedRow?.label||statusText(item)}/>)}</div>{item&&<><h2>{selectedRow?.title||item.title}</h2><div className="between"><small>{item.section||'文书原文'}</small><span className={`status ${decisionDone?'green':''}`}>{decisionDone?'律师已处理':'待律师处理'}</span></div></>}<div className="top-actions review-mobile-pagination"><button className="link mobile-only" onClick={()=>setMobile('doc')}>返回正文</button><button className="icon-btn" aria-label="上一条主张" disabled={busy||scopePosition<=0} onClick={()=>go(-1)}><Icon name="left"/></button><button className="icon-btn" aria-label="下一条主张" disabled={busy||scopePosition>=scoped.length-1} onClick={()=>go(1)}><Icon name="right"/></button></div></header>
+      {item&&!supply&&!editing&&<div className="tabs finding-tabs" role="group" aria-label="当前主张详情">
+        <button className={!showItemHistory&&!['law','case'].includes(selection.citation?.kind)?'active':''} onClick={()=>{setShowItemHistory(false);onCitation(null);}}>证据与反证</button>
+        <button className={!showItemHistory&&['law','case'].includes(selection.citation?.kind)?'active':''} onClick={()=>{setShowItemHistory(false);onCitation({kind:item.refs.some(ref=>ref.kind==='law')?'law':'case'});}}>法源与关联</button>
+        <button className={showItemHistory?'active':''} onClick={()=>setShowItemHistory(true)}>处理记录</button>
+      </div>}
+      <div ref={inspector} className="inspector-scroll">{showItemHistory&&item&&!supply&&!editing?<section className="pad finding-history"><h3>当前处理记录</h3>{item.reason&&<p>{item.reason}</p>}{item.note&&<p>备注 · {item.note}</p>}{(record.history||[]).filter(entry=>entry.itemId===item.id).map((entry,index)=><div className="list-row" key={index}><div><small>{entry.time}</small><p>{entry.message}</p></div></div>)}{!(record.history||[]).some(entry=>entry.itemId===item.id)&&<p className="muted">当前主张尚无操作记录。</p>}<Button onClick={()=>setShowItemHistory(false)}>返回当前核验</Button></section>:referenceOnly?<section className="inspector-empty"><Icon name="file" size={30}/><h2>专项对照文书</h2><p>当前文书已确认为历史或对方文书，可供本案专项原文对照。</p>{onPreparation&&<Button primary onClick={()=>onPreparation(2)}>调整文书用途</Button>}</section>:
+        <ReviewPanel canUseCloud={workflow.canUseCloud} key={`${item?.id||'empty'}:${item?.step||''}:${item?.status||''}`} record={record} item={item} citation={selection.citation} supply={supply} editing={editing} busy={busy} error={error} onSource={openSource} activeClaimId={activeClaim?.check_id} fragmentOnly={fragmentOnly} onClaimDraft={(key,value)=>setClaimDrafts(previous=>({...previous,[key]:value}))} claimDrafts={claimDrafts} onRelatedClaim={claim=>{const target=record.items.find(row=>row.docId===doc?.id&&row.fragmentId===claim.fragment_id);if(target)pick(target.id,null,claim.check_id);}} onLocateClaim={locateClaim} onClaimRecheck={onClaimRecheck?claim=>onClaimRecheck(doc,[{checkId:claim.check_id,binding:claim.binding}]):null} onCitation={onCitation} onSupply={openSupply} onSupplyCancel={()=>setSupply('')} onEdit={openEdit} onNext={scopePosition>=0&&scopePosition<scoped.length-1?()=>go(1):null} onReport={onReport} onRecommended={onRecommended} roundEnd={roundEnd} roundAction={roundAction} onStartReview={startCurrent} preparationReady={canStartSelected} revisionPending={revisionPending} {...callbacks}/>}</div></aside>
     {sourceRef&&<WorkflowSourceDrawer key={sourceRef.material+':'+(sourceRef.page||1)} material={record.materials.find(material=>material.id===sourceRef.material)} quote={sourceRef.quote} page={sourceRef.page||1} onClose={()=>setSourceRef(null)} onManage={ref=>onMaterials(ref)}/> }
-    <Modal title={modal==='requests'?'补证清单':modal==='history'?'核验记录':'快捷键与说明'} closeText={modal==='requests'?'返回办理':undefined} className={modal==='requests'?'supplement-overview-modal':''} open={Boolean(modal)} onClose={()=>setModal('')}>{modal==='requests'?<Requests record={record} onPick={modalPick} onSupply={supplyFor} onTaskOpen={task=>{setModal('');onTaskOpen?.(task);}} onTaskContinue={task=>{setModal('');callbacks.onTaskContinue?.(task);}}/>:modal==='history'?<ReviewRecords record={record} onPick={modalPick}/>:help}</Modal>
   </div></WorkflowShell>;
 }

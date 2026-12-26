@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {caseDocuments} from '../src/lib/case-documents.js';
-import {countReviewFindings,filterReviewFindings,reviewFindings} from '../src/lib/review-findings.js';
+import {countReviewFindings,filterReviewFindings,reviewFindings,statuteRevision} from '../src/lib/review-findings.js';
 
 function scenario(checks,items,diagnostics=[]){
   const document={id:'doc',name:'当前稿.docx',sha256:'v1'};
@@ -13,6 +13,22 @@ const claim=(id,fragmentId,status,extra={})=>({check_id:id,fragment_id:fragmentI
   anchors:[{start:0,end:4,quote:`原文 ${id}`}],status,dispatch_state:'ORDINARY_EXECUTED',source_results:[],...extra});
 const item=(id,text,status)=>({id,fragmentId:id,text,title:text,harnessResult:{conclusion:{status}}});
 const findings=record=>reviewFindings(record,caseDocuments(record,false));
+
+test('expired statute replacement is a draft for the unique current anchor only',()=>{
+  const source={locator:'第五百七十七条',authority:'合成来源',version:'v2'};
+  const reference={kind:'statute',citation_id:'legal-1',status:'REVIEW_REQUIRED',anchor:{quote:'《示例旧法》第一条'},
+    verification:{source_status:'LOCATED',temporal_status:'OUTSIDE_DOCUMENTED_WINDOW',
+      verified_replacement:{name:'示例新法',source,verifiedSources:[source],verifiedText:'示例条文。',temporal_status:'WITHIN_DOCUMENTED_WINDOW'}}};
+  const line=item('f1','依据《示例旧法》第一条提出请求。','REVIEW_REQUIRED');
+  line.harnessResult.legal_references={items:[reference]};
+  const record=scenario([], [line]);
+  assert.match(findings(record).find(r=>r.category==='legal').detail,/第五百七十七条/);
+  assert.equal(statuteRevision(line).revised,'依据《示例新法》第五百七十七条规定：“示例条文。”提出请求。');
+  assert.equal(line.text,'依据《示例旧法》第一条提出请求。');
+  assert.equal(statuteRevision({...line,text:line.text+line.text}),null);
+  delete reference.verification.verified_replacement.verifiedText;
+  assert.equal(statuteRevision(line),null);
+});
 
 test('a supported independent claim cannot conceal unfinished fragment scope or an unmapped claim',()=>{
   const record=scenario([claim('a','f1','SUPPORTED'),claim('b','missing','SUPPORTED')],

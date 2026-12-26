@@ -3,6 +3,8 @@
 import json
 import os
 import re
+from base64 import urlsafe_b64decode
+from hashlib import sha256
 from http.client import HTTPException
 
 from .account import server_origin
@@ -78,6 +80,19 @@ def reported_gateway_http_error(stderr):
 
 def desktop_gateway():
     return os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
+
+
+def authorization_identity(token):
+    """已登录桌面账号的复用边界包含用户、组织、成员身份及角色。"""
+    try:
+        part = token.split(".")[1]
+        claims = json.loads(urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        scope = [claims[key] for key in ("sub", "organizationId", "membershipId", "role")]
+        if all(isinstance(value, str) and value for value in scope):
+            return sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
+    except (IndexError, KeyError, TypeError, ValueError, UnicodeError):
+        pass
+    return sha256(token.encode()).hexdigest()
 
 
 def gateway_origin():

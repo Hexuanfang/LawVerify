@@ -12,15 +12,14 @@ export function approvalIdentity(record,document,upstream){
     upstream.sourceKey,context.confirmedAt||context,plan||asList(upstream.checks).map(row=>[row.candidate_id,row.anchors,row.claim?.binding])]);
 }
 
-export function readApprovalDraft(storage,key,identity,document=null){
+export function restoreApprovalDraft(draft,identity,document=null){
   try{
-    const draft=JSON.parse(storage.getItem(key)||'null');
     if(draft?.identity===identity&&draft.entries&&typeof draft.entries==='object'&&!Array.isArray(draft.entries))return draft;
-    // 人工编辑后只迁移同一文书和方案、且未受本轮编辑影响的草稿；每项仍须匹配新绑定。
-    if(document?.claimEdits&&draft?.entries&&typeof draft.entries==='object'&&!Array.isArray(draft.entries)){
+    // 同一工作稿、材料范围和已确认方案的准备产物可以重新生成。每项仍须匹配当前原文及来源绑定。
+    if(draft?.entries&&typeof draft.entries==='object'&&!Array.isArray(draft.entries)){
       const previous=JSON.parse(draft.identity),current=JSON.parse(identity),oldRevision=previous.at(-1)?.edit_revision||0,newRevision=current.at(-1)?.edit_revision;
-      if(Number.isInteger(newRevision)&&newRevision>oldRevision&&stable(previous.slice(0,-1))===stable(current.slice(0,-1))){
-        const affected=new Set(document.claimEdits.operations.slice(oldRevision,newRevision).flatMap(op=>op.affectedCheckIds||[]));
+      if(stable(previous.slice(0,-1))===stable(current.slice(0,-1))&&!(Number.isInteger(newRevision)&&newRevision<oldRevision)){
+        const affected=new Set(Number.isInteger(newRevision)&&newRevision>oldRevision?(document?.claimEdits?.operations||[]).slice(oldRevision,newRevision).flatMap(op=>op.affectedCheckIds||[]):[]);
         return {identity,entries:Object.fromEntries(Object.entries(draft.entries).filter(([id])=>!affected.has(id))),lastSelected:affected.has(draft.lastSelected)?null:draft.lastSelected,
           ...(draft.specialties?{specialties:Object.fromEntries(Object.entries(draft.specialties).filter(([,value])=>!affected.has(value.checkId)))}:{})};
       }
@@ -29,29 +28,90 @@ export function readApprovalDraft(storage,key,identity,document=null){
   return {identity,entries:{},lastSelected:null};
 }
 
+export function readApprovalDraft(storage,key,identity,document=null){
+  let draft;
+  try{draft=JSON.parse(storage.getItem(key)||'null');}catch{/* 损坏的本地草稿由有效的案卷记录恢复。 */}
+  return restoreApprovalDraft(draft,identity,document);
+}
+
 export function saveApprovalDraft(storage,key,identity,update,document=null){
   const next=update(readApprovalDraft(storage,key,identity,document));
   storage.setItem(key,JSON.stringify(next));
   return next;
 }
 
-export const approvalRowIdentity=row=>stable([row.candidate_id,row.claim?.binding||null,row.anchors,asList(row.sources).map(source=>[source.id,source.version])]);
+export const approvalRowIdentity=row=>stable([row.candidate_id,row.originalScope?null:row.claim?.binding||null,row.anchors,asList(row.sources).map(source=>[source.id,source.version])]);
 export function approvalEntry(draft,row){
   const entry=draft.entries[row.candidate_id];
   return entry?.binding===approvalRowIdentity(row)?entry:null;
 }
 
 export function canApproveClaim(row){
-  if(!row||row.manualOnly||row.state==='UNRESOLVED'||row.state==='VERIFIED'&&!row.fragmentId||row.claim&&!row.claim.binding)return false;
+  if(!row||row.manualOnly||!row.originalScope&&(row.state==='UNRESOLVED'||row.state==='VERIFIED'&&!row.fragmentId)||row.claim&&!row.claim.binding)return false;
   return Boolean(row.candidate_id&&text(row.statement)&&asList(row.anchors).length&&row.anchors.every(anchor=>Number.isInteger(anchor.start)&&Number.isInteger(anchor.end)&&anchor.start>=0&&anchor.end>anchor.start&&text(anchor.quote)));
 }
 
+// 只按同一原件内的同一文字范围合并显示。内部标点、金额及相隔的重复陈述继续独立办理。
+const edgePunctuation=/^[\s。！？!?；;，,、．.]+|[\s。！？!?；;，,、．.]+$/gu;
+function occurrenceIdentity(row){
+  const anchors=asList(row.sourceAnchors||row.anchors);
+  const occurrences=[];
+  for(const anchor of anchors){
+    const quote=anchor.quote;
+    if(typeof quote!=='string'||!Number.isInteger(anchor.start)||!Number.isInteger(anchor.end)||anchor.end-anchor.start!==quote.length)return null;
+    const core=quote.replace(edgePunctuation,'');
+    if(!core)return null;
+    const offset=quote.indexOf(core);
+    const origin=anchor.origin||'WORKING_DOCUMENT';
+    occurrences.push([origin,anchor.attachment_id||'',origin==='ATTACHMENT'?anchor.block_id||anchor.attachment_region_id||'':'',anchor.start+offset,anchor.start+offset+core.length,core]);
+  }
+  if(!occurrences.length)return null;
+  occurrences.sort((a,b)=>stable(a).localeCompare(stable(b)));
+  return stable([row.originalOnly===true,row.manualEditId||null,occurrences]);
+}
+
+export const approvalGroupMembers=row=>row?.members||[row].filter(Boolean);
+
+export function groupClaimRows(rows){
+  const grouped=new Map();
+  for(const row of rows){
+    const key=occurrenceIdentity(row)||`candidate:${row.candidate_id}`;
+    const group=grouped.get(key)||[];group.push(row);grouped.set(key,group);
+  }
+  return Array.from(grouped.values(),members=>{
+    if(members.length===1)return members[0];
+    const primary=members.find(row=>canApproveClaim(row)&&!row.originalScope&&row.claim)||members.find(canApproveClaim)||members[0];
+    const display=members.reduce((longest,row)=>row.statement.length>longest.statement.length?row:longest,primary);
+    const sources=Array.from(new Map(members.flatMap(row=>asList(row.sources)).map(source=>[stable([source.id,source.version]),source])).values());
+    return {...primary,statement:display.statement,anchors:display.anchors,kind:[...new Set(members.map(row=>row.kind).filter(Boolean))].join('、'),sources,members};
+  });
+}
+
+export function approvalGroupDecision(row,draft,pending=true){
+  const members=approvalGroupMembers(row).filter(canApproveClaim);
+  if(!members.length)return 'unavailable';
+  if(!pending)return 'confirmed';
+  const decisions=members.map(member=>approvalEntry(draft,member)?.decision);
+  if(decisions.some(decision=>decision!=='approved'&&decision!=='deferred'))return 'pending';
+  return decisions.includes('deferred')?'deferred':'approved';
+}
+
+export function approvalGroupTotals(rows,draft){
+  const counts={approved:0,deferred:0,unavailable:0,pending:0};
+  for(const row of rows)counts[approvalGroupDecision(row,draft)]++;
+  return {total:rows.length,eligible:rows.length-counts.unavailable,...counts};
+}
+
 export function boundCheckChoice(row,choice){
-  return {...choice,anchors:row.anchors,...(row.claim?{claimBinding:row.claim.binding}:{})};
+  return {...choice,anchors:row.anchors,...(row.claim&&!row.originalScope?{claimBinding:row.claim.binding}:{})};
+}
+
+export function approvalDecisionEntry(row,decision,choice){
+  return {binding:approvalRowIdentity(row),decision,choice:boundCheckChoice(row,{...choice,...(decision==='deferred'||row.originalScope?{approved:false}:{})})};
 }
 
 export function currentCheckChoice(row,choice){
-  return choice&&stable(choice.anchors)===stable(row.anchors)&&(!row.claim||choice.claimBinding===row.claim.binding)?choice:null;
+  return choice&&stable(choice.anchors)===stable(row.anchors)&&(!row.claim||row.originalScope||choice.claimBinding===row.claim.binding)?choice:null;
 }
 
 export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSources}){
@@ -71,6 +131,18 @@ export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSource
   }
   if(Object.values(choice.facts||{}).some(value=>text(value)&&!row.statement.includes(text(value))))return '已填写的事实未能在对应检查项原文中找到，请更正或清空。';
   return '';
+}
+
+export function bulkApprovalEntries(rows,draft,checkValue,validation){
+  const entries=new Map();
+  const needsReview=[];
+  for(const row of rows){
+    if(!canApproveClaim(row)||['approved','deferred'].includes(approvalEntry(draft,row)?.decision))continue;
+    const entry=approvalDecisionEntry(row,'approved',checkValue(row));
+    if(approvalIssue(row,entry.choice,validation))needsReview.push(row.candidate_id);
+    else entries.set(row.candidate_id,entry);
+  }
+  return {entries:Object.fromEntries(entries),approved:entries.size,needsReview};
 }
 
 export function approvalTotals(rows,draft){
@@ -123,7 +195,13 @@ export function effectiveApprovalDraft(rows,draft,document,upstream,checkValue,c
   const auto=editedOutputs(document,upstream);
   const entries={...draft.entries};
   for(const row of rows){
-    if(!row.claim||!canApproveClaim(row)||approvalEntry(draft,row))continue;
+    if(!canApproveClaim(row)||approvalEntry(draft,row))continue;
+    if(!row.claim||row.originalScope){
+      const prior=context.originalApproval?.[row.candidate_id];
+      if(prior?.binding===approvalRowIdentity(row)&&['approved','deferred'].includes(prior.decision))
+        entries[row.candidate_id]={...prior,choice:boundCheckChoice(row,{...checkValue(row),...((prior.decision==='deferred'||row.originalScope)?{approved:false}:{})})};
+      continue;
+    }
     const prior=context.claimApproval?.[row.candidate_id];
     const inherited=prior?.binding===row.claim.binding&&['approved','deferred','confirmed'].includes(prior.decision);
     const output=auto.get(row.candidate_id),explicit=output?.binding===row.claim.binding;
@@ -137,9 +215,16 @@ export function effectiveApprovalDraft(rows,draft,document,upstream,checkValue,c
 }
 
 export function claimApprovalBindings(rows,draft){
-  return Object.fromEntries(rows.filter(row=>row.claim&&canApproveClaim(row)).flatMap(row=>{
+  return Object.fromEntries(rows.filter(row=>row.claim&&!row.originalScope&&canApproveClaim(row)).flatMap(row=>{
     const entry=approvalEntry(draft,row);
     return entry&&['approved','deferred'].includes(entry.decision)?[[row.candidate_id,{binding:row.claim.binding,decision:entry.inherited?'confirmed':entry.decision}]]:[];
+  }));
+}
+
+export function originalApprovalBindings(rows,draft){
+  return Object.fromEntries(rows.filter(row=>(!row.claim||row.originalScope)&&canApproveClaim(row)).flatMap(row=>{
+    const entry=approvalEntry(draft,row);
+    return entry&&['approved','deferred'].includes(entry.decision)?[[row.candidate_id,{binding:entry.binding,decision:entry.decision,...(row.originalScope?{anchors:row.anchors}:{})}]]:[];
   }));
 }
 

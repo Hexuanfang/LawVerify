@@ -2,9 +2,11 @@
 
 from .appeal_deadline import appeal_deadline_check
 from .arbitration_deadline import calculate_period, objection_timing
+from .case_inputs import calculate
 
 
 ACTIONS = {
+    "calculate": calculate,
     "appeal": appeal_deadline_check,
     "arbitration": calculate_period,
     "objection": objection_timing,

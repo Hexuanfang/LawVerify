@@ -12,6 +12,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 from uuid import uuid4
 
 from evidence_harness.core.contracts import HarnessError, get_object, require
+from evidence_harness.runtime.plugins import metered
 
 
 MAX_RESPONSE_BYTES = 4_000_000
@@ -189,21 +190,35 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
                 diagnostics["network_exception"] = type(exc).__name__
             result.put((None, HarnessError("TIMEOUT", retryable=not gateway)))
         except (URLError, OSError, HTTPException) as exc:
+            cause = exc.reason if isinstance(exc, URLError) else exc
             if diagnostics is not None:
-                cause = exc.reason if isinstance(exc, URLError) else exc
                 diagnostics["network_exception"] = type(cause).__name__
-            result.put((None, HarnessError("NETWORK_ERROR", retryable=not gateway)))
+            error = HarnessError("NETWORK_ERROR", retryable=not gateway)
+            # 仅连接建立被拒绝可确认 POST 未发出。断连、读取超时和迟到响应仍按未知处理。
+            error.before_send = gateway and isinstance(exc, URLError) and isinstance(cause, ConnectionRefusedError)
+            result.put((None, error))
         except (ValueError, RecursionError):
             result.put((None, HarnessError("INVALID_HTTP_RESPONSE")))
         except HarnessError as error:
             result.put((None, error))
 
     # 给调用方设置完整响应的等待上限；底层迟到的结果不再参与核验。
-    Thread(target=exchange, daemon=True).start()
+    def send():
+        Thread(target=exchange, daemon=True).start()
+        try:
+            response, error = result.get(timeout=timeout)
+        except Empty:
+            raise HarnessError("TIMEOUT", retryable=not gateway) from None
+        if error:
+            raise error
+        return response
+
+    if not gateway:
+        return send()
     try:
-        response, error = result.get(timeout=timeout)
-    except Empty:
-        raise HarnessError("TIMEOUT", retryable=not gateway) from None
-    if error:
-        raise error
-    return response
+        with metered("evidence_summary", headers["X-Ai-Request-Id"]):
+            return send()
+    except ValueError as error:
+        blocked = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
+        blocked.before_send = getattr(error, "before_send", False)
+        raise blocked from error

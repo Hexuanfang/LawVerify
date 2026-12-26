@@ -1,6 +1,8 @@
 import { Dialog, DropdownMenu, Tabs } from 'radix-ui';
 
 const paths={
+  layers:'M12 3 3 8l9 5 9-5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5',
+  folder:'M3 6h7l2 2h9v12H3z',arrow:'M4 12h15m-6-6 6 6-6 6',back:'M20 12H5m6-6-6 6 6 6',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2',warning:'M12 3 2 21h20L12 3Zm0 7v4m0 3h.01',
   refresh:'M20 7v5h-5M20 12a8 8 0 1 0-2.35 5.66',
   scale:'M12 3v17M7 20h10M3 7l9-3 9 3M6 6 3 13h6L6 6Zm12 0-3 7h6l-3-7ZM3 13c0 3 6 3 6 0m6 0c0 3 6 3 6 0',
   file:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6', book:'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14',
@@ -15,7 +17,7 @@ export function FileBadge({name='',kind=''}){
   const extension=String(name||'').match(/\.([a-z0-9]{1,5})$/i)?.[1].toLowerCase()||String(kind||'').toLowerCase();
   const type=['pdf','doc','docx','xls','xlsx','csv','txt','md','png','jpg','jpeg','webp','tif','tiff'].includes(extension)?extension:'';
   const tone=type==='pdf'?'pdf':['xls','xlsx','csv'].includes(type)?'sheet':['png','jpg','jpeg','webp','tif','tiff'].includes(type)?'image':'document';
-  return <span className={'file-badge '+tone} aria-hidden="true">{type?type.toUpperCase():<Icon name="file" size={18}/>}</span>;
+  return <span className={'file-badge file-icon '+tone} aria-hidden="true">{type?type.toUpperCase():<Icon name="file" size={18}/>}</span>;
 }
 
 export function BrandWordmark({dark=false,width=119,className=''}){

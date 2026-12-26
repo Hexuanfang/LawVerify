@@ -7,10 +7,11 @@ from unittest.mock import patch
 
 from document_review.association import json_bytes, snapshot_identity
 from document_review.decomposition import build_decomposition, fingerprint, rebind_decomposition
-from document_review.decomposition_claims import extract_decomposition
-from document_review.decomposition_review import review_decomposition
+from document_review.decomposition_claims import anchor, extract_decomposition
+from document_review.decomposition_review import focused_repair_inputs, review_decomposition
 from document_review.decomposition_reuse import reuse_reviewed
 from document_review.docx import read_document
+from document_review.risk_preview import risk_leads
 from test_screening import docx, http_responder, paragraph
 
 
@@ -68,9 +69,72 @@ def resign(plan):
 
 
 class D5ReviewTests(unittest.TestCase):
+    def test_mechanical_payment_requires_complete_independent_coverage(self):
+        from document_review.claim_preparation import prepare_payment_claims
+
+        payment = "甲公司于2026年3月1日支付编号Z-901的货款人民币1300元。"
+        structure = self.structure("事实与理由", payment, online=True)
+        plan = prepare_payment_claims(structure)
+        check, = plan["checks"]
+        self.assertEqual(check["review_basis"], "INDEPENDENT_MECHANICAL")
+        self.assertEqual(check["anchors"][0]["quote"], payment.rstrip("。"))
+        self.assertEqual(plan["review"]["state"], "VERIFIED")
+        self.assertEqual(plan["review"]["independent_pass"]["calls"], [])
+        self.assertEqual(plan["extraction"]["model_batches"], [])
+        self.assertEqual({r["source_kind"] for r in plan["source_requirements"]}, {"DOCUMENT", "CASE_EVIDENCE"})
+        for altered in ("拟" + payment, payment + "尚欠余款。", payment.replace("支付", "未支付"),
+                        payment.replace("3月1日", "2月30日"), payment.replace("Z-901", "Z")):
+            with self.subTest(altered=altered):
+                self.assertIsNone(prepare_payment_claims(self.structure("事实与理由", altered, online=True)))
+        self.assertIsNone(prepare_payment_claims(self.structure("事实与理由", payment, "次日已退还。", online=True)))
+        self.assertIsNone(prepare_payment_claims(self.structure("事实与理由", payment, online=False)))
+        with patch("document_review.decomposition_review.mechanical_inventory", return_value=[]):
+            self.assertIsNone(prepare_payment_claims(structure))
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.count = 0
+
+    def test_focused_repair_keeps_condition_and_unicode_offsets_without_sending_other_clauses(self):
+        first = "甲方已验收货物。"
+        contested = "若乙方未交付😀设备，甲方有权拒付尾款"
+        later = "。双方另签交通补助协议。"
+        raw = first + contested + later
+        block = {"block_id": "b1", "origin": "WORKING_DOCUMENT", "text": raw, "kind": "general",
+                 "snapshot_anchor": {"start": 23}}
+        item = {"id": "b1:0", "text": raw, "field_rules": [{"rule_id": "product-one"}]}
+        focus_start = raw.index("拒付")
+        focus = anchor(block, focus_start, focus_start + len("拒付尾款"))
+        ((window, original, start),) = focused_repair_inputs([(item, block, 0)], [focus])
+        self.assertIs(original, block)
+        self.assertEqual(start, len(first))
+        self.assertEqual(window["text"], contested)
+        self.assertEqual(window["repair_focus"], [focus])
+        self.assertEqual(window["field_rules"], [])
+        self.assertEqual(anchor(block, start, start + len(window["text"]))["quote"], contested)
+
+    def test_first_risk_leads_quote_current_docx_and_label_questions_not_conclusions(self):
+        source = self.root / "risk.docx"
+        texts = ["民事答辩状", "有关主张与事实不符，答辩人不予认可。", "对方未提交相关支付凭证。", "交付逾期的日期有待双方复核。"]
+        docx(source, "".join(paragraph(text) for text in texts))
+        risks = risk_leads(source.read_bytes(), source.name)
+        self.assertEqual({row["label"] for row in risks}, {"期限表述待核", "证据缺口待核", "争议表述待核"})
+        for row in risks:
+            self.assertIn(row["quote"], texts[row["bodyIndex"] - 1])
+
+    def test_invalid_model_fragment_kept_as_original_scope_and_punctuation_deduplicated(self):
+        quote = "2025年5月10日甲向乙转账1万元"
+        fragment = "双方讨论的背景"
+        structure = self.structure("事实与理由", quote + "。", fragment + "。", online=True)
+        correct = (quote, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)
+        bad = (fragment, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)
+        marker = FixedReview([correct, bad], first=[(quote + "。", *correct[1:]), bad])
+        plan = self.reviewed(structure, marker)
+        self.assertEqual([r["statement"].rstrip("。") for r in plan["checks"] if r["state"] == "VERIFIED"], [quote])
+        self.assertFalse(any(r["statement"] == fragment for r in plan["checks"]))
+        self.assertTrue(any(r.get("quote") == fragment and r["reason"] == "UNCONFIRMED_MODEL_CANDIDATE_RETAINED_AS_ORIGINAL"
+                            for r in plan["review"]["unresolved_ranges"]))
+        self.integrity(plan)
 
     def test_work_remuneration_delivery_subcontract_and_controller_facts(self):
         rows = [
@@ -238,6 +302,23 @@ class D5ReviewTests(unittest.TestCase):
         self.assertIsNone(reuse_reviewed(changed, reviewed))
         corrupted = deepcopy(reviewed); corrupted["plan_digest"] = "invalid"
         self.assertIsNone(reuse_reviewed(current, corrupted))
+
+    def test_retry_retains_independently_closed_claims_and_closes_new_original_scope(self):
+        first_quote = "甲于5月1日向乙转账100元"
+        second_quote = "乙于5月2日实际交付货物"
+        structure = self.structure("事实与理由", first_quote+"。", second_quote+"。", online=True)
+        first_marker = FixedReview([(first_quote,"E-FACT","AFFIRM","ASSERTED",FACT_SOURCES)])
+        prior = self.reviewed(structure,first_marker)
+        self.assertEqual({r["statement"] for r in prior["checks"] if r["state"]=="VERIFIED"},{first_quote})
+        next_marker = FixedReview([(second_quote,"E-FACT","AFFIRM","ASSERTED",FACT_SOURCES)])
+        first = extract_decomposition(structure,next_marker)
+        updated = review_decomposition(structure,first,next_marker,prior_reviewed=prior)
+        self.assertEqual({r["statement"] for r in updated["checks"] if r["state"]=="VERIFIED"},{first_quote,second_quote})
+        self.assertEqual(updated["review"]["prior_verified_recheck"]["retained_check_ids"],prior["review"]["released_check_ids"])
+        corrupt = {**prior,"plan_digest":"invalid"}
+        invalid = review_decomposition(structure,first,next_marker,prior_reviewed=corrupt)
+        self.assertEqual({r["statement"] for r in invalid["checks"] if r["state"]=="VERIFIED"},{second_quote})
+        self.integrity(updated)
 
     def structure(self, *texts, title="民事起诉状", online=False, context=None, stage="first_instance", contents=None):
         self.count += 1
@@ -512,6 +593,7 @@ class D5ReviewTests(unittest.TestCase):
                 for issue in issues:
                     for group in issue.get("boundary_groups", []):
                         self.assert_scoped(group, available[issue["input_id"]])
+                    self.assert_scoped(issue.get("boundary_candidates", []), available[issue["input_id"]])
                 correct = any([inventory, total] in issue.get("boundary_groups", []) for issue in issues)
                 return self.response(batch, separate if self.accepts_hints and correct else wide)
 
@@ -528,9 +610,89 @@ class D5ReviewTests(unittest.TestCase):
                 self.assertEqual(released, {inventory, total} if accepts_hints else set())
                 self.assertTrue(marker.issues)
                 self.assertTrue(any([inventory, total] in issue.get("boundary_groups", []) for issue in marker.issues[0]))
+                self.assertTrue(any(set(issue.get("boundary_candidates", [])) >= {inventory, total} for issue in marker.issues[0]))
+                self.assertTrue(any({(hint["quote"], hint["suggested_element"]) for hint in issue.get("semantic_hints", [])} >=
+                                    {(inventory,"E-FACT"),(total,"E-FACT")} for issue in marker.issues[0]))
                 self.assertLessEqual(len(marker.issues), 2)
                 self.assertTrue(all("boundary_groups" not in item for phase, batch in marker.events for item in batch))
                 self.integrity(plan)
+
+    def test_actual_communication_events_require_complete_original_and_independent_review(self):
+        quotes = ["2025年5月1日，双方通过微信协商共同投资事宜", "答辩人首先提出“收益各半”",
+                  "答辩人多次向对方解释了继续持仓的具体理由", "双方历史交易中出现单笔亏损2000元"]
+        fragment = "在持仓期间"
+        marker = FixedReview([(quote, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES) for quote in quotes + [fragment]])
+        structure = self.structure("事实与理由", *(quote + "。" for quote in quotes + [fragment]), title="民事答辩状", online=True)
+        plan = self.reviewed(structure, marker)
+        self.assertEqual({row["statement"] for row in plan["checks"] if row["state"] == "VERIFIED"}, set(quotes))
+        self.assertNotIn(fragment, {row["statement"] for row in plan["checks"]})
+        extract_inputs = {item["id"]:item for phase, batch in marker.events if phase == "extract" for item in batch}
+        review_inputs = {item["id"]:item for phase, batch in marker.events if phase == "review" for item in batch}
+        self.assertEqual(extract_inputs.keys(), review_inputs.keys())
+        for key, item in extract_inputs.items():
+            self.assertEqual(item["source_spans"], review_inputs[key]["source_spans"])
+            self.assertTrue(all(isinstance(span, str) and span in item["text"] for span in item["source_spans"]))
+        self.integrity(plan)
+
+    def test_reported_conditional_agreement_and_quoted_statute_keep_complete_utterance(self):
+        reported = '被答辩人明确确认“如果发生亏损，双方各承担一半。如果获利，双方平分”'
+        statute = '《示例法》第十条规定：“条件没有满足的，不予确认。”'
+        fragment = "双方各承担一半"
+        structure = self.structure("事实与理由", reported + "。", statute, title="民事答辩状", online=True)
+        specs = [(reported, "E-FACT", "AFFIRM", "REPORTED", FACT_SOURCES, {"speaker": "被答辩人"}),
+                 (statute, "E-LAW", "AFFIRM", "ASSERTED", ["DOCUMENT", "STATUTE"]),
+                 (fragment, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]
+        plan = self.reviewed(structure, FixedReview(specs))
+        released = {row["statement"]:row for row in plan["checks"] if row["state"] == "VERIFIED"}
+        self.assertEqual(set(released), {reported, statute})
+        self.assertEqual(released[reported]["speaker"], "被答辩人")
+        self.assertTrue(any(field["name"] == "condition" for field in released[reported]["fields"]))
+        self.assertEqual(released[statute]["polarity"], "AFFIRM")
+        self.integrity(plan)
+
+    def test_embedded_explicit_reference_identity_does_not_require_semantic_model_agreement(self):
+        statute = "《示例法》第十条"
+        precedent = "（2025）京01民终100号"
+        structure = self.structure("事实与理由", f"依据{statute}，本项法律理由还需要进一步核实。",
+                                   f"参照案例{precedent}，本案是否适用仍需分析。", online=False)
+        plan = self.reviewed(structure)
+        self.assertEqual({(row["statement"], row["element_type"]) for row in plan["checks"] if row["state"] == "VERIFIED"},
+                         {(statute, "E-LAW"), (precedent, "E-CASE")})
+        self.assertEqual(plan["review"]["state"], "PARTIAL")
+        self.integrity(plan)
+
+    def test_market_events_currency_and_author_rebuttal_are_independent_complete_assertions(self):
+        price = "某公司股价从0.875港元跌至0.350港元"
+        event = "涉案股票遭遇债务违约"
+        petition = "第三方债权人向某法院提出清盘呈请"
+        denial = '答辩人不存在被答辩人所称的“重大过错”'
+        never = '答辩人从未提出“追加投资”'
+        evaluation = '投资判断的偏差与法律意义上的“过错”具有本质区别'
+        texts = [price,event,petition,denial,never,evaluation]
+        structure = self.structure("事实与理由",*(quote+"。" for quote in texts),title="民事答辩状",online=True)
+        specs = [(quote,"E-FACT","AFFIRM","ASSERTED",FACT_SOURCES) for quote in (price,event,petition)]
+        specs += [(denial,"E-CROSS","NEGATE","ASSERTED",CROSS_SOURCES,{"stance":"DENY"}),
+                  (never,"E-FACT","NEGATE","ASSERTED",FACT_SOURCES),
+                  (evaluation,"E-LAW","AFFIRM","LEGAL_EVALUATION",["DOCUMENT","STATUTE","CASE_EVIDENCE"])]
+        plan = self.reviewed(structure,FixedReview(specs))
+        released={row["statement"]:row for row in plan["checks"] if row["state"]=="VERIFIED"}
+        self.assertEqual(set(released),set(texts))
+        self.assertEqual([(f["value"],f["currency"]) for f in released[price]["fields"] if f["name"]=="amount"],
+                         [("0.875","HKD"),("0.350","HKD")])
+        self.assertEqual(released[denial]["speaker_basis"],"DOCUMENT_ROLE")
+        self.assertEqual(released[denial]["quoted_polarity"],"AFFIRM")
+        self.integrity(plan)
+
+    def test_recorded_hkd_losses_and_explicit_aggregate_are_reviewed_separately(self):
+        loss = "双方历史交易中存在单笔亏损300港元、500港元"
+        total = "两笔合计800港元"
+        structure = self.structure("事实与理由",loss+"、"+total+"。",title="民事答辩状",online=True)
+        specs = [(loss,"E-FACT","AFFIRM","ASSERTED",FACT_SOURCES),
+                 (total,"E-CALC","AFFIRM","ASSERTED",FACT_SOURCES)]
+        plan = self.reviewed(structure,FixedReview(specs))
+        self.assertEqual({(r["statement"],r["element_type"]) for r in plan["checks"] if r["state"]=="VERIFIED"},
+                         {(loss,"E-FACT"),(total,"E-CALC")})
+        self.integrity(plan)
 
     def test_sentence_initial_contrast_connector_preserves_one_fact_and_its_dependent_claim(self):
         full = "但自2024年6月1日起，乙停止向甲支付利息"
@@ -580,6 +742,52 @@ class D5ReviewTests(unittest.TestCase):
         self.assertEqual(len(plan["review"]["released_check_ids"]), 1)
         self.assertEqual(plan["checks"][0]["statement"], quote)
         self.integrity(plan)
+
+    def test_targeted_repair_requires_one_explicit_verdict_and_exact_anchor(self):
+        quote = "甲于5月1日实际交付100元"
+        specs = [(quote, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]
+
+        class TargetMarker(FixedReview):
+            claim_target_decisions = True
+
+            def repair_claims(self, batch, issues):
+                response = super().repair_claims(batch, issues)
+                targets = [target for issue in issues for target in issue.get("verification_targets", [])]
+                self.asserted_targets.extend(targets)
+                verdicts = [{"target_id": target["target_id"], "decision": "CONFIRMED",
+                             "reason": "COMPLETE_ASSERTION"} for target in targets]
+                if self.mode == "duplicate":
+                    verdicts *= 2
+                if self.mode == "missing_anchor":
+                    response["checks"] = []
+                if self.mode == "wrong_id":
+                    verdicts = [{**verdict, "target_id": "unknown"} for verdict in verdicts]
+                response["target_reviews"] = [] if self.mode == "missing" else verdicts
+                return response
+
+        for mode in ("confirmed", "missing", "duplicate", "missing_anchor", "wrong_id"):
+            with self.subTest(mode=mode):
+                structure = self.structure(quote + "。", online=True)
+                marker = TargetMarker([], first=specs, repair=specs)
+                marker.mode, marker.asserted_targets = mode, []
+                plan = self.reviewed(structure, marker)
+                self.assertTrue(marker.asserted_targets)
+                self.assertEqual(marker.asserted_targets[0]["anchors"][0]["quote"], quote)
+                self.assertFalse(any("verification_targets" in item for phase, batch in marker.events
+                                     if phase == "review" for item in batch))
+                self.assertEqual(len(plan["review"]["released_check_ids"]), int(mode == "confirmed"))
+                self.integrity(plan)
+
+    def test_targeted_repair_schema_binds_verdicts_to_current_batch(self):
+        from document_review.claim_schema import claim_schema
+
+        batch = [{"id": "block-1", "region_id": "region-1", "allowed_elements": ["E-FACT"]}]
+        self.assertNotIn("target_reviews", claim_schema(batch, review=True)["properties"])
+        schema = claim_schema(batch, review=True, target_ids=["target-1", "target-2"])
+        self.assertIn("target_reviews", schema["required"])
+        verdict = schema["properties"]["target_reviews"]["items"]
+        self.assertEqual(set(verdict["required"]), {"target_id", "decision", "reason"})
+        self.assertEqual(verdict["properties"]["target_id"]["enum"], ["target-1", "target-2"])
 
     def test_invalid_first_semantics_and_two_failed_repairs_do_not_release(self):
         quote = "甲于5月1日未付款100元"
@@ -675,6 +883,38 @@ class D5ReviewTests(unittest.TestCase):
         self.assertEqual(len(plan["review"]["released_check_ids"]), 1)
         self.assertEqual(plan, self.reviewed(structure, FixedReview([(quote, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)])))
         self.integrity(plan)
+
+    def test_repeated_statement_reconciles_each_independently_read_occurrence(self):
+        quote = "2025年5月10日甲向乙转账1万元"
+        specs = [(quote, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)]
+
+        class OccurrenceReview(FixedReview):
+            def __init__(self, complete):
+                super().__init__(specs)
+                self.complete = complete
+                self.first_id = None
+
+            def review_claims(self, batch):
+                response = self.response(batch, specs)
+                if response["checks"]:
+                    self.first_id = response["checks"][0]["anchors"][0]["id"]
+                    response["checks"] = response["checks"][:1]
+                return response
+
+            def repair_claims(self, batch, issues):
+                response = self.response(batch, specs)
+                response["checks"] = [row for row in response["checks"]
+                                      if self.complete and row["anchors"][0]["id"] != self.first_id]
+                return response
+
+        structure = self.structure("事实与理由", quote + "。", quote + "。", online=True)
+        for complete in (False, True):
+            with self.subTest(complete=complete):
+                plan = self.reviewed(structure, OccurrenceReview(complete))
+                released = [row for row in plan["checks"] if row["state"] == "VERIFIED"]
+                self.assertEqual(len(released), 1)
+                self.assertEqual(len(released[0]["anchors"]), 2 if complete else 1)
+                self.integrity(plan)
 
     def test_missing_field_observation_and_unread_restriction(self):
         structure = self.structure("事实与理由：原告进行了交付。")

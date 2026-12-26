@@ -1,6 +1,7 @@
 """启动本案的检索和 Harness，执行既有文书核验流程。"""
 
 import argparse
+import json
 import math
 import os
 import secrets
@@ -8,17 +9,19 @@ import socket
 import sqlite3
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Lock, Thread
 from time import monotonic, sleep
 
 from .association import MAX_CATALOG, get_json, indexed_evidence, json_bytes, source_catalog
 from .coverage import validate_anchors
 from .review import finish, publish_receipt
 from .review_plan import build_mapping, procedural_evidence, requested_evidence
+from .task_flow import document_execution
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +38,80 @@ from evidence_harness.runtime.config import Endpoint, Settings, read_config
 from evidence_harness.verify import Verification
 from evidence_harness.verification.case_legal import CaseLegalResults
 from .case_pipeline import review_case, unavailable_case_review
-from .incremental import fragment_dependencies, plan_reuse, plan_resume, finish_dependencies, restrict_claim_reuse
+from .incremental import (audit_targets, closed_result, fragment_dependencies, plan_reuse, plan_resume,
+                          finish_dependencies, restrict_claim_reuse)
+
+
+class DispatchGuard:
+    """对跨进程中断的 D7 批次保留发送状态。仅在已有检查点目录内记录摘要。"""
+
+    def __init__(self, path, identity, dependencies, reused, *, defer_until_send=False, audit=None):
+        from desktop_backend.files import MAX_MESSAGE, read_file
+        from evidence_harness.verification.case_review import fingerprint
+
+        self.pending = {}
+        self.deferred = {} if defer_until_send else None
+        self.attempts = {}
+        self.lock = Lock()
+        self.path = path.parent
+        self.audit = audit
+        self.scope = fingerprint([{key: value for key, value in identity.items() if key != "runId"}, dependencies])
+        self.document = fingerprint([identity.get(key) for key in ("caseId", "documentId", "hash")])
+        for marker in self.path.glob("*.pending"):
+            data = json.loads(read_file(marker, MAX_MESSAGE))
+            if data.get("scope") != self.scope and data.get("document") != self.document:
+                continue
+            if data.get("scope") != self.scope or not data.get("fragments"):
+                raise ValueError("MODEL_REQUEST_UNCONFIRMED")
+            if not set(data["fragments"]).issubset(reused or {}):
+                from desktop_backend.task_cost import batch_refunded
+
+                if not audit or not batch_refunded(audit, data.get("run_id"), data.get("batch_id")):
+                    raise ValueError("MODEL_REQUEST_UNCONFIRMED")
+            # 已验证回执落盘或该批次已全部退款后，才允许清理原标记。
+            marker.unlink()
+
+    def begin(self, number, ids, batch_id=None):
+        if self.deferred is not None:
+            with self.lock:
+                self.deferred[tuple(ids)] = (number, batch_id)
+            return
+        self.mark(number, ids, batch_id)
+
+    def mark(self, number, ids, batch_id):
+        from desktop_backend.files import encode, publish
+
+        marker = self.path / f"{self.scope}-{number}.pending"
+        data = {"scope": self.scope, "document": self.document, "fragments": ids}
+        if self.audit is not None and batch_id:
+            data.update(run_id=self.audit.run_id, batch_id=batch_id)
+        publish(marker, encode(data))
+        self.pending[number] = marker
+
+    def before_send(self, payload):
+        if self.deferred is not None:
+            ids = tuple(item["fragment_id"] for item in payload["items"])
+            with self.lock:
+                number, batch_id = self.deferred[ids]
+                if number not in self.pending:
+                    self.mark(number, ids, batch_id)
+
+    def complete(self, number):
+        marker = self.pending.pop(number, None)
+        if marker is not None:
+            marker.unlink()
+
+    def observe(self, payload, event):
+        if not event.action.startswith(("F7.", "F8.")):
+            return
+        key = tuple(item["fragment_id"] for item in payload["items"])
+        with self.lock:
+            self.attempts.setdefault(key, {})[event.task_id] = event.state
+
+    def unsent(self, ids):
+        with self.lock:
+            states = self.attempts.get(tuple(ids), {}).values()
+            return bool(states) and all(state == "not_sent" for state in states)
 
 
 @dataclass(frozen=True)
@@ -100,6 +176,21 @@ def prepare(work, config, *, bind_desktop_policy=False):
 
 @contextmanager
 def search_server(index, token, secret_names):
+    from retrieval.doclingrag.model_channel import CHANNEL
+
+    if os.environ.get(CHANNEL):
+        from retrieval.doclingrag.http_search import create_server
+
+        # 本进程只持有本轮绑定的索引与端口，推理由桌面宿主完成。
+        with create_server(index, token, 0) as server:
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            thread.start()
+            try:
+                yield server.server_port
+            finally:
+                server.shutdown()
+                thread.join()
+        return
     default_python = ROOT / "parsing/docling-cpu/runtime/python.exe" if os.name == "nt" else sys.executable
     python = Path(os.environ.get("LOCAL_EVIDENCE_RETRIEVAL_PYTHON", default_python)).resolve(strict=True)
     excluded = {name.upper() for name in secret_names}
@@ -151,24 +242,53 @@ def harness_server(app, limit):
             require(not thread.is_alive(), "HARNESS_SHUTDOWN_FAILED")
 
 
+@document_execution
 def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress=None, document_timeout=None,
-           previous=None, dependency_output=None, force_full=False, legal_source_cache=None, legacy_legal_source_cache=None, claim_selection=None):
+           previous=None, dependency_output=None, force_full=False, legal_source_cache=None, legacy_legal_source_cache=None, claim_selection=None,
+           checkpoint_path=None, checkpoint_identity=None, on_published=None):
+    from .task_flow import compatibility, current
+    flow = current()
+    legacy = compatibility()
+    if legacy and previous and previous.get("status") != "PARTIAL":
+        previous = None
     work = work.resolve(strict=True)
     started = monotonic()
     inventory_path = work / "associated" / "coverage-inventory.json"
     inventory = get_json(inventory_path) if inventory_path.is_file() else None
     if inventory and inventory.get("blocked_reason"):
+        if not flow.prepared:
+            flow.restored("D6", inventory)
         return finish(work, 0, secrets.token_urlsafe(32), timeout, output=output, progress=progress,
-                      case_aggregate=lambda receipt, _: unavailable_case_review(receipt, inventory["blocked_reason"]))
+                      case_aggregate=lambda receipt, _: unavailable_case_review(receipt, inventory["blocked_reason"]),
+                      on_published=on_published)
     settings, authority, binding, profile, legal, limit = prepare(work, config, bind_desktop_policy=bind_desktop_policy)
     connections = get_json(work / "associated" / "connections.json")
     anchors = validate_anchors(inventory, asdict(authority.snapshot), authority.text, connections["blocks"])
     mapping = build_mapping(connections, authority, settings.catalog, profile, anchors)
+    if not flow.prepared:
+        flow.restored("D6", [connections, profile, asdict(authority.snapshot)])
+    payment_proofs = {}
+    # 普通付款在全量与定向核验中都按本轮索引重新证明。已批准的专项检查
+    # 在强制全量时仍须独立评估各项要求，不能由普通交易证明替代。
+    full_specialty = force_full and bool(mapping["items"])
+    if not legacy and bind_desktop_policy and settings.allow_model_transfer and not full_specialty:
+        from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+        payment_proofs = invoke_skill("F6", "prove", work, connections, authority, settings.catalog, profile, anchors)
     dependencies, reused, reuse_report = None, None, None
-    if dependency_output is not None or previous is not None or claim_selection is not None:
-        dependencies = fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors)
+    if dependency_output is not None or previous is not None or claim_selection is not None or checkpoint_path is not None:
+        dependencies = fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors,
+                                             payment_proofs=payment_proofs)
         if not force_full and previous and previous.get("status") == "PARTIAL":
             reused, reuse_report = plan_resume(work, authority, settings, dependencies, connections, previous)
+            supplement = bool(claim_selection and claim_selection.get("supplement_task_ids") and payment_proofs
+                              and not previous.get("identity"))
+            if previous.get("identity") or supplement:
+                closed, closed_report = plan_reuse(work, authority, settings, profile or {}, dependencies, anchors,
+                                                   previous, allow_partial_checkpoint=True, supplement_payment_only=supplement)
+                reused.update(closed)
+                reuse_report["reasons"].update({key: closed_report["reasons"][key] for key in closed})
+                reuse_report["reused_fragment_ids"] = [key for key in dependencies["fragments"] if key in reused]
+                reuse_report["rerun_fragment_ids"] = [key for key in dependencies["fragments"] if key not in reused]
         else:
             reused, reuse_report = plan_reuse(work, authority, settings, profile or {}, dependencies, anchors, None if force_full else previous)
             if not force_full and previous and previous.get("status") == "COMPLETE":
@@ -177,6 +297,29 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 reuse_report["reasons"].update({key: exact_report["reasons"][key] for key in exact})
                 reuse_report["reused_fragment_ids"] = [key for key in dependencies["fragments"] if key in reused]
                 reuse_report["rerun_fragment_ids"] = [key for key in dependencies["fragments"] if key not in reused]
+        # 只在最近回执没有可复用片段时回查更早的普通付款证明。
+        # 保留最近一轮的 F9 重核任务，不从旧回执恢复人工意见或未完成结果。
+        if (not reused and not force_full and not legacy and bind_desktop_policy and claim_selection is None
+                and payment_proofs and previous and previous.get("status") == "COMPLETE"
+                and not previous.get("identity")):
+            path = work.parent / "prior-payment.json"
+            if path.is_file():
+                alternate = get_json(path)
+                if alternate.get("status") == "COMPLETE":
+                    candidate, report = plan_reuse(work, authority, settings, profile or {}, dependencies, anchors,
+                                                  alternate, supplement_payment_only=True)
+                    blocked = audit_targets(previous["receipt"])
+                    reused = {key: value for key, value in candidate.items() if key not in blocked}
+                    if reused:
+                        previous = alternate
+                        reuse_report["source_run_id"] = report["source_run_id"]
+                        reuse_report["reasons"].update({key: report["reasons"][key] for key in reused})
+                        reuse_report["reused_fragment_ids"] = list(reused)
+                        reuse_report["rerun_fragment_ids"] = [key for key in dependencies["fragments"] if key not in reused]
+        if flow and reused:
+            task_id = flow.restored("D7.reuse", [previous["run_id"], previous["receipt_sha256"], sorted(reused)],
+                                    after=("D6",), previous=flow.resumed)
+            flow.accepted_result(task_id)
         if force_full:
             reuse_report["reasons"] = {key: "FORCE_FULL" for key in dependencies["fragments"]}
         if claim_selection is not None:
@@ -185,27 +328,124 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 raise ValueError("指定主张重核需要扩大范围")
         if dependency_output is not None:
             publish_receipt(dependency_output, dependencies)
+    def defer_payment_audit(results):
+        # 仅限本轮已重新证明、独立批准且绑定唯一原件的付款。恢复时仍按依赖重验。
+        entries = dependencies["fragments"]
+        if not payment_proofs or entries.keys() != payment_proofs.keys():
+            return False
+        for key, entry in entries.items():
+            check_id, _, source = payment_proofs[key]
+            if (not entry["eligible"] or entry["check_ids"] != [check_id]
+                    or entry.get("payment_source") != source.evidence_id):
+                return False
+        return all(closed_result(value, entries[key]["check_ids"]) for key, value in results.items())
+
+    guard = None
+    if checkpoint_path is not None and settings.allow_model_transfer and checkpoint_identity.get("allowOnline"):
+        # 仅桌面网关的闭合付款批次可延后标记，模型与法源发送均经过计费入口。
+        defer_send = (flow.audit is not None and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
+                      and settings.model.key_env == "LAWVERIFY_CLOUD_TOKEN" and defer_payment_audit(reused or {}))
+        guard = DispatchGuard(checkpoint_path, checkpoint_identity, dependencies, reused,
+                              defer_until_send=defer_send, audit=flow.audit)
+
+    initial = {block["id"]: block["citations"]["evidence"] for block in connections["blocks"]} if checkpoint_path else None
+
+    def save_checkpoint(receipt):
+        from evidence_harness.verification.case_review import fingerprint
+
+        receipt = {**receipt, "initial_candidates": initial}
+        # 只复制会被 finish_dependencies 修改的片段记录，避免反复深拷贝来源和规则。
+        staged = {**dependencies, "fragments": {key: row.copy() for key, row in dependencies["fragments"].items()}}
+        record = {"identity": checkpoint_identity, "run_id": checkpoint_identity["runId"], "status": "PARTIAL",
+                  "procedure": receipt["procedure"], "receipt": receipt, "receipt_sha256": fingerprint(receipt),
+                  "dependencies": finish_dependencies(staged, receipt)}
+        publish_receipt(checkpoint_path, record, replace_existing=True)
+        if flow:
+            flow.checkpoint("D7.checkpoint", record["receipt_sha256"], "partial")
     search_token, service_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     secret_names = {settings.model.key_env, *legal.keys.values(), "LAWVERIFY_CLOUD_TOKEN", "DASHSCOPE_API_KEY", "YUANDIAN_MCP_TOKEN",
                     "PKULAW_MCP_TOKEN", "HARNESS_SERVICE_TOKEN", "DOCUMENT_REVIEW_MODEL_TOKEN", "PYTHONPATH"}
     with (legal.document_sources(legal_source_cache, legacy_path=legacy_legal_source_cache, refresh=force_full),
-          search_server(work / "index.sqlite", search_token, secret_names) as search_port):
-        endpoint = RunEndpoint(f"http://127.0.0.1:{search_port}/search", "LOCAL_SEARCH_TOKEN",
-                               settings.retrieval.timeout, search_token)
-        settings = replace(settings, retrieval=endpoint)
-        verifier = Verification(settings, Qwen(settings), LocalSearch(settings, binding=binding))
+          ExitStack() as services):
+        search_lock = Lock()
+        search_ready = None
+        search_resources = services.enter_context(ExitStack())
+        client = None
+
+        def start_search():
+            nonlocal client
+            with search_lock:
+                if client is None:
+                    port = search_resources.enter_context(search_server(work / "index.sqlite", search_token, secret_names))
+                    endpoint = RunEndpoint(f"http://127.0.0.1:{port}/search", "LOCAL_SEARCH_TOKEN",
+                                           settings.retrieval.timeout, search_token)
+                    client = LocalSearch(replace(settings, retrieval=endpoint), binding=binding)
+                return client
+
+        class DeferredSearch:
+            def search(self, query, timeout):
+                service_client = search_ready.result() if search_ready is not None else start_search()
+                return service_client.search(query, timeout)
+
+        verifier = Verification(settings, Qwen(settings), DeferredSearch())
+        verifier.payment_proofs = payment_proofs
+        if not getattr(verifier, "payment_proofs", None):
+            verifier.retrieval = start_search()
+        elif len(verifier.payment_proofs) < len(connections["blocks"]):
+            # 仅有部分原段可本地证明时，补检服务与核验准备重叠启动。
+            # 退出时先等启动线程完成，再关闭本轮专用服务。
+            pool = services.enter_context(ThreadPoolExecutor(max_workers=1))
+            search_ready = pool.submit(start_search)
         legal_results = CaseLegalResults()
+        from evidence_harness.runtime.skill_runtime import observe_skills
+
+        def aggregate(receipt, draft, sources=None):
+            parents = flow.parents()
+            return observe_skills(lambda event: flow.observe_skill(event, parents), review_case, work, authority,
+                                  settings.catalog, profile, mapping, anchors, receipt, draft, legal_results,
+                                  sources=sources)
+
+        def batch_observer(payload):
+            record = flow.batch_observer(payload)
+
+            def observe(event):
+                if guard:
+                    guard.observe(payload, event)
+                record(event)
+
+            return observe
+
+        @contextmanager
+        def request_scope(payload):
+            from .task_flow import bind
+            from desktop_backend.task_cost import paid_request
+            from evidence_harness.runtime.plugins import meter_scope
+
+            def meter(kind, request_id):
+                before_send = (lambda: guard.before_send(payload)) if guard is not None else None
+                return paid_request(kind, request_id, before_send=before_send)
+
+            with bind(flow, flow.batch_identity(payload)), meter_scope(meter):
+                yield
+
         app = service.create_app(verifier, authority, service_token, limit, review_profile=profile, legal_sources=legal,
-                                 case_legal_results=legal_results)
+                                 case_legal_results=legal_results, skill_observer=batch_observer,
+                                 request_scope=request_scope, desktop=not legacy)
         with harness_server(app, limit) as port:
+            published = []
             remaining = None if document_timeout is None else document_timeout - (monotonic() - started)
             result = finish(work, port, service_token, timeout, output=output, progress=progress,
                           review_mapping=mapping, document_timeout=remaining,
-                          case_aggregate=lambda receipt, draft: review_case(work, authority, settings.catalog, profile,
-                                                                          mapping, anchors, receipt, draft, legal_results),
-                          reused_results=reused, reuse_report=reuse_report, batch_workers=min(2, limit))
+                          shared_audit=not legacy,
+                          case_aggregate=aggregate,
+                          reused_results=reused, reuse_report=reuse_report, batch_workers=1 if legacy else min(2, limit),
+                          on_checkpoint=save_checkpoint if checkpoint_path is not None else None,
+                          defer_checkpoint_audit=defer_payment_audit if checkpoint_path is not None else None,
+                          dispatch_guard=guard, on_published=published.append)
             if dependency_output is not None:
-                publish_receipt(dependency_output, finish_dependencies(dependencies, get_json(result[1])), replace_existing=True)
+                publish_receipt(dependency_output, finish_dependencies(dependencies, published[0]), replace_existing=True)
+            if on_published is not None:
+                on_published(published[0])
             return result
 
 

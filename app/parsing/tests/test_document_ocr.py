@@ -1,3 +1,4 @@
+from contextlib import closing
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -11,7 +12,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat
 import numpy as np
 import pypdfium2 as pdfium
 
-from parsing.adapter.document_ocr import EDGE_PARALLEL_REQUESTS, EdgeRegion, _append_edges, parse_document, image_chunk, _suppress_duplicate_margins
+from parsing.adapter.document_ocr import EDGE_PARALLEL_REQUESTS, EdgeRegion, _append_edges, parse_document, image_chunk, _render_for_check, _suppress_duplicate_margins
 from parsing.adapter.hybrid_regions import FULL_PAGE, Block
 
 
@@ -23,6 +24,18 @@ def layout(index, label, content, width=100, height=200):
 class DocumentOCRTests(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
+
+    def test_rendered_page_keeps_rgb_pixels_after_pdf_close(self):
+        source = self.root / "colored.pdf"
+        Image.new("RGB", (81, 120), (23, 89, 172)).save(source, "PDF", resolution=72)
+        with pdfium.PdfDocument(source) as pdf:
+            with closing(pdf[0]) as page:
+                with closing(page.render(scale=3.0)) as bitmap:
+                    expected = bitmap.to_pil().convert("RGB")
+            rendered = _render_for_check(pdf, 1)
+        self.assertEqual(rendered.mode, "RGB")
+        self.assertEqual(rendered.size, expected.size)
+        self.assertEqual(rendered.tobytes(), expected.tobytes())
 
     def scan_fixture(self, filename, count, *, native_last=False):
         source = self.root / filename
@@ -114,6 +127,31 @@ class DocumentOCRTests(TestCase):
             parse_document(source, digest, Client())
         self.assertEqual(sorted((page, count) for page, count, _ in calls), [(i, 1) for i in range(1, 12)])
 
+    def test_capacity_is_queried_only_when_the_scan_actually_splits(self):
+        source = self.scan_fixture("short.pdf", 2)
+        digest = sha256(source.read_bytes()).hexdigest()
+        requests = []
+        checks = []
+
+        class Client:
+            @property
+            def scan_workers(self):
+                checks.append(True)
+                return 1
+
+            def request_document(self, chunk, *, expected_pages, **_):
+                requests.append((chunk.page, expected_pages))
+                return {"request_id": "single", "status": "rejected"}
+
+        parse_document(source, digest, Client())
+        self.assertEqual(requests, [(1, 2)])
+        self.assertEqual(checks, [])
+        requests.clear()
+        with patch("parsing.adapter.document_ocr.SCAN_CHUNK_BYTES", 1):
+            parse_document(source, digest, Client())
+        self.assertEqual(requests, [(1, 1), (2, 1)])
+        self.assertEqual(checks, [True])
+
     def test_scan_batches_run_four_requests_and_replenish_before_first_finishes(self):
         source = self.scan_fixture("parallel.pdf", 5)
         digest = sha256(source.read_bytes()).hexdigest()
@@ -152,6 +190,40 @@ class DocumentOCRTests(TestCase):
         self.assertEqual([row["page"] for row in regions["requests"]], list(range(1, 6)))
         self.assertEqual([row["page"] for row in pending], list(range(1, 6)))
         self.assertEqual(events, [(i, 5, "regions") for i in range(6)])
+
+    def test_scan_pixel_checks_overlap_render_and_isolate_page_failure(self):
+        source = self.scan_fixture("pixels.pdf", 3)
+        with pdfium.PdfDocument(source) as pdf:
+            sizes = [pdf.get_page_size(i) for i in range(3)]
+        second_page = Event()
+        checked = []
+
+        class Client:
+            def request_document(self, chunk, **_):
+                return {"request_id": "scan", "status": "success", "response": {
+                    "data_info": {"num_pages": 3, "pages": [{"width": w, "height": h} for w, h in sizes]},
+                    "layout_details": [[layout(0, "text", f"Page {i}", w, h)]
+                                       for i, (w, h) in enumerate(sizes, 1)]}}
+
+        def render(pdf, number):
+            image = _render_for_check(pdf, number)
+            if number == 2:
+                second_page.set()
+            return image
+
+        def edges(image, number, blocks):
+            checked.append(number)
+            if number == 1:
+                self.assertTrue(second_page.wait(5))
+            if number == 2:
+                raise ValueError("invalid page")
+            return []
+
+        with patch("parsing.adapter.document_ocr._render_for_check", render), \
+                patch("parsing.adapter.document_ocr._edge_regions", edges):
+            _, pending, _, _ = parse_document(source, sha256(source.read_bytes()).hexdigest(), Client())
+        self.assertEqual(checked, [1, 2, 3])
+        self.assertEqual([row["page"] for row in pending], [2])
 
     def test_edge_batches_run_serially_and_merge_in_original_order(self):
         regions = [EdgeRegion(i, (.1, .2, .6, .4), Image.new("RGB", (100, 200), "white"), 0, 200)
@@ -337,7 +409,9 @@ class DocumentOCRTests(TestCase):
         exif = raster.getexif()
         exif[274] = 6
         raster.save(image, exif=exif)
-        chunk = image_chunk(image)
+        with patch.object(Image, "open", wraps=Image.open) as opened:
+            chunk = image_chunk(image)
+        self.assertEqual(opened.call_count, 1)
         self.assertEqual((chunk.width, chunk.height), (40, 80))
         self.assertEqual(chunk.bbox, FULL_PAGE)
 

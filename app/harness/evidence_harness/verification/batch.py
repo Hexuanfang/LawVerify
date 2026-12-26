@@ -5,7 +5,7 @@ from evidence_harness.core.contracts import HarnessError, get_array, get_object,
 from evidence_harness.verification.direction_review import REVIEW_IDS, annotate_coverage, shared_conflicts
 from evidence_harness.legal.legal_references import schedule_references
 from evidence_harness.core.service_contracts import fields
-from evidence_harness.runtime.skill_runtime import skill_handler
+from evidence_harness.runtime.skill_runtime import invoke_skill, skill_run
 from evidence_harness.verification.unified import fragment_inputs, fragment_result, legal_progress, verification_context
 from evidence_harness.verify import BatchItem, _Run
 
@@ -13,6 +13,7 @@ from evidence_harness.verify import BatchItem, _Run
 MAX_BATCH_ITEMS = 4
 
 
+@skill_run
 def verify_batch(verifier, authority, review, data, *, progress=None):
     procedure, event_date = verification_context(authority, data, "items")
     code = "INVALID_BATCH_ITEMS"
@@ -21,6 +22,7 @@ def verify_batch(verifier, authority, review, data, *, progress=None):
     require(bool(ids) and len(set(ids)) == len(ids), code)
 
     coordinator = _Run(verifier, None, procedure)
+    coordinator.authority = authority
     coordinator.case_context = review.case_context
     coordinator.progress = progress
     if progress is not None:
@@ -44,7 +46,7 @@ def verify_batch(verifier, authority, review, data, *, progress=None):
             results[fragment_id] = {"fragment_id": fragment_id, "conclusion": {"status": "INVALID_INPUT"}, "error": error.code}
             continue
         run.emit("fragment", "started")
-        if ordinary or structured is not None:
+        if ordinary or structured is not None or (references and "facts" not in review.categories):
             item = BatchItem(fragment_id, f"b{index}", run, fragment, evidence, references)
             pending.append((item, calculations, structured, ordinary))
         else:
@@ -57,7 +59,7 @@ def verify_batch(verifier, authority, review, data, *, progress=None):
         with schedule_references(fragments, review, coordinator.clock, coordinator.deadline, event_date, procedure) as reviews:
             ordinary_items = [item for item, _, _, ordinary in pending if ordinary]
             if ordinary_items:
-                skill_handler("harness-verify-evidence", "batch")(coordinator, ordinary_items)
+                invoke_skill("S1", "batch", coordinator, ordinary_items)
             for (item, calculations, structured, _), complete_review, began in zip(pending, reviews, starts, strict=True):
                 result = fragment_result(item.run, item.fragment, calculations, structured,
                                          review, procedure, event_date, complete_review, legal_started=began)

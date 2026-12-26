@@ -2,12 +2,14 @@ import json
 import os
 import re
 from collections import deque
+from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock
+from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from .files import MAX_MESSAGE, RequestError, directory, encode, is_digest, is_id, read_file
 from .review_history import ReviewHistory
@@ -86,12 +88,17 @@ def page_filters(manifest, restrictions):
     return {row["path"]: pages[row["document_id"]] for row in manifest["documents"] if row["document_id"] in pages}
 
 
-def stage_review(workspace, stage, case_id, revision, review, cancelled):
-    manifest, projected, omitted, restrictions = review_inputs(workspace, case_id, revision, review, cancelled)
+def stage_review(workspace, stage, case_id, revision, review, cancelled, *, validated_inputs=None):
+    if validated_inputs is None:
+        validated_inputs = review_inputs(workspace, case_id, revision, review, cancelled)
+    manifest, projected, omitted, restrictions = validated_inputs
     with workspace.lock():
         current = workspace.latest(case_id)
-        if not current or current["revision"] != revision:
+        if (not current or current["revision"] != revision or manifest["case_id"] != case_id
+                or manifest["snapshot_id"] != f"app-{revision}"):
             raise RequestError("案卷已更新，请用当前版本重试核验。")
+        if cancelled.is_set():
+            raise RequestError("准备已取消。")
         if review.get("documentId") is not None:
             (stage / "document.docx").write_bytes(workspace.blob(review["hash"]))
         corpus = directory(stage / "materials", create=True)
@@ -99,12 +106,20 @@ def stage_review(workspace, stage, case_id, revision, review, cancelled):
         visual_supplements = [source["path"] for source in manifest["documents"] if source["path"] not in projected
                               and Path(source["path"]).suffix.lower() in VISUAL_FORMATS
                               and by_id[source["document_id"]].get("parserSupplement") is True]
-        for source in manifest["documents"]:
+        def stage_material(source):
             if cancelled.is_set():
                 raise RequestError("准备已取消。")
             target = corpus / source["path"]
             directory(target.parent, create=True)
             target.write_bytes(workspace.blob(source["sha256"]))
+        sources = manifest["documents"]
+        if len(sources) > 1 and all(Path(row["path"]).suffix.lower() == ".docx" for row in sources):
+            # 同一锁内按独立材料目录并发暂存，最多同时读取四份原件。写入失败时先收拢任务再释放锁。
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="stage-material") as pool:
+                list(pool.map(stage_material, sources))
+        else:
+            for source in sources:
+                stage_material(source)
     (stage / "manifest.json").write_bytes(encode(manifest))
     if projected:
         (stage / "projected-materials.json").write_bytes(encode(projected))
@@ -160,6 +175,7 @@ class ReviewProgress:
         self.fragments = {}
         self.phase = None
         self.phases = {}
+        self.risk_preview = None
         self.events = deque(maxlen=1024)
         self.discarded_through = 0
         self.started = monotonic()
@@ -173,6 +189,8 @@ class ReviewProgress:
             if kind == "phase":
                 self.phase = {key: event[key] for key in ("stage", "done", "total")}
                 self.phases[event["stage"]] = self.phase
+            elif kind == "risk_preview":
+                self.risk_preview = {key: event[key] for key in ("documentId", "documentVersion", "items")}
             elif kind == "fragment":
                 self.phase = {"stage": "verification", "done": 0, "total": 0}
                 self.phases["verification"] = self.phase
@@ -204,25 +222,42 @@ class ReviewProgress:
             batch = {**self.batch, "stages": dict(self.batch["stages"])} if self.batch else None
             return {"version": self.version, "total": self.total, "batch": batch, "fragments": fragments,
                     "phase": dict(self.phase) if self.phase else None, "phases": list(self.phases.values()),
+                    **({"riskPreview": self.risk_preview} if self.risk_preview is not None else {}),
                     "events": [dict(event) for event in self.events if event["seq"] > after],
                     "eventsDropped": after < self.discarded_through}
 
 
 class Reviews:
     def __init__(self, workspace):
+        from retrieval.doclingrag.model_channel import ModelHost
+
+        # 启动时固定本次桌面会话的执行方式，运行中不切换或重发任务。
+        mode = os.environ.get("LAWVERIFY_REVIEW_EXECUTION", "candidate")
+        if mode not in {"candidate", "compatibility"}:
+            raise RequestError("本机核验执行方式无效。")
+        self.model_host = ModelHost() if mode == "candidate" else None
+        self.mode = mode
         self.workspace = workspace
         self.history = ReviewHistory(workspace) if isinstance(workspace, Workspace) else None
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.jobs = {}
-        self.prepare_lock = Lock()
+        self.jobs_lock = Lock()
+        self.prepare_locks = WeakValueDictionary()
+        self.prepare_locks_guard = Lock()
+        # 每份在线准备至多占用三个模型任务。候选流程仅在可能外发时占槽。
+        self.prepare_slots = BoundedSemaphore(2)
 
     def prepare(self, request, job):
-        with self.prepare_lock:
+        with self.prepare_locks_guard:
+            case_lock = self.prepare_locks.setdefault(request["caseId"], Lock())
+        legacy = self.mode == "compatibility"
+        with case_lock, preparation.online_slot(self.prepare_slots if legacy else None, job["cancelled"]):
             for attempt in range(ASSOCIATION_RECOVERY_LIMIT + 1):
                 if job["cancelled"].is_set():
                     raise RequestError("准备已取消。")
                 try:
-                    return preparation.prepare(self.workspace, request, job)
+                    return preparation.prepare(self.workspace, request, job, model_host=self.model_host,
+                                               online_slots=None if legacy else self.prepare_slots)
                 except AssociationInterrupted as error:
                     if job["cancelled"].is_set():
                         raise RequestError("准备已取消。") from error
@@ -252,7 +287,7 @@ class Reviews:
             if pending_edit_review(document, receipt) and (not isinstance(selection, dict) or selection.get("editRevision") is None):
                 raise RequestError("当前主张调整尚待确认定向重核。")
             if selection is not None:
-                from .claim_operations import current_plan, edit_selection_scope, plan_binding, selection_scope, supplement_selection_scope
+                from .claim_operations import current_plan, edit_selection_scope, plan_binding, selection_scope, supplement_history, supplement_selection_scope
                 if (not isinstance(selection, dict) or type(selection.get("allowExpansion")) is not bool
                         or review.get("forceFull")):
                     raise RequestError("指定主张重核范围无效。")
@@ -270,13 +305,18 @@ class Reviews:
                 if selection.get('supplementTaskIds') is not None:
                     scope = supplement_selection_scope(plan, document, receipt, snapshot, supplement_tasks, selection['supplementTaskIds'],
                                                        [row['id'] for row in preparation.read_json(associated / 'connections.json')['blocks']],
-                                                       preparation.inputs(self.workspace, request, job['cancelled'])[0], allow_expansion=selection['allowExpansion'], base=scope)
+                                                       preparation.inputs(self.workspace, request, job['cancelled'])[0], allow_expansion=selection['allowExpansion'], base=scope,
+                                                       history=supplement_history(self.workspace, case_id, receipt))
                 if scope is None:
                     raise RequestError('指定主张重核范围无效。')
                 if selection.get("requiredFragmentIds") != scope["required_fragment_ids"]:
                     raise RequestError("主张依赖范围已变化，请重新确认。")
                 (folder / "claim-selection.json").write_bytes(encode(scope))
-            manifest, omitted, options = preparation.restore(self.workspace, request, folder, job["cancelled"])
+            audit = job.get("audit")
+            manifest, omitted, options = preparation.restore(self.workspace, request, folder, job["cancelled"], audit=audit)
+            from document_review.task_flow import current as current_flow
+            flow = current_flow()
+            prepared = flow.prepared if flow is not None else None
             connections = json.loads(read_file(folder / "review" / "associated" / "connections.json", MAX_MESSAGE))
             process_timeout = desktop_document_timeout(connections["blocks"]) + DESKTOP_PROCESS_GRACE
             if self.history is not None and not review.get("forceFull", False):
@@ -285,6 +325,53 @@ class Reviews:
                 if prior is not None and ((prior["status"] == "PARTIAL" and prior["receipt"].get("omitted_materials", []) == omitted)
                                           or (prior["status"] == "COMPLETE" and not omitted)):
                     (folder / "prior-review.json").write_bytes(encode(prior))
+                    if (self.mode == "candidate" and selection is None and not omitted and prior["status"] == "COMPLETE"
+                            and prior["document_sha256"] == review["hash"] and prior["revision"] < request["revision"]
+                            and any(entry.get("payment_claim") for entry in prior["dependencies"]["fragments"].values())):
+                        with self.workspace.lock():
+                            alternate = self.history.earlier_payment_review(prior, manifest)
+                        if alternate is not None:
+                            (folder / "prior-payment.json").write_bytes(encode(alternate))
+            checkpoint_options = []
+            checkpoint_path = None
+            resumed_checkpoint = None
+            if self.history is not None and job.get("run_id"):
+                from .gateway import authorization_identity
+
+                identity = {"caseId": case_id, "revision": request["revision"], "documentId": review["documentId"],
+                            "hash": review["hash"], "stage": review["stage"], "allowOnline": review.get("allowOnline", False),
+                            "forceFull": review.get("forceFull", False), "claimSelection": selection,
+                            "authorization": authorization_identity(os.environ.get("LAWVERIFY_CLOUD_TOKEN", "")) if review.get("allowOnline") else None,
+                            "gateway": os.environ.get("LAWVERIFY_CLOUD_URL", "") if review.get("allowOnline") else None}
+                if self.mode == "compatibility":
+                    identity["execution"] = self.mode
+                with self.workspace.lock():
+                    root = directory(self.workspace.root / "cases" / case_id)
+                    checkpoints = directory(root / "review-checkpoints", create=True)
+                    resume_id = review.get("resumeRunId")
+                    checkpoint_path = checkpoints / f"{job['run_id']}.json"
+                    candidates = [checkpoints / f"{resume_id}.json"] if resume_id else []
+                    if resume_id or not review.get("forceFull", False):
+                        candidates.extend(sorted((path for path in checkpoints.glob("*.json") if is_id(path.stem)),
+                                                 key=lambda path: path.stat().st_mtime_ns, reverse=True))
+                    for candidate in candidates:
+                        if any(existing.get("run_id") == candidate.stem and not existing["future"].done()
+                               for existing in self.jobs.copy().values()):
+                            continue
+                        try:
+                            prior = json.loads(read_file(candidate, MAX_MESSAGE))
+                        except (OSError, ValueError, TypeError):
+                            continue
+                        if isinstance(prior, dict) and prior.get("identity") == {**identity, "runId": candidate.stem}:
+                            (folder / "resume-review.json").write_bytes(encode(prior))
+                            # 新运行由核验进程在首批落盘时创建检查点。启动失败保留原件，避免复制旧进度。
+                            resumed_checkpoint = candidate
+                            if audit and candidate.stem != job["run_id"]:
+                                previous = audit.resume(candidate.stem)
+                                flow.checkpoint("D7.resume", candidate.stem, "completed", previous=previous)
+                            break
+                    (folder / "checkpoint-input.json").write_bytes(encode({**identity, "runId": job["run_id"]}))
+                checkpoint_options = ["--checkpoint-path", checkpoint_path]
             progress_path = folder / "progress.jsonl"
             progress_path.touch(exist_ok=False)
             source_options = (["--legal-source-cache", self.workspace.root / "public-legal-sources.sqlite",
@@ -296,10 +383,11 @@ class Reviews:
                 job["progress"].update({"kind": "phase", "stage": "harness_start", "done": 0, "total": 0})
                 try:
                     output = python_module(harness_python(), ROOT, "document_review.desktop", "finish", folder,
-                                           "--progress", *options, *source_options,
+                                           "--progress", *options, *source_options, *checkpoint_options,
                                            *(["--force-full"] if review.get("forceFull") is True else []),
                                            timeout=process_timeout, cancelled=job["cancelled"],
-                                           on_progress=collect)
+                                           on_progress=collect, model_host=self.model_host,
+                                           audit=job.get("audit"), prepared=prepared)
                     result = json.loads(output)
                 except RequestError:
                     blocked = folder / "claim-selection-blocked.json"
@@ -345,6 +433,7 @@ class Reviews:
                 materials = dependencies.get("materials", {row["document_id"]: row for row in manifest["documents"]})
                 run_id = job.get("run_id") or uuid4().hex
                 result["history_run_id"] = run_id
+                job["progress"].update({"kind": "phase", "stage": "history_save", "done": 0, "total": 1})
                 with self.workspace.lock():
                     current = self.workspace.latest(case_id)
                     if current is None or job["cancelled"].is_set():
@@ -353,6 +442,8 @@ class Reviews:
                         self.history.save(case_id, review["documentId"], request["revision"], run_id, result, dependencies, materials)
                     except (RequestError, OSError, ValueError):
                         result.pop("history_run_id", None)
+                        if "summary" in result:
+                            result["summary"]["complete"] = False
                         if "case_review" in result:
                             result["case_review"]["limitations"].append({"reason": "HISTORY_WRITE_FAILED"})
                             if result["case_review"]["status"] == "COMPLETE":
@@ -363,6 +454,14 @@ class Reviews:
                         inherited = self.history.inherit_claim_decisions(case_id, review["documentId"], run_id, current["snapshot"], result)
                         if inherited:
                             result["inherited_claim_decisions"] = inherited
+                    if result.get("history_run_id") and result.get("summary", {}).get("complete") and checkpoint_path is not None:
+                        checkpoint_path.unlink(missing_ok=True)
+                        if resumed_checkpoint is not None:
+                            resumed_checkpoint.unlink(missing_ok=True)
+                    if result.get("history_run_id"):
+                        if audit:
+                            flow.checkpoint("D7.history", run_id, "completed", previous=audit.published("D7.publish"))
+                        job["progress"].update({"kind": "phase", "stage": "history_save", "done": 1, "total": 1})
             else:
                 with self.workspace.lock():
                     current = self.workspace.latest(case_id)
@@ -371,7 +470,52 @@ class Reviews:
             return result
 
     def handle(self, request):
+        from document_review.task_flow import DocumentFlow, bind
+        with bind(DocumentFlow("session", self.mode)):
+            if request["op"] in {"startEvidenceReview", "startEvidencePreparation", "readEvidenceReview", "cancelEvidenceReview"}:
+                with self.jobs_lock:
+                    return self._handle(request)
+            return self._handle(request)
+
+    def _handle(self, request):
         op, review = request["op"], request.get("review", {})
+        if op in {"getEvidenceTaskAudit", "reconcileEvidenceTaskCharge"}:
+            from .task_audit import TaskAudit
+
+            case_id, run_id = request.get("caseId"), review.get("runId")
+            if self.history is None or not is_id(case_id) or not is_id(run_id):
+                raise RequestError("案卷任务审计不可用。")
+            with self.workspace.lock():
+                case = directory(self.workspace.root / "cases" / case_id)
+                path = case / "task-audit-v1.sqlite"
+                if not path.is_file():
+                    raise RequestError("案卷任务审计不可用。")
+                audit = TaskAudit(path, run_id, self.mode)
+                with audit.connect() as db, db:
+                    audit.initialize(db)
+                if op == "getEvidenceTaskAudit":
+                    state_only = review.get("stateOnly", False)
+                    if type(state_only) is not bool:
+                        raise RequestError("任务审计读取参数无效。")
+                    result = audit.replay(state_only=state_only)
+                    if result["state"] == "running":
+                        # 同案锁为非阻塞。实际执行中的作业继续提供只读进度。
+                        with ExitStack() as locks:
+                            try:
+                                locks.enter_context(self.workspace.task_lock(case_id))
+                            except RequestError:
+                                pass
+                            else:
+                                audit.recover_abandoned(self.history)
+                                result = audit.replay(state_only=state_only)
+                    if len(encode(result)) > MAX_MESSAGE - 512:
+                        raise RequestError("任务审计记录超过单次读取上限。")
+                    return result
+            from .task_cost import reconcile
+            with self.workspace.task_lock(case_id):
+                with self.workspace.lock():
+                    audit.recover_abandoned(self.history)
+                return reconcile(audit, review.get("requestId"))
         if op in {"listEvidenceReviews", "getEvidenceReview", "appendEvidenceReviewDecision"}:
             if self.history is None or not is_id(request.get("caseId")):
                 raise RequestError("案卷核验历史不可用。")
@@ -382,13 +526,16 @@ class Reviews:
                 if op == "appendEvidenceReviewDecision":
                     return self.history.append_decision(case_id, review.get("runId"), review.get("decision"))
                 record = self.history.read(case_id, review.get("runId"))
-                return record | {"decisions": self.history.decisions(case_id, review["runId"])}
+                decisions = self.history.decisions(case_id, review["runId"])
+                return record | {"decisions": decisions, "decisionConflicts": self.history.decision_conflicts(decisions)}
         if op in {"startEvidenceReview", "startEvidencePreparation", "getEvidencePreparation", "getClaimDecompositionPage", "previewClaimEdit", "commitClaimEdit"}:
             index_only = op != "startEvidenceReview" and review.get("documentId") is None and review.get("hash") is None
             if (not is_id(request.get("caseId")) or (not index_only and (not is_id(review.get("documentId")) or not is_digest(review.get("hash"))))
                     or review.get("stage") not in STAGES or type(request.get("revision")) is not int or request["revision"] < 1
                     or type(review.get("forceFull", False)) is not bool
                     or type(review.get("allowOnline", False)) is not bool
+                    or ("maxPoints" in review and (type(review["maxPoints"]) is not int or not 0 <= review["maxPoints"] <= 2**31))
+                    or (review.get("resumeRunId") is not None and (op != "startEvidenceReview" or not is_id(review["resumeRunId"])))
                     or type(review.get("retryDecomposition", False)) is not bool
                     or review.get("retryDecomposition") and (op != "startEvidencePreparation" or index_only or not review.get("allowOnline"))):
                 raise RequestError("本机核验输入无效。")
@@ -397,6 +544,24 @@ class Reviews:
             if op in {"getClaimDecompositionPage", "previewClaimEdit", "commitClaimEdit"}:
                 from .claim_operations import page, edit
                 return page(self.workspace, request) if op == "getClaimDecompositionPage" else edit(self.workspace, request)
+            from document_review.task_flow import digest
+            from .gateway import authorization_identity
+
+            scope = None
+            if review.get("allowOnline"):
+                scope = (os.environ.get("LAWVERIFY_CLOUD_URL", ""),
+                         authorization_identity(os.environ.get("LAWVERIFY_CLOUD_TOKEN", "")))
+            submission = digest([op, request["caseId"], request["revision"], review, self.mode, scope])
+            for key, value in list(self.jobs.items()):
+                if value["future"].done():
+                    if value["cancelled"].is_set():
+                        del self.jobs[key]
+                    continue
+                if value["identity"]["caseId"] != request["caseId"]:
+                    continue
+                if value["submission"] == submission and not value["cancelled"].is_set():
+                    return {"jobId": key, "step": value["step"], "done": False, "identity": value["identity"]}
+                raise RequestError("同一案卷已有任务正在运行或取消中，请等待结束后再提交。")
             if len(self.jobs) >= 32:
                 for key, value in list(self.jobs.items()):
                     if value["future"].done() and value.get("read_final"):
@@ -406,23 +571,46 @@ class Reviews:
             if sum(not value["future"].done() for value in self.jobs.values()) >= 4 or len(self.jobs) >= 32:
                 raise RequestError("本机核验任务已满，请稍后重试。")
             job_id, job = uuid4().hex, {"cancelled": Event(), "step": 0, "progress": ReviewProgress(), "run_id": uuid4().hex}
+            job["submission"] = submission
             job['identity'] = {'caseId': request['caseId'], 'revision': request['revision'], 'documentId': review.get('documentId'),
                                'hash': review.get('hash'), 'kind': 'review' if op == 'startEvidenceReview' else 'preparation',
                                'stage': review['stage'], 'allowOnline': review.get('allowOnline', False), 'runId': job['run_id'],
                                'forceFull': review.get('forceFull', False), 'claimSelection': review.get('claimSelection'),
                                'retryDecomposition': review.get('retryDecomposition', False)}
-            job["future"] = self.pool.submit(self.prepare if op == "startEvidencePreparation" else self.run, request, job)
+            if "maxPoints" in review:
+                job["identity"]["maxPoints"] = review["maxPoints"]
+            action = self.prepare if op == "startEvidencePreparation" else self.run
+            if self.history is not None:
+                from .task_audit import execute
+                job["future"] = self.pool.submit(execute, self.workspace, request, job, self.mode, action)
+            else:
+                job["future"] = self.pool.submit(action, request, job)
             self.jobs[job_id] = job
             return {"jobId": job_id, "step": 0, "done": False, 'identity': job['identity']}
         job = self.jobs.get(review.get("jobId"))
+        if job:
+            identity = job["identity"]
+            if ("caseId" in request and request["caseId"] != identity["caseId"]
+                    or "revision" in request and (type(request["revision"]) is not int
+                                                  or request["revision"] != identity["revision"])):
+                raise RequestError("后台任务的案卷或输入版本不符，请重新打开任务。")
         if op == "cancelEvidenceReview":
             if job:
                 job["cancelled"].set()
                 job["future"].cancel()
-                del self.jobs[review["jobId"]]
+                if job["future"].done():
+                    del self.jobs[review["jobId"]]
             return True
-        if not job:
+        if not job or job["cancelled"].is_set():
             raise RequestError("本机核验任务已失效，请重新核验。")
+        if self.history is not None:
+            # 旧客户端只传作业编号。仍按启动时的案卷身份检查当前版本，避免发回过期进度和原文。
+            with self.workspace.lock():
+                current = self.workspace.latest(identity["caseId"])
+                if not current or current["revision"] != identity["revision"]:
+                    job["cancelled"].set()
+                    job["future"].cancel()
+                    raise RequestError("案卷已更新，请用当前版本重新核验。")
         result = {"done": job["future"].done(), "step": job["step"]}
         if 'identity' in job:
             result['identity'] = job['identity']
@@ -446,3 +634,5 @@ class Reviews:
         for job in self.jobs.values():
             job["cancelled"].set()
         self.pool.shutdown(cancel_futures=True)
+        if self.model_host is not None:
+            self.model_host.close()

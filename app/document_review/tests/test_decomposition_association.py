@@ -275,6 +275,16 @@ class D6AssociationTests(unittest.TestCase):
         self.assertFalse(any(by_id[eid]["document_id"] == "other" for eid in source["allocated_ids"]))
         self.assertTrue(any(len(cluster["candidate_ids"]) == 2 and all(by_id[eid]["document_id"] == "bank" for eid in cluster["candidate_ids"]) for cluster in association["clusters"]))
 
+    def test_numbered_payment_records_are_ranked_by_complete_event(self):
+        text = "甲公司于2025年7月5日支付编号AB-19的货款人民币7893元。"
+        check = {"statement": text, "polarity": "AFFIRM", "fields": []}
+        source = {"source_hint": [], "expected_material_kinds": []}
+        def features(value):
+            return candidate_features(check, {"text": value, "path": "scan.pdf"}, source)
+        self.assertEqual(features(text.replace("7893", "7 893")), (4, 2, False, False))
+        self.assertEqual(features(text.replace("7893", "8 900")), (4, 1, True, False))
+        self.assertTrue(features(text.replace("AB-19", "AB-20"))[-1])
+
     def test_equivalent_money_and_date_formats_are_not_counterevidence(self):
         check = {"statement": "甲于2025年4月8日转账100.00元，流水号为TX-01", "polarity": "AFFIRM",
                  "fields": [{"name": "amount", "raw": "100.00元", "value": amount_value("100.00元")}]}
@@ -299,6 +309,17 @@ class D6AssociationTests(unittest.TestCase):
                      for row in plan["relations"] if row["relation_type"] == "CONFLICTS_WITH"}
         self.assertNotIn(frozenset(quotes[:2]), conflicts)
         self.assertIn(frozenset((quotes[0], quotes[2])), conflicts)
+
+    def test_evidence_amount_matching_respects_explicit_hkd_currency(self):
+        check = {"statement":"甲转账100港元，流水号为TX-01", "polarity":"AFFIRM", "fields":[
+            {"name":"amount","raw":"100港元","value":amount_value("100港元"),"currency":"HKD"}]}
+        source = {"source_hint":[],"expected_material_kinds":[]}
+        same = candidate_features(check,{"text":"甲转账港币100.00元，流水号为TX-01"},source)
+        different = candidate_features(check,{"text":"甲转账人民币100元，流水号为TX-01"},source)
+        self.assertEqual(same[1],1)
+        self.assertFalse(same[2])
+        self.assertEqual(different[1],0)
+        self.assertTrue(different[2])
 
     def test_contract_and_order_identity_distinguish_same_amount_and_different_field(self):
         source = {"source_hint": [], "expected_material_kinds": []}

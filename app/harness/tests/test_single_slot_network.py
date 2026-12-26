@@ -4,6 +4,7 @@ import ssl
 import unittest
 from http.client import HTTPSConnection, RemoteDisconnected
 from types import SimpleNamespace
+from urllib.error import URLError
 from unittest.mock import Mock, patch
 
 from evidence_harness.adapters.http import PreSendHTTPSConnection, post_json
@@ -68,6 +69,17 @@ class SingleSlotNetworkTests(unittest.TestCase):
         self.assertEqual(wire.count(b'POST /api/ai/chat/completions'), 1)
         self.assertEqual(wire.count(b'X-Ai-Request-Id: original-uuid'), 1)
 
+    def test_only_refused_connection_is_known_not_sent(self):
+        endpoint = SimpleNamespace(url='https://example.com/api/ai/chat/completions',
+                                   key_env='LAWVERIFY_CLOUD_TOKEN', key=lambda: 'test-token')
+        with patch.dict(os.environ, {'LAWVERIFY_DESKTOP_GATEWAY': '1'}), \
+                patch('evidence_harness.adapters.http.build_opener') as opener:
+            for error, expected in ((URLError(ConnectionRefusedError()), True), (URLError(ConnectionResetError()), False)):
+                opener.return_value.open.side_effect = error
+                with self.assertRaises(HarnessError) as failure:
+                    post_json(endpoint, {'messages': []}, 2)
+                self.assertEqual(failure.exception.before_send, expected)
+
     def test_post_send_disconnect_sends_one_request_and_is_not_retryable_on_gateway(self):
         endpoint = SimpleNamespace(url='https://example.com/api/ai/chat/completions',
                                    key_env='LAWVERIFY_CLOUD_TOKEN', key=lambda: 'test-token')
@@ -79,6 +91,7 @@ class SingleSlotNetworkTests(unittest.TestCase):
                 post_json(endpoint, {'messages': []}, 2, reconnect=True, diagnostics=diagnostic)
         self.assertEqual(failure.exception.code, 'NETWORK_ERROR')
         self.assertFalse(failure.exception.retryable)
+        self.assertFalse(failure.exception.before_send)
         self.assertEqual(opener.return_value.open.call_count, 1)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.header_items()[-1][1], diagnostic['request_id'])

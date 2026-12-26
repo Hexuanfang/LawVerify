@@ -65,3 +65,31 @@ class StatuteTests(unittest.TestCase):
         result = self.verify(text="特定例外除外，但本款适用乙项。")
         self.assertEqual(result["citation"], {"status": "QUOTE_MISMATCH", "spans": []})
         self.assertEqual(result["source"]["target_text"], RAW)
+
+    def test_expired_article_suggests_only_a_separately_verified_current_source(self):
+        from evidence_harness.legal.legal_references import reference_result
+
+        profile = self.context.profile["statutes"]
+        original = profile["records"]["act"]["provisions"]["12(1)"][0]
+        original["replacementLocator"] = "测试新条例第577条"
+        target = detail("current", effective_from="2021-01-01", locator="第五百七十七条")
+        profile["records"]["target"] = {"name": "测试新条例", "provisions": {"577": [target]}}
+        request = {"version": "old", "event_date": "2023-03-15"}
+        result = self.verify(**request)
+        self.assertEqual(reference_result(result, request["event_date"]), "REVIEW_REQUIRED")
+        self.assertEqual(result["source"]["version"], "old")
+        replacement = result["verified_replacement"]
+        self.assertEqual(replacement["verifiedText"], RAW)
+        self.assertEqual(replacement["verifiedSources"], [replacement["source"]])
+        self.assertEqual(replacement["source"]["locator"], "第五百七十七条")
+        self.assertNotIn("verified_replacement", self.verify(version="old", event_date="2020-12-31"))
+        for change in ({"authority_verified": False}, {"locator": "第五百七十八条"},
+                       {"text": ""}, {"effective_from": "2024-01-01"}, {"transition_review_required": True}):
+            with self.subTest(change=change):
+                profile["records"]["target"]["provisions"]["577"] = [{**target, **change}]
+                self.assertNotIn("verified_replacement", self.verify(**request))
+        profile["records"]["target"]["provisions"]["577"] = [target]
+        profile["records"]["duplicate"] = profile["records"]["target"]
+        self.assertNotIn("verified_replacement", self.verify(**request))
+        del profile["records"]["target"], profile["records"]["duplicate"]
+        self.assertNotIn("verified_replacement", self.verify(**request))

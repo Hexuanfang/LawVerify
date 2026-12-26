@@ -2,10 +2,12 @@
 
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import asdict, dataclass, replace
 from difflib import SequenceMatcher
 from hashlib import file_digest, sha256
 from io import BytesIO
+from itertools import chain
 from pathlib import Path
 from time import perf_counter
 import re
@@ -57,6 +59,10 @@ def _encode_image(image, original=None):
 
 
 def image_chunk(path):
+    return _prepare_image(path)[0]
+
+
+def _prepare_image(path):
     with Image.open(path) as source:
         if source.format not in ("JPEG", "PNG", "WEBP") or source.width * source.height > MAX_IMAGE_PIXELS:
             raise ValueError("原件图像格式或像素超限")
@@ -72,7 +78,7 @@ def image_chunk(path):
                     data, mime = _encode_image(image, (data, mime))
         else:
             data, mime = _encode_image(image)
-    return Crop(1, FULL_PAGE, data, mime, width, height)
+        return Crop(1, FULL_PAGE, data, mime, width, height), image.convert("RGB")
 
 
 def _pdf_image(pdf, index, size):
@@ -157,7 +163,9 @@ def _render_for_check(pdf, page_number):
         w, h = page.get_size()
         bitmap = page.render(scale=min(3.0, 2400 / max(w, h)))
         try:
-            return bitmap.to_pil().convert("RGB")
+            # RGB 位图的 PIL 解码已独立持有像素，避免再复制整页。
+            image = bitmap.to_pil()
+            return image if bitmap.mode in ("RGB", "BGR") else image.convert("RGB")
         finally:
             bitmap.close()
     finally:
@@ -443,7 +451,8 @@ def _request_chunks(chunks, client, digest, *, workers):
                 if item is None:
                     return
                 chunk, items = item
-                pending.append((chunk, items, executor.submit(request, chunk, items)))
+                # 每个线程独立继承本次作业的授权、预算和审计上下文。
+                pending.append((chunk, items, executor.submit(copy_context().run, request, chunk, items)))
 
         fill()
         while pending:
@@ -623,8 +632,37 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
             page_blocks[number] = []
         if progress:
             progress(0, len(sizes), "regions")
-        for chunk, part_sizes, receipt in _request_chunks(chunks, client, digest,
-                                                          workers=SCAN_PARALLEL_REQUESTS if parallel else 1):
+        workers = 1
+        if parallel:
+            # 以实际分段为准。小文件也可能因字节上限拆批，单批无需查询并发容量。
+            chunks = iter(chunks)
+            first = next(chunks)
+            chunks = chain((first,), chunks)
+            if len(first[1]) < len(sizes):
+                workers = min(SCAN_PARALLEL_REQUESTS, getattr(client, "scan_workers", SCAN_PARALLEL_REQUESTS))
+        # PDFium 只在调用线程使用。扫描件的独立像素检查与下一页渲染重叠。
+        if parallel:
+            with ThreadPoolExecutor(max_workers=1) as pixels:
+                parse_pages(sizes, chunks, pdf, source_image, workers, pixels)
+        else:
+            parse_pages(sizes, chunks, pdf, source_image, 1, None)
+
+    def parse_pages(sizes, chunks, pdf, source_image, workers, pixels):
+        checks = deque()
+
+        def inspect(image, number, blocks):
+            return _edge_regions(image, number, blocks), _chat_regions(image, number, blocks)
+
+        def collect():
+            number, future = checks.popleft()
+            try:
+                edges, chats = future.result()
+                edge_regions.extend(edges)
+                chat_regions.extend(chats)
+            except (ValueError, TypeError, KeyError, IndexError, ZeroDivisionError):
+                add_pending(number, FULL_PAGE, "云端页面布局或坐标无法核验")
+
+        for chunk, part_sizes, receipt in _request_chunks(chunks, client, digest, workers=workers):
             count = len(part_sizes)
             status = receipt["status"]
             request_id = receipt.get("request_id")
@@ -637,6 +675,8 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
                         and len(details) == count and isinstance(dimensions, list) and len(dimensions) == count)
             for offset, size in enumerate(part_sizes):
                 number = chunk.page + offset
+                if len(checks) == 2:
+                    collect()
                 if not complete:
                     reason = "云端解析结果页数不一致" if status == "success" else f"云端解析未完成（{status}）"
                     add_pending(number, FULL_PAGE, reason)
@@ -658,10 +698,15 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
                         add_pending(number, FULL_PAGE, "本页未返回可检索文字")
                     elif pdf is not None or source_image is not None:
                         image = _render_for_check(pdf, number) if pdf is not None else source_image
-                        edge_regions.extend(_edge_regions(image, number, blocks))
-                        chat_regions.extend(_chat_regions(image, number, blocks))
+                        if pixels is not None:
+                            checks.append((number, pixels.submit(inspect, image, number, blocks)))
+                        else:
+                            edge_regions.extend(_edge_regions(image, number, blocks))
+                            chat_regions.extend(_chat_regions(image, number, blocks))
                 except (ValueError, TypeError, KeyError, IndexError, ZeroDivisionError):
                     add_pending(number, FULL_PAGE, "云端页面布局或坐标无法核验")
+            while checks:
+                collect()
             if progress:
                 progress(chunk.page + count - 1, len(sizes), "regions")
 
@@ -684,10 +729,9 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
                           for chunk in _pdf_chunk(pdf, sizes, start, min(len(sizes), start + limit)))
             parse_chunks(sizes, chunks, pdf=pdf, parallel=parallel_scan)
     else:
-        chunk = image_chunk(path)
+        chunk, source_image = _prepare_image(path)
         sizes = [(chunk.width, chunk.height)]
-        with Image.open(path) as original:
-            parse_chunks(sizes, [(chunk, sizes)], source_image=ImageOps.exif_transpose(original).convert("RGB"))
+        parse_chunks(sizes, [(chunk, sizes)], source_image=source_image)
     chat_pages = {region.page for region in chat_regions}
     if edge_regions:
         if progress:

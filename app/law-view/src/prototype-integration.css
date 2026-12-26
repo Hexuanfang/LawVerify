@@ -1,0 +1,643 @@
+/* 原型结构与实际 React 工作台的布局接合。编辑器、原件预览及业务控件仍使用原有组件。 */
+.prototype-shell {
+  --paper: #f5f7fb;
+  --canvas: #e9edf3;
+  --brand: #1f4aa8;
+  --deep: #173a85;
+  --brand-soft: #e9effb;
+  --accent: #ffd84d;
+  --surface: #fff;
+  --success: #13725b;
+  --success-soft: #e9f5ef;
+  --danger: #9c342b;
+  --danger-soft: #fbece9;
+  --warning: #815900;
+  --warning-soft: #fff3d4;
+  font: 13px/1.6 Inter, "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+  color: #182332;
+  background: #f5f7fb;
+}
+.prototype-shell .law-workflow,
+.prototype-shell .library-screen,
+.prototype-shell .account-screen {
+  background: #f5f7fb;
+  --paper: #f5f7fb;
+  --canvas: #e9edf3;
+  --ink: #182332;
+  --muted: #596779;
+}
+.prototype-shell .appbar.workflow-brandbar {
+  flex: 0 0 49px;
+  height: 49px;
+  min-height: 49px;
+  padding: 0 22px;
+  gap: 18px;
+  color: white;
+  background: #0c1d47;
+  border: 0;
+}
+.prototype-shell .appbar .brand {
+  min-width: 150px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.prototype-shell .appbar .section-name { color: #cfdbf4; font-size: 13px; }
+.prototype-shell .account-screen .appbar .section-name { display: none; }
+.prototype-shell .word-host .sd-v2-local-selection-caret { display: none; }
+.prototype-shell .appbar .right { margin-left: auto; gap: 9px; }
+.prototype-shell .appbar .right .btn {
+  min-height: 33px;
+  padding: 6px 12px;
+  line-height: 1.6;
+  border: 1px solid #3b527f;
+  background: #1b3264;
+  color: #fff;
+  font-size: 12px;
+  gap: 7px;
+}
+.prototype-shell .appbar .right .btn > .icon { margin-right: 0; }
+.prototype-shell .casebar.workflow-header {
+  flex: none;
+  min-height: 59px;
+  padding: 9px 22px;
+  border-bottom: 1px solid #dce3ed;
+  gap: 12px;
+}
+.prototype-shell .casebar .case-name { gap: 12px; flex: 1; }
+.prototype-shell .casebar .case-name h2 { font-size: 16px; line-height: 1.5; }
+.prototype-shell .casebar .case-name p { font-size: 11px; line-height: 1.6; }
+.prototype-shell .casebar .case-name .btn {
+  background: #e9effb;
+  color: #1f4aa8;
+  padding: 6px 10px;
+  border: 0;
+  gap: 5px;
+  line-height: 1.6;
+}
+.prototype-shell .casebar .case-name .btn > .icon { margin-right: 0; }
+.prototype-shell .casebar .case-tools { gap: 10px; }
+.prototype-shell .casebar .doc-select { gap: 7px; }
+.prototype-shell .casebar .doc-select select { width: 230px; max-width: 26vw; height: 30px; min-height: 30px; font-size: 12px; padding: 5px 8px; }
+.prototype-shell .workflow-steps.steps {
+  display: flex;
+  flex: none;
+  gap: 0;
+  align-items: stretch;
+  padding: 0 18px;
+  min-height: 43px;
+  border-bottom: 1px solid #dce3ed;
+}
+.prototype-shell .steps .step {
+  flex: 1 0 0;
+  justify-content: center;
+  width: auto;
+  min-height: 43px;
+  padding: 7px 14px;
+  color: #596779;
+  gap: 7px;
+  background: white;
+  border: 0;
+  border-radius: 0;
+  font-size: 13px;
+}
+.prototype-shell .steps .step.current { color: #1f4aa8; background: #f4f7fd; }
+.prototype-shell .steps .step.current::after { left: 10px; right: 10px; height: 2px; }
+.prototype-shell .steps .step-number { width: 21px; height: 21px; font-size: 11px; }
+.prototype-shell .steps .step.current .step-number { background: #1f4aa8; color: white; }
+.prototype-shell .steps .step.done .step-number { background: #e9f5ef; color: #13725b; }
+.prototype-shell .steps .step strong { font-size: 12px; font-weight: 600; }
+.prototype-shell .steps .step small { font-size: 11px; margin-left: 3px; }
+.prototype-shell .steps .step:disabled { opacity: .55; }
+@media(max-width:850px) {
+  .prototype-shell .steps .step { flex-basis: 0; min-width: 105px; }
+}
+.prototype-shell .workflow-main { flex: 1 1 0; }
+.prototype-shell .file-badge.file-icon { width: 30px; height: 34px; border-radius: 5px; font-size: 10px; }
+.prototype-shell .status>.icon { display: none; }
+.prototype-shell .btn.light { color: #1f4aa8; background: #fff; border-color: #dce3ed; }
+.prototype-shell .btn.primary { background: #1f4aa8; color: white; border-color: #1f4aa8; }
+.prototype-shell .recent-strip .btn.primary { background: #ffd84d; color: #0c1d47; border-color: #ffd84d; }
+.prototype-shell .search { display: flex; align-items: center; }
+.prototype-shell .search>.icon { position: absolute; left: 10px; pointer-events: none; color: #596779; z-index: 1; }
+.prototype-shell .search input { padding-left: 31px; }
+.prototype-shell .library-page .search { width: 174px; }
+.prototype-shell .library-page,
+.prototype-shell .case-overview,
+.prototype-shell .account-page {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.prototype-shell .page { color: #182332; }
+.prototype-shell .page .heading h1 { font-size: 23px; line-height: 1.4; }
+.prototype-shell .library-page .panel-head,
+.prototype-shell .case-overview .panel-head { align-items: center; }
+.prototype-shell .page .panel-head h2 { font-size: 17px; }
+body:has(.prototype-shell):not(:has(.supplement-overview-modal)) .modal-overlay { background: rgba(12, 29, 71, .4); }
+body:has(.prototype-shell) .modal {
+  width: min(580px, calc(100vw - 28px));
+  padding: 0;
+  border-radius: 12px;
+  background: white;
+  border: 1px solid #c9d3e1;
+  box-shadow: 0 12px 50px #00000028;
+}
+body:has(.prototype-shell) .modal>header { flex: none; margin: 0; padding: 13px 18px; border-bottom: 1px solid #dce3ed; }
+body:has(.prototype-shell) .modal>.body { padding: 15px 18px; }
+body:has(.prototype-shell) .modal>footer { padding: 13px 18px; justify-content: flex-end; }
+body:has(.prototype-shell) .modal.wide-modal { width: min(850px, calc(100vw - 28px)); }
+body:has(.prototype-shell) .modal:not(:has(>.body))> :not(header):not(footer) { margin-inline: 18px; }
+body:has(.prototype-shell) .modal:not(:has(>.body))> :last-child:not(header):not(footer) { margin-bottom: 15px; }
+body:has(.prototype-shell) .prototype-task-modal>.body { overflow: auto; min-height: 0; }
+
+
+
+
+@media(max-width: 850px) {
+  .prototype-shell .casebar.workflow-header { padding: 9px 13px; }
+  .prototype-shell .appbar.workflow-brandbar { padding-inline: 12px; }
+  .prototype-shell .steps .step { padding: 7px 9px; }
+  .prototype-shell .workflow-steps.steps { padding-inline: 8px; }
+}
+@media(max-width: 480px) {
+  .prototype-shell .appbar .brand { min-width: 108px; }
+  .prototype-shell .appbar .section-name,.prototype-shell .appbar .demo-chip { display: none; }
+  .prototype-shell .casebar .case-tools { gap: 5px; }
+  .prototype-shell .casebar .doc-select select { max-width: 45vw; }
+}
+/* 文件列表和预览组件共享的文件类型样式。 */
+.prototype-shell .file-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  min-height: 0;
+  max-width: 30px;
+  padding: 0;
+  margin: 0;
+  flex: none;
+  line-height: 1;
+  border: 0;
+  box-shadow: none;
+}
+.prototype-shell .file-badge.document { background: #eaf0fc; color: #1f4aa8; }
+.prototype-shell .file-badge.pdf { background: #fbece9; color: #9b3a31; }
+.prototype-shell .file-badge.sheet { background: #e5f4ec; color: #11684b; }
+.prototype-shell .file-badge.image { background: #f0ebf8; color: #694a96; }
+.prototype-shell .file { min-width: 0; }
+.prototype-shell .file>span:last-child { display: block; flex: 1; }
+.prototype-shell .file .file-badge { flex: none; }
+.prototype-shell .library-page,.prototype-shell .case-overview,.prototype-shell .account-page { scrollbar-gutter: auto; }
+.prototype-shell .page .btn { min-height: 34px; font-size: 13px; padding: 6px 12px; }
+.prototype-shell .page .btn.link { padding: 4px 0; min-height: 28px; }
+.prototype-shell .prototype-case-actions { display: flex; align-items: center; gap: 6px; }
+.prototype-shell .prototype-native-progress { width: 100%; height: 7px; margin: 0 0 4px; }
+.prototype-shell .workbench-file { width: 39%; }
+.prototype-shell .workbench-table table th:nth-child(2) { width: 20%; }
+.prototype-shell .workbench-table table th:nth-child(3),.prototype-shell .workbench-table table th:nth-child(4) { width: 12%; }
+.prototype-shell .workbench-next { background: #f0f5ff; }
+.prototype-shell .workbench-cards .prototype-native-progress { margin-bottom: 8px; }
+.prototype-shell .workbench-action .actions { flex-wrap: nowrap; }
+
+
+
+/* 材料台采用目录、可切换的原件/结构化内容和底部固定操作栏。 */
+.prototype-shell .materials-workbench.page { padding: 0; max-width: none; margin: 0; width: 100%; }
+.prototype-shell .material-page .materials-heading { padding: 14px 22px 0; min-height: 0; display: flex; align-items: center; gap: 14px; }
+.prototype-shell .material-page .materials-heading .surface-title { flex: 1; display: flex; flex-wrap: nowrap; gap: 14px; }
+.prototype-shell .material-page .material-overview-metrics { flex: 1; display: flex; flex-wrap: nowrap; margin: 0; }
+.prototype-shell .material-page .material-overview-metrics span { flex: 1; border-right: 1px solid var(--line); border-left: 0; padding: 5px 10px; }
+.prototype-shell .material-page .material-overview-metrics span:last-child { border: 0; }
+.prototype-shell .material-page .material-overview-metrics b { font-size: 16px; }
+.prototype-shell .material-page .material-incomplete-notice { margin: 0 22px 10px; font-size: 13px; line-height: 1.6; }
+.prototype-shell .material-page .prototype-material-directory { padding: 0; }
+.prototype-shell .material-page .prototype-material-directory .panel-head { padding: 10px 12px; }
+.prototype-shell .material-page .prototype-material-directory h2 { font-size: 17px; }
+.prototype-shell .material-page .prototype-material-directory .material-tools { padding: 9px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.prototype-shell .material-page .prototype-material-directory .material-tools .search-box { flex: 1; min-height: 36px; padding: 0 8px; }
+.prototype-shell .material-page .prototype-material-directory .material-tools .search-box input { min-height: 34px; padding: 5px; }
+.prototype-shell .material-page .prototype-material-directory .material-tools>select { width: auto; flex: none; }
+.prototype-shell .material-page .prototype-material-directory .material-tools .actions { width: 100%; }
+.prototype-shell .material-page .prototype-material-directory .material-tools .actions .btn { min-height: 28px; font-size: 12px; padding: 3px 9px; }
+.prototype-shell .material-page .prototype-material-row.selected { background: #edf3ff; }
+.prototype-shell .material-page .prototype-material-row .material-file { text-align: left; min-height: 0; }
+.prototype-shell .material-page .prototype-material-row .file { align-items: flex-start; gap: 7px; }
+.prototype-shell .material-page .prototype-material-row .file-name { font-size: 12.5px; color: #1f4aa8; line-height: 1.45; }
+.prototype-shell .material-page .prototype-material-row .file-meta { gap: 5px; }
+.prototype-shell .material-page .prototype-material-row .file-badge { min-width: 27px; width: 27px; height: 31px; }
+.prototype-shell .material-page .prototype-material-row .material-state { font-size: 11px; }
+.prototype-shell .material-page .prototype-material-directory td input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: #1f4aa8; }
+.prototype-shell .material-page .material-preview-title.panel-head { padding: 10px 14px; gap: 8px; }
+.prototype-shell .material-page .material-preview-title .btn { min-height: 34px; font-size: 12px; }
+.prototype-shell .material-page .material-preview-tabs { padding: 0; border-radius: 8px 8px 0 0; gap: 0; }
+.prototype-shell .material-page .material-preview-tab-actions { padding: 0 12px; }
+.prototype-shell .material-page .material-preview-tab-actions button { padding: 8px 12px; min-height: 39px; font-size: 12px; }
+.prototype-shell .material-page .material-toolbar-controls { display: none; }
+@media(min-width:1100px) {
+  .prototype-shell .material-page .material-preview-toolbar { display: flex; align-items: center; gap: 8px; }
+  .prototype-shell .material-page .material-preview-tab-actions { flex: none; border: 0; }
+  .prototype-shell .material-page .material-toolbar-controls { display: block; flex: 1; min-width: 0; }
+  .prototype-shell .material-page .material-toolbar-controls .preview-controls { border: 0; padding: 4px 12px; }
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-original > .preview-controls,
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-parsed .preview-controls { display: none; }
+}
+
+.prototype-shell .material-page .preview-controls { padding: 5px 12px; }
+.prototype-shell .material-page .material-detail-foot { background: white; padding: 8px 12px; border-top: 1px solid var(--line); }
+.prototype-shell .material-page .material-detail-foot .btn { min-height: 34px; font-size: 12px; }
+.prototype-shell .material-page .material-original,.prototype-shell .material-page .material-parsed { min-height: 0; }
+.prototype-shell .material-page .materials-workbench-footer { position: static; box-shadow: 0 -3px 8px #2538560a; padding: 10px 22px; min-height: 60px; }
+@media(min-width:721px) {
+  .prototype-shell .material-page .materials-grid { grid-template-columns: minmax(330px,min(36%,500px)) minmax(0,1fr); align-items: stretch; gap: 0 14px; padding: 0 22px 10px; }
+  .prototype-shell .material-page .materials-grid.preview-original:not(.focus-original) .material-parsed,
+  .prototype-shell .material-page .materials-grid.preview-parsed:not(.focus-original) .material-original,
+  .prototype-shell .material-page .materials-grid.preview-original:not(.focus-original) .material-preview-heading { display: none; }
+  .prototype-shell .material-page .materials-grid.focus-original { grid-template-columns: minmax(0,1fr); }
+}
+@media(max-width:720px) {
+  .prototype-shell .material-page .materials-heading,.prototype-shell .material-page .materials-heading .surface-title { flex-wrap: wrap; padding-inline: 10px; }
+  .prototype-shell .material-page .material-overview-metrics { flex-wrap: wrap; flex-basis: 100%; }
+  .prototype-shell .material-page .material-incomplete-notice { margin-inline: 10px; }
+  .prototype-shell .material-page .material-workspace { display: flex; }
+  .prototype-shell .material-page .mobile-directory:not(.focus-original) .material-sidebar,
+  .prototype-shell .material-page .mobile-original:not(.focus-original) .material-original,
+  .prototype-shell .material-page .mobile-parsed:not(.focus-original) .material-parsed { display: flex; }
+  .prototype-shell .material-page .materials-workbench-footer { padding-inline: 10px; }
+}
+
+/* 核验方案、主张批准与律师复核。 */
+.prototype-shell .plan-settings .settings-columns { grid-template-columns: minmax(0,1fr) 342px; gap: 14px 18px; align-items: start; }
+.prototype-shell .plan-settings .plan-card,.prototype-shell .plan-settings .plan-claim-preview { padding: 0; }
+.prototype-shell .plan-settings .plan-card>.panel-head,.prototype-shell .plan-claim-preview>.panel-head { margin: 0; padding: 12px 17px; }
+.prototype-shell .plan-settings .plan-card>.panel-head h3,.prototype-shell .plan-claim-preview>.panel-head h3 { font-size: 17px; }
+.prototype-shell .plan-settings .plan-card>.pad { margin: 0; }
+.prototype-shell .plan-settings .plan-card>.pad>.plan-fields { margin: 0; }
+.prototype-shell .plan-settings .plan-fields input,.prototype-shell .plan-settings .plan-fields select { min-height: 35px; }
+.prototype-shell .plan-settings .settings-aside { display: grid; gap: 14px; }
+.prototype-shell .plan-settings .plan-summary .list-row p { overflow-wrap: anywhere; }
+.prototype-shell .plan-settings .plan-summary .list-row .status { flex: none; }
+.prototype-shell .plan-settings .plan-usage { font-size: 13px; }
+.prototype-shell .plan-settings .plan-usage h3 { font-size: 17px; }
+.prototype-shell .plan-settings .case-budget { display: grid; gap: 6px; margin-top: 14px; }
+.prototype-shell .plan-settings .case-budget input { width: 100%; min-width: 0; }
+.prototype-shell .plan-settings .case-budget small { line-height: 1.5; }
+.prototype-shell .plan-settings .plan-advanced { margin: 17px 0 0; }
+.prototype-shell .plan-settings .plan-advanced>summary { padding: 10px 13px; }
+.prototype-shell .plan-settings .plan-advanced>div { padding: 0 13px; }
+.prototype-shell .plan-settings .checkline { display: flex; align-items: center; gap: 8px; min-height: 39px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.prototype-shell .plan-settings .checkline:last-child { border-bottom: 0; }
+.prototype-shell .plan-settings .checkline input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
+.prototype-shell .harness-main.preparing:has(>.setup-plan-page) { display: flex; flex-direction: column; overflow: hidden; }
+.prototype-shell .setup-plan-page.settings-context { width: 100%; max-width: none; flex: 1 1 0; min-height: 0; padding: 20px 0 0; }
+.prototype-shell .setup-plan-page .settings-heading { padding-inline: max(26px,calc((100% - 1448px)/2)); margin-bottom: 10px; }
+.prototype-shell .setup-plan-page .settings-heading h1 { margin-bottom: 2px; }
+.prototype-shell .setup-plan-page .settings-heading p { line-height: 1.6; }
+.prototype-shell .plan-settings .plan-card>.panel-head p { line-height: 1.6; }
+.prototype-shell .plan-settings .plan-claim-preview>.panel-head { padding: 10px 16px; align-items: center; }
+.prototype-shell .plan-settings .plan-fields .field { color: var(--ink); }
+.prototype-shell .plan-settings .plan-fields .field:last-child select { align-self: end; }
+.prototype-shell .setup-plan-page .prep-context-document:not([hidden]),.prototype-shell .setup-plan-page .settings-form { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.prototype-shell .setup-plan-page .settings-body { flex: 1 1 0; min-height: 0; overflow: auto; padding: 0 max(26px,calc((100% - 1448px)/2)) 16px; scrollbar-gutter: auto; }
+.prototype-shell .setup-plan-page .settings-actions { position: static; flex: none; min-height: 60px; padding: 10px max(22px,calc((100% - 1448px)/2)); }
+.prototype-shell .setup-plan-page .plan-footer-label { margin-right: auto; display: grid; gap: 1px; }
+.prototype-shell .setup-plan-page .plan-footer-action .btn { min-height: 35px; }
+@media(max-width:720px) {
+  .prototype-shell .setup-plan-page.settings-context { padding-top: 12px; }
+  .prototype-shell .setup-plan-page .settings-heading,
+  .prototype-shell .setup-plan-page .settings-body { padding-inline: 12px; }
+  .prototype-shell .setup-plan-page .settings-actions { padding: 8px 12px; }
+  .prototype-shell .setup-plan-page .plan-footer-action { flex-wrap: wrap; }
+}
+.prototype-shell .review-frame .finding-tabs { padding: 0 7px; flex: none; gap: 2px; }
+.prototype-shell .review-frame .finding-tabs button { font-size: 12px; line-height: 1.6; padding: 8px; min-height: 35px; }
+.prototype-shell .review-frame .finding-history { display: grid; align-content: start; gap: 8px; }
+.prototype-shell .review-frame .claim-directory-filters.review-tabs { margin: 0 0 7px; padding: 0; gap: 4px; }
+.prototype-shell .review-frame .claim-directory-filters.review-tabs button { min-height: 25px; padding: 3px 7px; font-size: 11px; flex: 0 0 auto; }
+.prototype-shell .review-frame .claim-directory-heading { padding: 0; }
+.prototype-shell .review-frame .claim-directory-search { margin: 0 0 7px; min-height: 32px; }
+.prototype-shell .review-frame .claim-directory-search input { padding: 6px 8px; min-height: 30px; }
+
+.prototype-shell .review-frame .claim-directory-row,.prototype-shell .approval-workspace .claim-directory-row { min-height: 60px; padding: 10px 11px; }
+.prototype-shell .review-frame .claim-directory-list,.prototype-shell .approval-workspace .claim-directory-list { margin-inline: -12px; padding: 0; }
+.prototype-shell .review-frame .claim-directory { padding: 0; }
+.prototype-shell .review-frame .review-directory-head { display: block; margin: 0; padding: 11px 12px; border-bottom: 1px solid var(--line); }
+.prototype-shell .review-frame .review-directory-head > .between { height: 27px; }
+.prototype-shell .review-frame .review-directory-head h2 { font-size: 15px; margin: 0; }
+.prototype-shell .review-frame .review-directory-head progress { display: block; height: 7px; margin: 5px 0; }
+.prototype-shell .review-frame .review-directory-head .review-tabs { padding: 7px 0; margin: 0; }
+.prototype-shell .review-frame .review-directory-head .review-tabs button { min-height: 25px; line-height: 1.6; }
+.prototype-shell .review-frame .review-directory-head .claim-directory-search { margin: 0; height: 33px; min-height: 33px; }
+.prototype-shell .review-frame .review-directory-head .review-directory-options { margin: 7px 0 0; gap: 6px; }
+.prototype-shell .review-frame .review-directory-head .review-directory-options select { min-height: 29px; height: 29px; padding: 5px 6px; font-size: 11px; }
+.prototype-shell .review-frame .claim-directory-list { margin-inline: 0; }
+.prototype-shell .review-frame .claim-directory .compact-footer { padding: 6px 10px; background: #fcfdff; border-top: 1px solid var(--line); margin: 0; }
+.prototype-shell .review-frame .review-directory-navigation { gap: 5px; }
+.prototype-shell .review-frame .review-directory-navigation .btn { min-height: 28px; height: 28px; padding: 3px 5px; font-size: 12px; }
+.prototype-shell .review-frame .claim-directory .compact-footer small { display: block; margin-top: 3px; font-size: 11px; line-height: 1.4; }
+.prototype-shell .review-frame .document-toolbar,.prototype-shell .approval-workspace .document-toolbar { min-height: 39px; padding: 5px 10px; }
+.prototype-shell .review-frame .document-toolbar,.prototype-shell .approval-workspace .document-toolbar { height: 39px; flex: 0 0 39px; border-bottom-color: var(--line); }
+.prototype-shell .review-frame .document-toolbar .icon-btn,.prototype-shell .approval-workspace .document-toolbar .icon-btn { width: 28px; height: 27px; min-height: 27px; padding: 3px; }
+.prototype-shell .review-frame .document-toolbar .zoom-value { min-height: 27px; line-height: 1.6; padding: 2px 0; }
+.prototype-shell .review-frame .document-footer { background: white; }
+.prototype-shell .approval-workspace .approval-commit { position: static; min-height: 60px; display: flex; justify-content: space-between; }
+.prototype-shell .approval-workspace .approval-commit-status { display: grid; gap: 3px; min-width: 0; }
+.prototype-shell .approval-workspace .approval-commit-status small { font-size: 11px; }
+.prototype-shell .approval-workspace .approval-commit .actions { flex-wrap: nowrap; }
+.prototype-shell .approval-workspace .claim-preparation-summary .between>button { display: none; }
+.prototype-shell .approval-workspace .claim-preparation-summary .between>div h1 { display: none; }
+@media(min-width:1031px) {
+  .prototype-shell .workflow-layout-three .continuous-approval { grid-template-rows: minmax(0,1fr) auto auto; }
+  .prototype-shell .workflow-layout-three .continuous-approval .claim-preparation-summary { grid-area: 2/1/3/4; max-height: 84px; padding: 5px 12px; }
+  .prototype-shell .workflow-layout-three .continuous-approval .claim-preparation-summary .approval-overview { margin: 0; }
+  .prototype-shell .workflow-layout-three .continuous-approval .approval-commit { grid-area: 3/1/4/4; }
+}
+@media(max-width:1030px) {
+  .prototype-shell .plan-settings .settings-columns { grid-template-columns: minmax(0,1fr) minmax(220px,32%); }
+  .prototype-shell .approval-workspace .approval-commit.is-pending { display: flex; }
+}
+@media(max-width:720px) {
+  .prototype-shell .plan-settings .settings-columns { grid-template-columns: minmax(0,1fr); }
+  .prototype-shell .approval-workspace .approval-commit { padding: 6px 10px; flex-wrap: wrap; }
+  .prototype-shell .approval-workspace .approval-commit-status { display: none; }
+  .prototype-shell .approval-workspace .approval-commit .actions { width: 100%; }
+  .prototype-shell .approval-workspace .approval-commit .actions:has(.approval-bulk-action) { flex-wrap: wrap; }
+  .prototype-shell .approval-workspace .approval-commit .btn { min-height: 33px; font-size: 11px; }
+}
+
+/* 报告、待补证及入卷。 */
+.prototype-shell .report-page { max-width: none; padding: 0; margin: 0; width: 100%; height: 100%; }
+.prototype-shell .report-page .prototype-report-content { padding: 20px 26px 0; }
+.prototype-shell .report-page .prototype-report-grid { grid-template-columns:minmax(0,1fr) 342px; gap: 18px; }
+.prototype-shell .report-page .report-action-bar { position: sticky; left: auto; right: auto; bottom: 0; min-height: 60px; }
+.prototype-shell .supplements-page { width: 100%; overflow: auto; min-height: 0; height: 100%; }
+
+.prototype-shell .supplements-page .supplement-overview { padding: 0; }
+
+
+.prototype-shell .supplements-page .supplement-overview { display: block; max-width: none; }
+.prototype-shell .supplements-page .supplement-overview > .heading { margin-bottom: 18px; }
+.prototype-shell .supplements-page .supplement-overview > .library-summary { margin: 0 0 18px; }
+.prototype-shell .supplements-page .supplement-overview > .panel + .panel { margin-top: 14px; }
+.prototype-shell .supplement-empty { min-height: 210px; display: grid; place-items: center; align-content: center; gap: 10px; padding: 33px 38px; line-height: 1.6; }
+.prototype-shell .supplement-empty .btn { margin: 0; }
+.prototype-shell .supplement-empty > .icon { color: #8799b4; }
+.prototype-shell .supplement-empty h3 { font-size: 14px; }
+.prototype-shell .supplement-empty p { font-size: 13px; }
+.prototype-shell .review-frame .claim-directory-row { min-height: 89px; padding: 10px 11px; line-height: 1.45; }
+.prototype-shell .review-frame .claim-directory-row.selected { background: #edf3ff; }
+.prototype-shell .review-frame .directory-badges { gap: 5px; flex-wrap: wrap; }
+.prototype-shell .review-frame .claim-finding-heading { display: grid; grid-template-columns: minmax(0,1fr); justify-content: stretch; gap: 3px; padding: 11px 12px; color: var(--ink); border-bottom: 1px solid var(--line); }
+.prototype-shell .review-frame .claim-finding-heading > .between { width: 100%; gap: 6px; justify-content: space-between; }
+.prototype-shell .review-frame .claim-finding-heading h2 { display: block; margin: 0; line-height: 1.5; white-space: normal; color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
+.prototype-shell .review-frame .claim-finding-heading .status { font-size: 12px; padding: 2px 8px; }
+.prototype-shell .review-frame .fragment-decision { margin-top: auto; }
+.prototype-shell .review-frame .claim-decision-area { margin-inline: -13px; padding: 9px 11px; gap: 7px; }
+.prototype-shell .review-frame .claim-reason-control { gap: 4px; }
+.prototype-shell .review-frame .claim-reason-label { font-size: 11px; line-height: 1.6; }
+.prototype-shell .review-frame .claim-reason-actions select,.prototype-shell .review-frame .claim-reason-actions .btn { min-height: 30px; height: 30px; }
+.prototype-shell .review-frame .claim-primary-actions { gap: 5px; }
+.prototype-shell .review-frame .review-action-row>.btn,.prototype-shell .review-frame .review-action-menu>summary { min-height: 35px; }
+.prototype-shell .workflow-step.current:not(.done) .workflow-step-symbol { color: white; background: var(--brand); }
+.prototype-shell .approval-workspace .claim-directory-heading { padding: 0; display: grid; gap: 5px; margin: 0 0 7px; border: 0; }
+.prototype-shell .approval-workspace .claim-directory-heading progress { height: 7px; margin: 0; }
+.prototype-shell .approval-workspace .claim-directory-heading h2 { font-size: 15px; }
+.prototype-shell .approval-workspace .claim-directory-search { margin: 0 0 11px; min-height: 33px; }
+.prototype-shell .approval-workspace .claim-directory-search input { height: 33px; min-height: 33px; padding: 6px 8px; }
+.prototype-shell .approval-workspace .claim-directory-list { margin-inline: -12px; padding: 0; }
+.prototype-shell .approval-workspace .claim-directory-row { margin: 0; border-radius: 0; border-bottom-color: var(--line); }
+.prototype-shell .approval-workspace .claim-directory-row { min-height: 89px; }
+.prototype-shell .approval-workspace .claim-approval-heading { display: grid; gap: 4px; padding: 12px; color: var(--ink); border-bottom: 1px solid var(--line); }
+.prototype-shell .approval-workspace .claim-approval-heading h2 { font-size: 15px; }
+.prototype-shell .approval-workspace .claim-approval-heading .claim-edit-tools { margin: 3px 0 0; }
+.prototype-shell .approval-workspace .claim-approval-heading .claim-edit-tools .btn { font-size: 12px; min-height: 29px; padding: 4px 8px; }
+.prototype-shell .report-page .report-gate-banner { background: #fff8e5; border-color: #e8d3a2; color: #755000; }
+.prototype-shell .report-page .report-gate-banner.success { background: #e9f5ef; border-color: #c0e0d1; color: #13725b; }
+.prototype-shell .report-page .prototype-report-heading h1 { margin-bottom: 2px; font-size: 23px; line-height: 1.4; }
+.prototype-shell .report-page .report-gate-banner { font-size: 13px; line-height: 1.6; border-radius: 7px; }
+.prototype-shell .report-page .report-metrics { display: flex; margin: 28px 0 18px; }
+.prototype-shell .report-page .export-conditions { padding: 0; }
+.prototype-shell .report-page .export-conditions .panel-head { padding: 12px 17px; }
+.prototype-shell .report-page .gate { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.prototype-shell .report-page .gate:last-child { border-bottom: 0; }
+.prototype-shell .report-page .gate > div { flex: 1; min-width: 0; }
+.prototype-shell .report-page .gate b { display: block; font-weight: 600; }
+.prototype-shell .report-page .gate small { display: block; font-size: 11.5px; }
+.prototype-shell .report-page .gate button { white-space: nowrap; flex: none; }
+.prototype-shell .report-page .report-document-status { padding: 0; }
+.prototype-shell .report-page .report-document-row { padding: 12px 16px; margin: 0; border: 0; border-bottom: 1px solid var(--line); }
+.prototype-shell .report-page .report-document-row:last-child { border-bottom: 0; }
+.prototype-shell .report-page .report-document-info { gap: 3px; }
+.prototype-shell .report-finding { padding: 12px 16px; align-items: center; }
+.prototype-shell .report-findings-list { border-top: 0; }
+.prototype-shell .report-finding-meta { gap: 5px; }
+.prototype-shell .report-finding-meta .status { font-size: 12px; }
+body:has(.prototype-shell) .batch-intake-modal.modal { width: min(840px,calc(100vw - 28px)); }
+body:has(.prototype-shell) .batch-intake-modal .case-form { margin: 0; gap: 0; }
+body:has(.prototype-shell) .batch-intake-modal .case-form-scroll { padding: 16px 18px; }
+body:has(.prototype-shell) .batch-intake-modal .case-form-fields { gap: 14px; }
+body:has(.prototype-shell) .batch-intake-modal .batch-drop { position: relative; border: 1px dashed #b1c3de; background: #f7faff; padding: 15px; min-height: 97px; }
+body:has(.prototype-shell) .batch-intake-modal .batch-drop-picker { padding: 0; gap: 4px; min-height: 0; line-height: 1.6; font-weight: 400; color: var(--ink); }
+body:has(.prototype-shell) .batch-intake-modal .batch-drop-picker small { font-size: 12px; line-height: 1.6; }
+body:has(.prototype-shell) .batch-intake-modal .batch-folder-picker { position: absolute; right: 8px; bottom: 6px; padding: 3px 6px; font-size: 11px; }
+body:has(.prototype-shell) .batch-intake-modal .intake-summary { margin: 0; padding: 0; min-height: 35px; }
+body:has(.prototype-shell) .batch-intake-modal .intake-summary .btn { min-height: 35px; padding: 6px 10px; line-height: 1.6; }
+body:has(.prototype-shell) .batch-intake-modal .batch-intake-table { border: 0; border-radius: 0; }
+body:has(.prototype-shell) .batch-intake-modal .batch-intake-columns { padding: 10px 12px; grid-template-columns: minmax(0, 2fr) minmax(0, 2.7fr) 72px; border-bottom: 1px solid var(--line); background: #f6f8fb; }
+body:has(.prototype-shell) .batch-intake-modal .batch-intake-empty { padding: 6px 9px; margin: 0; border: 0; border-radius: 0; line-height: 1.6; }
+body:has(.prototype-shell) .batch-intake-modal .intake-description { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+body:has(.prototype-shell) .batch-intake-modal .intake-description:has(.intake-case-context[open]) { display: grid; }
+body:has(.prototype-shell) .batch-intake-modal .intake-case-context { background: transparent; border-color: transparent; }
+body:has(.prototype-shell) .batch-intake-modal .intake-case-context>summary { padding: 0; white-space: nowrap; font-size: 12px; gap: 4px; }
+body:has(.prototype-shell) .batch-intake-modal .dialog-actions { margin: 0; padding: 13px 18px; background: #f8fafd; border-top: 1px solid var(--line); }
+@media(max-width:850px) {
+  .prototype-shell .report-page .prototype-report-grid { grid-template-columns:minmax(0,1fr); }
+  .prototype-shell .report-page .prototype-report-content { padding: 14px 12px 0; }
+}
+.prototype-shell .material-page .prototype-material-directory .material-tools {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+}
+.prototype-shell .material-page .prototype-material-directory .material-tools .search-box { width: 100%; margin: 0; }
+.prototype-shell .material-page .prototype-material-directory .material-tools>select { max-width: 110px; }
+.prototype-shell .material-page .prototype-material-directory .material-tools .actions { grid-column: 1 / -1; padding: 0; }
+.prototype-shell .material-page .prototype-material-directory .material-batch { grid-column: 1 / -1; }
+.prototype-shell .material-page .prototype-material-directory .prototype-material-row td { padding: 8px; }
+.prototype-shell .material-page .prototype-material-directory .prototype-material-row .file-meta { margin-top: 2px; }
+.prototype-shell .material-page .material-original .original-scroll { padding: 16px; }
+.prototype-shell .material-page .prototype-material-directory .material-file { padding: 0; }
+
+/* 智能核验与其持久化回执使用相同的原型页面布局。 */
+.prototype-shell .saved-verification-page { width: 100%; height: 100%; overflow: auto; padding-bottom: 76px; }
+.prototype-shell .saved-verification-page .saved-verification-columns { align-items: start; }
+.prototype-shell .saved-verification-summary { padding: 15px 18px; }
+.prototype-shell .saved-verification-summary .prototype-native-progress { margin: 14px 0 0; accent-color: #13725b; }
+.prototype-shell .saved-verification-summary progress[value="100"]::-webkit-progress-value { background: #13725b; }
+.prototype-shell .saved-verification-summary progress[value="100"]::-moz-progress-bar { background: #13725b; }
+.prototype-shell .saved-verification-summary .checkpoint-label { margin-top: 8px; }
+.prototype-shell .saved-verification-summary h2 { font-size: 18px; }
+.prototype-shell .verification-percentage { font-size: 25px; color: #1f4aa8; }
+.prototype-shell .saved-verification-page .run-step{ padding: 12px 18px; grid-template-columns: 34px minmax(0,1fr) auto; }
+.prototype-shell .saved-verification-page .run-step b{ font-size: 13px; }
+.prototype-shell .saved-verification-page .flow-footer{ min-height: 60px; padding: 10px 22px; }
+.prototype-shell .saved-verification-page .flow-footer>div{ display: grid; gap: 3px; }
+.prototype-shell .saved-verification-page .flow-footer small{ font-size: 11px; }
+.prototype-shell .law-workflow .harness-main:not(.preparing) { overflow: auto; padding: 20px 26px 76px; }
+
+
+
+
+
+
+
+
+
+
+
+@media(max-width:850px) {
+  .prototype-shell .saved-verification-page .saved-verification-columns { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .prototype-shell .law-workflow .harness-main:not(.preparing) { padding: 14px 12px 90px; }
+  
+}
+.prototype-shell .report-page .report-action-bar .top-actions { display: flex; justify-content: flex-end; flex-wrap: nowrap; width: auto; }
+.prototype-shell .report-page .report-action-bar .top-actions select { width: auto; max-width: min(230px,24vw); }
+.prototype-shell .report-page .report-action-bar { box-shadow: 0 -3px 8px #2538560a; }
+.prototype-shell .plan-settings .settings-body { scrollbar-gutter: auto; }
+body:has(.prototype-shell) .batch-intake-modal.modal>.case-form:last-child { margin: 0; }
+body:has(.prototype-shell) .batch-intake-modal .batch-drop-picker { border: 0; background: transparent; box-shadow: none; }
+body:has(.prototype-shell) .batch-intake-modal .batch-drop-picker:hover { background: transparent; }
+@media(max-width:720px) {
+  .prototype-shell .report-page .report-action-bar .top-actions { flex-wrap: wrap; width: 100%; }
+  .prototype-shell .report-page .report-action-bar .top-actions select { max-width: 100%; flex: 1; }
+}
+.prototype-shell .claim-preparation-layout.approval-workspace { height: 100%; min-height: 0; }
+.prototype-shell .claim-preparation-layout .claim-preparation-document,
+.prototype-shell .claim-preparation-layout .claim-preparation-inspector,
+.prototype-shell .claim-preparation-layout .prep-claim-directory { min-height: 0; }
+.prototype-shell .claim-preparation-layout .claim-preparation-detail { flex: 1 1 0; min-height: 0; }
+.prototype-shell .claim-preparation-layout .approval-footer { flex: none; }
+.prototype-shell .claim-preparation-layout .approval-navigation { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+.prototype-shell .claim-preparation-layout .approval-commit { flex: none; }
+@media(min-width:1031px) {
+  .prototype-shell .workflow-layout-three .continuous-approval .claim-preparation-summary:not(:has(.claim-scope-details,.workflow-risk-banner,.approval-overview button)) { display: none; }
+}
+
+/* 窄窗口沿用实际组件的目录、正文、详情状态，切换到原型的单栏工作区。 */
+@media(max-width:850px) {
+  .prototype-shell .law-workflow .review-frame {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .prototype-shell .law-workflow .review-frame .review-top {
+    order: -1;
+    display: block;
+    flex: none;
+    min-height: 0;
+    height: auto;
+    padding: 6px 8px;
+    background: var(--canvas);
+    border-bottom: 1px solid var(--line);
+  }
+  .prototype-shell .law-workflow .review-top .workflow-review-title,
+  .prototype-shell .law-workflow .review-top .top-actions { display: none; }
+  .prototype-shell .law-workflow .review-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 4px;
+    width: 100%;
+  }
+  .prototype-shell .review-mobile-tabs button {
+    min-height: 34px;
+    padding: 5px 3px;
+    color: var(--muted);
+    font-size: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+  }
+  .prototype-shell .review-mobile-tabs button[aria-pressed=true] {
+    background: white;
+    color: var(--brand);
+    border-color: var(--border);
+  }
+  .prototype-shell .law-workflow .review-frame>.sidebar-holder,
+  .prototype-shell .law-workflow .review-frame>.document-pane,
+  .prototype-shell .law-workflow .review-frame>.review-inspector {
+    display: none;
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+    border: 0;
+  }
+  .prototype-shell .law-workflow .review-frame>.sidebar-holder.mobile-open {
+    display: flex;
+    position: static;
+    z-index: auto;
+    overflow: hidden;
+  }
+  .prototype-shell .law-workflow .review-frame>.sidebar-holder.mobile-open>.claim-directory { width: 100%; height: 100%; }
+  .prototype-shell .law-workflow .review-frame.mobile-doc:not(:has(.sidebar-holder.mobile-open))>.document-pane,
+  .prototype-shell .law-workflow .review-frame.mobile-review:not(:has(.sidebar-holder.mobile-open))>.review-inspector { display: flex; }
+  .prototype-shell .law-workflow .review-frame>.drawer-backdrop { display: none; }
+  .prototype-shell .law-workflow .review-frame .inspector-heading .mobile-only,.prototype-shell .law-workflow .review-frame .mobile-review-link { display: none!important; }
+  .prototype-shell .law-workflow .review-frame .workflow-source-drawer { width: 100%; max-width: 100%; }
+  .prototype-shell .claim-preparation-layout.approval-workspace {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    padding-bottom: 0;
+    overflow: hidden;
+  }
+  .prototype-shell .approval-workspace .prep-claim-directory,
+  .prototype-shell .approval-workspace .claim-preparation-document,
+  .prototype-shell .approval-workspace .claim-preparation-inspector,
+  .prototype-shell .approval-workspace .claim-preparation-summary {
+    display: none;
+    min-height: 0;
+    width: 100%;
+    flex: 1 1 0;
+    overflow: hidden;
+  }
+  .prototype-shell .approval-workspace.prep-mobile-claims .prep-claim-directory {
+    position: static!important;
+    width: 100%!important;
+    box-shadow: none!important;
+    display: flex;
+  }
+  .prototype-shell .approval-workspace.prep-mobile-doc .claim-preparation-document,
+  .prototype-shell .approval-workspace.prep-mobile-detail .claim-preparation-inspector { display: flex; }
+  .prototype-shell .approval-workspace.prep-mobile-scope .claim-preparation-summary { display: block; overflow: auto; }
+  .prototype-shell .approval-workspace .prep-mobile-navigation {
+    display: flex;
+    position: static;
+    order: -1;
+    flex: none;
+    padding: 6px 8px;
+    gap: 4px;
+    background: var(--canvas);
+  }
+  .prototype-shell .approval-workspace .prep-mobile-navigation button { display: grid; flex: 1; min-height: 33px; }
+  .prototype-shell .approval-workspace .prep-mobile-navigation button[aria-pressed=true] {
+    background: white;
+    border: 1px solid var(--border);
+    color: var(--brand);
+  }
+  .prototype-shell .approval-workspace .approval-commit { order: 9; flex: none; }
+  .prototype-shell .approval-workspace .approval-commit .actions { flex: 1; justify-content: flex-end; }
+  .prototype-shell .approval-workspace .approval-commit .btn { min-width: 0; }
+}
+.prototype-shell .harness-screen { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--paper); }
+.prototype-shell .harness-main { flex: 1 1 0; min-height: 0; overflow: auto; }
+.prototype-shell .law-workflow .harness-main:not(.preparing) { padding: 0; overflow: auto; }
+.prototype-shell .live-verification-page { width: 100%; padding-bottom: 76px; }
+.prototype-shell .live-verification-page .run-step { padding: 12px 18px; }
+.prototype-shell .live-verification-page .event-log { max-height: 360px; overflow: auto; }
+.prototype-shell .live-verification-page progress { margin-top: 10px; }
+.prototype-shell .live-verification-page .flow-footer { min-height: 60px; }

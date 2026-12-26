@@ -5,14 +5,17 @@ export const preparationGroups=[
   {id:'save',title:'准备产物保存',stages:['prepared']},
 ];
 
-export function preparationProgressGroups(snapshot,{stopped=false,finished=false,reused=false,indexOnly=false}={}){
+export function preparationProgressGroups(snapshot,{stopped=false,failed=false,finished=false,reused=false,indexOnly=false}={}){
   const groups=indexOnly?preparationGroups.filter(group=>!['document','association'].includes(group.id)):preparationGroups;
   const current=snapshot?.phase?.stage;
   const events=new Map((snapshot?.phases||[snapshot?.phase].filter(Boolean)).map(row=>[row.stage,row]));
   if(snapshot?.phase)events.set(current,snapshot.phase);
   const currentGroup=groups.findIndex(group=>group.stages.includes(current));
+  const activeState=failed?'failed':stopped?'stopped':'active';
   return groups.map((group,index)=>{
-    const ended=finished||reused||currentGroup>index;
+    const last=events.get(group.stages.at(-1));
+    const completedBeforeFailure=failed&&currentGroup===index&&current===group.stages.at(-1)&&last?.total>0&&last.done===last.total;
+    const ended=finished||reused||currentGroup>index||completedBeforeFailure;
     const currentStep=group.stages.indexOf(current);
     const steps=group.stages.map((stage,position)=>{
       const row=events.get(stage);
@@ -20,13 +23,13 @@ export function preparationProgressGroups(snapshot,{stopped=false,finished=false
       let state='waiting';
       if(reused)state='reused';
       else if(row?.total>0&&row.done===row.total)state='done';
-      else if(active)state=stopped?'stopped':'active';
+      else if(active)state=activeState;
       else if(row)state=row.total>0?'partial':'done';
       else if(ended||(currentGroup===index&&position<currentStep))state='skipped';
       return {stage,row,state};
     });
     const state=reused?'reused':ended?(steps.some(step=>step.state==='partial')?'partial':steps.every(step=>step.state==='skipped')?'skipped':'done'):
-      currentGroup===index?(stopped?'stopped':'active'):'waiting';
+      currentGroup===index?activeState:'waiting';
     return {...group,state,steps};
   });
 }

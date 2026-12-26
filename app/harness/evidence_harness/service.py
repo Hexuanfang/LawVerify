@@ -14,7 +14,7 @@ from evidence_harness.legal.legal_mcp import LegalMCP
 from evidence_harness.api.progress import MEDIA_TYPE, MODEL_OUTPUT_HEADER, ProgressStream, wants_stream
 from evidence_harness.verification.review_services import ReviewServices
 from evidence_harness.core.service_contracts import bounded_int, fields, load_authority
-from evidence_harness.runtime.skill_runtime import preload_skills
+from evidence_harness.runtime.skill_runtime import preload_skills, preload_foundations
 from evidence_harness.verification.batch import verify_batch
 from evidence_harness.verification.unified import verify_document
 from .verify import Verification
@@ -75,22 +75,32 @@ async def read_body(request, length):
 
 
 def create_app(verifier, authority, token, max_concurrent_requests=4, *,
-               review_profile=None, legal_sources=None, case_legal_results=None):
+               review_profile=None, legal_sources=None, case_legal_results=None, skill_observer=None,
+               request_scope=None, desktop=False):
     try:
-        from fastapi import FastAPI, Request
-        from fastapi.concurrency import run_in_threadpool
-        from fastapi.responses import Response, StreamingResponse
+        from starlette.concurrency import run_in_threadpool
+        from starlette.requests import Request
+        from starlette.responses import Response, StreamingResponse
+        if desktop:
+            from starlette.applications import Starlette
+        else:
+            from fastapi import FastAPI
     except ModuleNotFoundError as exc:
         raise HarnessError("SERVICE_DEPENDENCIES_REQUIRED") from exc
-    from evidence_harness.api.swagger import DOCS_DESCRIPTION, load_examples, operation_docs, register_swagger
 
     require(len(token) >= 24, "INVALID_SERVICE_TOKEN")
     preload_skills()
+    preload_foundations()
     review = ReviewServices(authority, verifier.settings.catalog, review_profile, legal_sources, case_legal_results)
     authorization = "Bearer " + token
     verifications = BoundedSemaphore(max_concurrent_requests)
-    app = FastAPI(title="律师文书核验 Harness API", description=DOCS_DESCRIPTION, version="2.0",
-                  docs_url=None, redoc_url=None, redirect_slashes=False)
+    if desktop:
+        app = Starlette()
+        app.router.redirect_slashes = False
+    else:
+        from evidence_harness.api.swagger import DOCS_DESCRIPTION, load_examples, operation_docs, register_swagger
+        app = FastAPI(title="律师文书核验 Harness API", description=DOCS_DESCRIPTION, version="2.0",
+                      docs_url=None, redoc_url=None, redirect_slashes=False)
 
     class EarlyReply(Response):
         async def __call__(self, scope, receive, send):
@@ -134,7 +144,12 @@ def create_app(verifier, authority, token, max_concurrent_requests=4, *,
     def verify_sync(data, progress):
         try:
             verify = verify_batch if isinstance(data, dict) and "items" in data else verify_document
-            return reply(200, verify(verifier, authority, review, data, progress=progress), {"Vary": "Accept"})
+            from .runtime.skill_runtime import observe_skills
+            observer = skill_observer(data) if skill_observer else None
+            from contextlib import nullcontext
+            with request_scope(data) if request_scope else nullcontext():
+                result = observe_skills(observer, verify, verifier, authority, review, data, progress=progress)
+            return reply(200, result, {"Vary": "Accept"})
         except HarnessError as error:
             return report_error(error)
         except Exception:
@@ -151,6 +166,8 @@ def create_app(verifier, authority, token, max_concurrent_requests=4, *,
     async def health(request: Request):
         if path_from_request(request) != "/healthz":
             return reply(404, {"error": "NOT_FOUND"})
+        if request.method != "GET":
+            return await missing_route(request, None)
         return reply(200, {"status": "ok"})
 
     async def verify(request: Request):
@@ -187,6 +204,11 @@ def create_app(verifier, authority, token, max_concurrent_requests=4, *,
 
     app.add_exception_handler(404, missing_route)
     app.add_exception_handler(405, missing_route)
+    if desktop:
+        # 桌面子进程仅服务本轮核验，共用同一请求处理、鉴权、并发和进度协议。
+        app.add_route("/healthz", health, methods=["GET"])
+        app.add_route(VERIFY_PATH, verify, methods=["POST"])
+        return app
     examples = load_examples()
     app.add_api_route("/healthz", health, methods=["GET"], **operation_docs(examples["/healthz"]))
     app.add_api_route(VERIFY_PATH, verify, methods=["POST"], **operation_docs(examples[VERIFY_PATH]))

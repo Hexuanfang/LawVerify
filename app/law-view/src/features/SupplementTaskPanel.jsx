@@ -1,3 +1,4 @@
+import { reviewDisplayMessage } from '../lib/harness.js';
 import { useState } from 'react';
 import { Button, Icon } from '../components/ui.jsx';
 import { supplementTaskState, supplementStates } from '../lib/supplement-tasks.js';
@@ -7,12 +8,16 @@ import { nativeImportPickerAvailable, pickImportFiles } from '../lib/native.js';
 const materialAccept='.pdf,.doc,.docx,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff,.xlsx,.xls';
 
 export function SupplementTaskPanel({record,item,claim,task,onCancel,onCommit,onContinue,busy}){
-  const [requirement,setRequirement]=useState(task?.requirement||claim?.reason||item.reason||'');
+  const [requirement,setRequirement]=useState(task?.requirement||(claim?.status==='MISSING_EVIDENCE'?'补充能证明该主张的原始凭证':reviewDisplayMessage(claim?.reason||item.reason||'')));
   const [selected,setSelected]=useState([]),[files,setFiles]=useState([]),[saving,setSaving]=useState(false),[error,setError]=useState(''),[relinkClaimId,setRelinkClaimId]=useState('');
   const [picking,setPicking]=useState(false);
   const attached=task?.attachments||[];
   const locked=busy||saving||picking;
-  function addFiles(list){setFiles(current=>[...current,...Array.from(list).filter(file=>file.size&&!current.some(row=>row.name===file.name&&row.size===file.size&&row.lastModified===file.lastModified))]);}
+  function addFiles(list){
+    // 选择器在 change 事件结束前重置，先保存文件引用，再交给 React 更新状态。
+    const selectedFiles=Array.from(list);
+    setFiles(current=>[...current,...selectedFiles.filter(file=>file.size&&!current.some(row=>row.name===file.name&&row.size===file.size&&row.lastModified===file.lastModified))]);
+  }
   async function chooseLocalFiles(event){
     if(!nativeImportPickerAvailable())return;
     event.preventDefault();

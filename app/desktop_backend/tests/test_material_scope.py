@@ -10,7 +10,7 @@ from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
 from desktop_backend import preparation
-from desktop_backend.review import ReviewProgress, page_filters, review_inputs
+from desktop_backend.review import ReviewProgress, page_filters, review_inputs, stage_review
 from desktop_backend.workspace import Workspace
 from retrieval.doclingrag.build import build_index
 from retrieval.doclingrag.evidence_v2 import Cell, Record
@@ -32,6 +32,45 @@ def docx(lines, comment=b""):
 
 
 class ScopeTests(unittest.TestCase):
+    def test_word_table_formatted_runs_are_indexed_once_per_cell(self):
+        from docx import Document
+        from document_review.desktop_parse import parse_material
+
+        source = self.root / "input-1.docx"
+        document = Document()
+        document.add_heading("银行流水", level=1)
+        table = document.add_table(rows=2, cols=1)
+        table.cell(0, 0).text = "交易明细"
+        paragraph = table.cell(1, 0).paragraphs[0]
+        paragraph.add_run("支付编号")
+        paragraph.add_run("TX-8201").bold = True
+        paragraph.add_run("的货款人民币8201元。")
+        document.add_paragraph("TX-8201")
+        document.save(source)
+        result = parse_material(source, sha256(source.read_bytes()).hexdigest(), cloud=False)
+        self.assertEqual([row["text"] for row in result["segments"]],
+                         ["银行流水", "交易明细", paragraph.text, "TX-8201"])
+        self.assertIn("表内第 2 行", result["segments"][2]["label"])
+
+    def test_plain_word_index_uses_verified_original_and_preserves_citation(self):
+        from document_review.desktop import desktop_sources
+
+        source = self.root / "materials" / "流水.docx"
+        source.parent.mkdir()
+        text = "甲公司于2025年7月1日支付编号TX-7101的货款人民币7301元。"
+        source.write_bytes(docx([text]))
+        entry = {"path": source.name, "sha256": sha256(source.read_bytes()).hexdigest()}
+        manifest = {"documents": [entry]}
+        rows = desktop_sources(self.root, manifest, {}, False)
+        self.assertEqual(rows[source.name], [(Evidence(source.name, "#/texts/0", (), text), Record("document", ""))])
+        self.assertFalse(desktop_sources(self.root, manifest, {source.name: []}, False))
+        source.write_bytes(docx(["替换后的内容"]))
+        with self.assertRaises(ValueError):
+            desktop_sources(self.root, manifest, {}, False)
+        source.write_bytes(docx(["民事起诉状", text]))
+        entry["sha256"] = sha256(source.read_bytes()).hexdigest()
+        self.assertFalse(desktop_sources(self.root, manifest, {}, False))
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         staging = self.root / "staging"
@@ -187,6 +226,25 @@ class ScopeTests(unittest.TestCase):
                                 before.execute("SELECT index_generation FROM index_scope").fetchone()[0])
             self.assertEqual(before.execute("SELECT count(*) FROM evidence").fetchone()[0], 3)
 
+    def test_parallel_staging_preserves_duplicate_names_and_propagates_blob_errors(self):
+        for i in range(6):
+            self.material(f"receipt-{i}", "回单.docx", docx([f"交易编号{i}"]))
+        self.save()
+        review = {"documentId": None, "hash": None}
+        stage = self.root / "stage"
+        stage.mkdir()
+        manifest, _ = stage_review(self.workspace, stage, "case", self.revision, review, Event())
+        self.assertEqual(len(manifest["documents"]), 6)
+        for source in manifest["documents"]:
+            data = (stage / "materials" / source["path"]).read_bytes()
+            self.assertEqual(sha256(data).hexdigest(), source["sha256"])
+        broken = self.root / "broken"
+        broken.mkdir()
+        with patch.object(self.workspace, "blob", side_effect=ValueError("invalid blob content")):
+            with self.assertRaisesRegex(ValueError, "invalid blob content"):
+                stage_review(self.workspace, broken, "case", self.revision, review, Event())
+        self.assertFalse((broken / "manifest.json").exists())
+
     def test_preparation_updates_existing_case_without_reparsing(self):
         from document_review.desktop import prepare_document, prepare_index
         from retrieval.doclingrag.http_search import search_document_index
@@ -225,7 +283,8 @@ class ScopeTests(unittest.TestCase):
             self.snapshot["documents"] = [{"id": "draft", "file": draft, "items": []}]
             self.save()
 
-            with patch("retrieval.doclingrag.parsing.engine.make_converter", side_effect=AssertionError("unexpected reparse")):
+            with (patch("retrieval.doclingrag.parsing.engine.make_converter", side_effect=AssertionError("unexpected reparse")),
+                  patch("retrieval.doclingrag.parsing.engine.make_word_converter", side_effect=AssertionError("unexpected reparse"))):
                 clean = preparation.prepare(self.workspace, request(draft), job())
                 self.assertEqual(clean["index"]["files"], 1)
                 self.assertEqual(clean["indexGeneration"], old["indexGeneration"])

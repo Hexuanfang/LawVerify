@@ -6,7 +6,9 @@ import shutil
 import sqlite3
 import sys
 import tomllib
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, ExitStack
+from threading import Event
 from functools import lru_cache
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -25,18 +27,29 @@ def file_hash(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-@lru_cache(maxsize=3)
-def recipe(kind):
+@lru_cache(maxsize=5)
+def recipe(kind, include_ocr=True):
     # 随包代码和模型在进程生命周期内固定；软件升级后重新计算版本。
     folders = ((ROOT / "retrieval" / "doclingrag", ROOT / "parsing" / "adapter")
                if kind in {"index", "raw"} else (ROOT / "document_review",))
     files = [path for folder in folders for path in folder.rglob("*")
              if path.suffix in {".py", ".pyc"} and path.is_file()
-             and not {"tests", "__pycache__"}.intersection(path.parts)]
+             and not {"tests", "__pycache__"}.intersection(path.relative_to(folder).parts)]
+    if kind not in {"index", "raw"}:
+        # document_review 的兼容入口委托 F2/F3 执行。规则升级须使旧拆解失效，材料索引可复用。
+        skills = ROOT / "harness" / "evidence_harness" / "skills"
+        for skill in ("harness-document-coverage", "harness-claim-normalization"):
+            scripts = skills / skill / "scripts"
+            files.extend(path for path in scripts.glob("*") if path.is_file() and path.suffix in {".py", ".pyc"})
     if kind in {"index", "raw"}:
-        files.extend((ROOT / "parsing" / "adapter").glob("*VERSION.json"))
+        adapter = ROOT / "parsing" / "adapter"
+        if not include_ocr:
+            # 纯 Word 原件走原生段落或 Word 转换器，均不调用视觉识别。
+            files = [path for path in files if path.parent != adapter or path.stem != "document_ocr"]
+        files.extend(adapter.glob("*VERSION.json"))
     if kind == "index":
         entries = [ROOT / "document_review" / "desktop.py", ROOT / "document_review" / "association.py",
+                   ROOT / "document_review" / "indexing.py",
                    ROOT / "document_review" / "docx.py", ROOT / "desktop_backend" / "material_scope.py",
                    ROOT / "desktop_backend" / "review.py", Path(__file__)]
         files.extend(path if path.is_file() else path.with_suffix(".pyc") for path in entries)
@@ -83,6 +96,52 @@ def policy_identity(case_id, revision, review):
     return {"mode": "local"}
 
 
+def saved_source_key(workspace, case_id, snapshot, document, source_key, legacy_key):
+    """旧版把构建代码摘要混入方案身份。实际案卷输入相同才延续原批准身份。"""
+    from document_review.upstream import CASE_FIELDS
+
+    context = document.get("reviewContext") or {}
+    prior_key = context.get("sourceKey")
+    if context.get("confirmed") is not True or not is_digest(prior_key) or prior_key == source_key:
+        return source_key
+    if is_digest(context.get("sourceInputsKey")):
+        return prior_key if context["sourceInputsKey"] == source_key else source_key
+    if prior_key == legacy_key:
+        return prior_key
+
+    def case_inputs(value):
+        return {"case": {key: value.get(key) for key in CASE_FIELDS}, "materials": value["materials"],
+                "documents": [{"id": row["id"], "file": row.get("workingFile") or row.get("file"),
+                               "documentType": row.get("documentType")} for row in value["documents"]]}
+
+    folder = directory(workspace.root / "cases" / case_id)
+    original = None
+    for version in reversed(workspace.versions(folder)):
+        previous = workspace.read_version(folder, version)["snapshot"]
+        row = next((item for item in previous["documents"] if item["id"] == document["id"]), None)
+        selection = (row or {}).get("reviewContext") or {}
+        if selection.get("confirmed") is not True or selection.get("sourceKey") != prior_key:
+            break
+        original = previous
+    return prior_key if original is not None and case_inputs(original) == case_inputs(snapshot) else source_key
+
+
+def needs_ocr_recipe(manifest):
+    # 混合案卷、未知格式及旧版投影沿用完整依赖校验。
+    return any(Path(row["path"]).suffix.lower() != ".docx" for row in manifest["documents"])
+
+
+def ocr_refunds(workspace, case_id, manifest, review):
+    from .review import VISUAL_FORMATS
+    from .task_cost import refunded_ocr_requests
+
+    if (review.get("allowOnline") is not True or os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") != "1"
+            or not os.environ.get("LAWVERIFY_CLOUD_TOKEN")
+            or not any(Path(row["path"]).suffix.lower() in VISUAL_FORMATS for row in manifest["documents"])):
+        return set()
+    return refunded_ocr_requests(directory(workspace.root / "cases" / case_id) / "task-audit-v1.sqlite")
+
+
 def inputs(workspace, request, cancelled):
     from .review import page_filters, review_inputs
     from document_review.upstream import CASE_FIELDS, context_input
@@ -90,7 +149,20 @@ def inputs(workspace, request, cancelled):
     case_id, revision, review = request["caseId"], request["revision"], request["review"]
     manifest, projected, omitted, restrictions = review_inputs(workspace, case_id, revision, review, cancelled)
     filters = page_filters(manifest, restrictions)
-    index_key = digest({"recipe": recipe("index"), "materials": manifest["documents"], "projections": projected, "excludedPages": filters})
+    index_inputs = {"materials": manifest["documents"], "projections": projected, "excludedPages": filters}
+    include_ocr = needs_ocr_recipe(manifest)
+    # 两份独立模型各约 120 MB，冷启动时并行校验。缓存键仍包含全部文件内容摘要。
+    if review.get("documentId") and recipe.cache_info().currsize == 0:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="review-recipe") as pool:
+            index_recipe = pool.submit(recipe, "index", include_ocr)
+            recipe("document")
+            index_recipe.result()
+    index_identity = {"recipe": recipe("index", include_ocr), **index_inputs}
+    refunds = ocr_refunds(workspace, case_id, manifest, review)
+    if refunds:
+        # 账务变化只影响准备缓存，不改变已确认的程序来源。
+        index_identity["ocrRefunds"] = sorted(refunds)
+    index_key = digest(index_identity)
     policy = policy_identity(case_id, revision, review)
     upstream = None
     if review.get("documentId"):
@@ -100,10 +172,12 @@ def inputs(workspace, request, cancelled):
             snapshot = workspace.latest(case_id)["snapshot"]
             document = next(row for row in snapshot["documents"] if row["id"] == review["documentId"])
             sources = source_rows(workspace, snapshot, manifest, restrictions, document["id"], review["hash"])
-            source_key = digest({"document": review["hash"], "index": index_key,
-                                 "procedureSources": sources,
-                                 "case": {key: snapshot.get(key) for key in CASE_FIELDS},
-                                 "document_type": document.get("documentType")})
+            source_inputs = {"document": review["hash"], "procedureSources": sources,
+                             "case": {key: snapshot.get(key) for key in CASE_FIELDS}, "document_type": document.get("documentType")}
+            source_inputs_key = digest({**source_inputs, "index": digest(index_inputs)})
+            source_key = saved_source_key(workspace, case_id, snapshot, document,
+                                          source_inputs_key,
+                                          digest({**source_inputs, "index": index_key}))
         page_by_id = {row["materialId"]: set(row["pages"]) for row in restrictions if row["pages"] and not row["excluded"]}
         if page_by_id:
             snapshot = {**snapshot, "materials": [
@@ -112,6 +186,7 @@ def inputs(workspace, request, cancelled):
                     and (region.get("locator") or {}).get("page")]}
                 if row.get("id") in page_by_id else row for row in snapshot["materials"]]}
         upstream = context_input(snapshot, document, manifest, source_key, review["stage"])
+        upstream["sourceInputsKey"] = source_inputs_key
         if document.get("claimEdits"):
             from document_review.claim_edits import validate_ledger
             validate_ledger(document["claimEdits"])
@@ -136,7 +211,9 @@ def inputs(workspace, request, cancelled):
         confirmed_stage = upstream["confirmed"].get("stage")
         if confirmed_stage is not None and confirmed_stage != review["stage"]:
             raise RequestError("本轮程序阶段与已确认信息不一致，请重新确认。")
-    document_key = digest({"index": index_key, "recipe": recipe("document"), "document": review.get("documentId"), "hash": review.get("hash"),
+    from document_review.task_flow import compatibility
+    execution = {"execution": "compatibility"} if compatibility() else {}
+    document_key = digest({**execution, "index": index_key, "recipe": recipe("document"), "document": review.get("documentId"), "hash": review.get("hash"),
                            "stage": review["stage"], "policy": policy, "upstream": upstream,
                            "association_material_restrictions": restrictions}) if review.get("documentId") else None
     return manifest, projected, omitted, index_key, document_key, policy, restrictions, upstream
@@ -189,7 +266,7 @@ def ordinary_key(index_key, review, policy, upstream):
 
     if policy["mode"] == "external" or not upstream:
         return None
-    online = (policy["mode"] == "online" and not upstream.get("modelDisabled", False)
+    online = (policy["mode"] == "online" and bool(upstream.get("confirmed")) and not upstream.get("modelDisabled", False)
               and upstream.get("confirmed", {}).get("modelTransfer", True) is True)
     return digest({"index": index_key, "document": review["documentId"], "hash": review["hash"],
                    "recipe": recipe("document"), "scope": scope_mode(upstream),
@@ -224,9 +301,9 @@ def claim_reuse_key(case_id, review, policy, upstream, generation):
     online = policy["mode"] == "online" and not upstream.get("modelDisabled") and upstream.get("confirmed", {}).get("modelTransfer", True) is True
     marker = {"mode": "local"}
     if online:
-        from .gateway import gateway_token
+        from .gateway import authorization_identity, gateway_token
         marker = {"mode": "online", "model": policy["model"], "gateway": policy["gateway"],
-                  "authorization": sha256(gateway_token().encode("utf-8")).hexdigest()}
+                  "authorization": authorization_identity(gateway_token())}
     return digest({"case": case_id, "document": review["documentId"], "index_generation": generation,
                    "recipe": recipe("document"), "marker": marker})
 
@@ -270,6 +347,7 @@ def reusable_sources(workspace, case_id, manifest, projected, filters):
               for row in manifest["documents"] if row["path"] not in projected}
     if not needed:
         return {}
+    raw_recipe = recipe("raw", needs_ocr_recipe(manifest))
     try:
         root = directory(workspace.root / "cases" / case_id / "prepared" / "indexes")
     except (OSError, ValueError):
@@ -282,7 +360,7 @@ def reusable_sources(workspace, case_id, manifest, projected, filters):
         if not previous:
             continue
         meta = previous[1]
-        if meta.get("rawRecipe") not in (None, recipe("raw")):
+        if meta.get("rawRecipe") not in (None, raw_recipe):
             continue
         # 旧版已发布索引没有排除页记录，结构化原始行仍可按材料版本复用。
         prior_filters = meta.get("excludedPages", {})
@@ -413,12 +491,77 @@ def bind_document(source, work, scope, review):
         write_json(plan_path, plan)
 
 
+def material_inventory(snapshot, index, manifest, restrictions, cancelled):
+    """仅材料案卷的准备成果。原文线索只供定位，待律师确认后才能进入核验。"""
+    from retrieval.doclingrag.index import open_index
+    from retrieval.doclingrag.provenance import index_scope
+    from harness.evidence_harness.core.payment_records import payment_records
+
+    sources = {row["document_id"]: row for row in manifest["documents"]}
+    excluded = {row["materialId"] for row in restrictions if row["excluded"]}
+    items = []
+    with open_index(index[0] / "index.sqlite") as db:
+        db.execute("BEGIN")
+        scope = index_scope(db)
+        if (not scope or scope["case_id"] != manifest["case_id"]
+                or scope["index_generation"] != index[1]["generation"]):
+            raise RequestError("材料索引与案卷不符，请重新准备。")
+        documents = {row["document_id"]: dict(row) for row in db.execute("SELECT * FROM index_documents")}
+        if documents != sources:
+            raise RequestError("材料索引原件或版本已变化，请重新准备。")
+        counts = {row["source"]: (row["total"], row["first_id"]) for row in db.execute(
+            "SELECT source, count(*) AS total, min(id) AS first_id FROM evidence GROUP BY source")}
+        if not counts.keys() <= {row["path"] for row in sources.values()}:
+            raise RequestError("材料索引包含未授权来源。")
+        # 保留原始片段和定位。每份材料最多展示三条，完整计数单列。
+        facts = {}
+        for row in db.execute("SELECT id,source,position,body FROM evidence ORDER BY id"):
+            if cancelled.is_set():
+                raise RequestError("准备已取消。")
+            if not row["position"] or "编号" not in row["body"]:
+                continue
+            for record in payment_records(row["body"], path=row["source"]):
+                entry = facts.setdefault(row["source"], {"count": 0, "examples": []})
+                entry["count"] += 1
+                if len(entry["examples"]) < 3:
+                    start, end = record.span
+                    entry["examples"].append({"position": row["position"], "text": row["body"][start:end],
+                                              "fragmentId": row["id"], "span": [start, end]})
+        for material in snapshot["materials"]:
+            if cancelled.is_set():
+                raise RequestError("准备已取消。")
+            material_id = material.get("id")
+            source = sources.get(material_id)
+            count, first = counts.get(source["path"], (0, None)) if source else (0, None)
+            quality = "excluded" if material_id in excluded else "missing"
+            if count:
+                incomplete = (material.get("requiresManualInput") or material.get("unparsedRegions")
+                              or material.get("status") == "error")
+                quality = "partial" if incomplete else "indexed"
+            item = {"materialId": material_id, "quality": quality, "fragments": count,
+                    "sha256": (material.get("file") or {}).get("hash")}
+            if source and source["path"] in facts:
+                item["paymentFacts"] = facts[source["path"]]
+            if first is not None:
+                clue = db.execute("SELECT position, substr(body,1,160) FROM evidence WHERE id=?", (first,)).fetchone()
+                if clue and clue[0] and clue[1].strip():
+                    item["lead"] = {"position": clue[0], "text": clue[1], "fragmentId": first}
+            items.append(item)
+    return items
+
+
 def status(workspace, request, cancelled):
     manifest, projected, omitted, index_key, document_key, policy, restrictions, upstream = inputs(workspace, request, cancelled)
     with workspace.lock():
         check_current(workspace, request, cancelled)
         index = cached(workspace, request["caseId"], "indexes", index_key)
         document = cached(workspace, request["caseId"], "documents", document_key) if document_key else None
+        snapshot = workspace.latest(request["caseId"])["snapshot"] if index and not document_key else None
+    inventory = None
+    if snapshot is not None and not snapshot["documents"]:
+        inventory = material_inventory(snapshot, index, manifest, restrictions, cancelled)
+        with workspace.lock():
+            check_current(workspace, request, cancelled)
     if document and (not index or document[1].get("generation") != index[1].get("generation")):
         document = None
     return {"ready": bool(index and (not document_key or document)), "indexReady": bool(index),
@@ -426,7 +569,7 @@ def status(workspace, request, cancelled):
             "indexGeneration": index[1]["generation"] if index else None,
             "online": policy["mode"] != "local", "index": index[1].get("summary") if index else None,
             "document": document[1].get("summary") if document else None, "omittedMaterials": omitted,
-            "materialScope": restrictions}
+            "materialScope": restrictions, "materialInventory": inventory}
 
 
 def policy_options(folder, policy, *, cached_document=None, upstream=None):
@@ -500,16 +643,53 @@ def retry_checkpoint(workspace, request, document, index, policy, upstream):
     return {"generation": document[1].get("retryGeneration", 0) + 1, "refresh_ids": sorted(ids)}
 
 
-def prepare(workspace, request, job):
-    from .review import page_filters, stage_review
+@contextmanager
+def online_slot(slots, cancelled):
+    """等待时不持工作区锁。取消或异常均释放已经取得的名额。"""
+    if slots is not None:
+        while not slots.acquire(timeout=0.05):
+            if cancelled.is_set():
+                raise RequestError("准备已取消。")
+    try:
+        if cancelled.is_set():
+            raise RequestError("准备已取消。")
+        yield
+    finally:
+        if slots is not None:
+            slots.release()
 
-    manifest, projected, omitted, index_key, document_key, policy, restrictions, upstream = inputs(workspace, request, job["cancelled"])
+
+def prepare(workspace, request, job, *, model_host=None, online_slots=None):
+    from .review import VISUAL_FORMATS, page_filters, stage_review
+    from document_review.task_flow import compatibility, current as current_flow
+
     case_id, review = request["caseId"], request["review"]
-    association_key = ordinary_key(index_key, review, policy, upstream)
     cancelled = job["cancelled"]
     progress = job["progress"]
     retry = review.get("retryDecomposition") is True
     progress.update({"kind": "phase", "stage": "staging", "done": 0, "total": 0})
+    if review.get("documentId"):
+        from document_review.risk_preview import risk_leads
+
+        with workspace.lock():
+            check_current(workspace, request, cancelled)
+            current = workspace.latest(case_id)["snapshot"]
+            document = next((row for row in current["documents"] if row["id"] == review["documentId"]), None)
+            working = (document or {}).get("workingFile") or (document or {}).get("file") or {}
+            context = (document or {}).get("reviewContext") or {}
+            purpose = (context.get("caseDetails") or {}).get("documentPurpose")
+            preview_source = (workspace.blob(working["hash"]) if working.get("hash") == review["hash"]
+                              and purpose not in {"historical", "opponent"} else None)
+        if preview_source is not None:
+            try:
+                items = risk_leads(preview_source, working["name"])
+            except (ValueError, OSError):
+                items = []
+            if items and not cancelled.is_set():
+                progress.update({"kind": "risk_preview", "documentId": review["documentId"],
+                                 "documentVersion": review["hash"], "items": items})
+    manifest, projected, omitted, index_key, document_key, policy, restrictions, upstream = inputs(workspace, request, cancelled)
+    association_key = ordinary_key(index_key, review, policy, upstream)
     with TemporaryDirectory(prefix="prepare-", dir=workspace.staging) as temporary:
         folder = Path(temporary)
         work = folder / "review"
@@ -520,24 +700,49 @@ def prepare(workspace, request, job):
             checkpoint = retry_checkpoint(workspace, request, document, index, policy, upstream) if retry else {}
         path = folder / "progress.jsonl"
         path.touch()
-        with path.open("rb") as stream:
+        with path.open("rb") as stream, ExitStack() as workers:
             collect = lambda: progress.collect(stream)
+            preloaded = None
+            options = None
             if index is None:
-                stage_review(workspace, folder, case_id, request["revision"], review, cancelled)
+                stage_review(workspace, folder, case_id, request["revision"], review, cancelled,
+                             validated_inputs=(manifest, projected, omitted, restrictions))
                 filters = page_filters(manifest, restrictions)
                 with workspace.lock():
                     check_current(workspace, request, cancelled)
                     reused = reusable_sources(workspace, case_id, manifest, projected, filters)
+                    if ocr_refunds(workspace, case_id, manifest, review):
+                        # 视觉材料交给分段缓存判断，已成功的区域仍可复用。
+                        reused = {name: path for name, path in reused.items()
+                                  if Path(name).suffix.lower() not in VISUAL_FORMATS}
                 if reused:
                     write_json(folder / "reused-sources.json", reused)
                 job["step"] = 1
                 visual_options = ["--allow-visual-ocr"] if review.get("allowOnline") is True else []
-                python_module(sys.executable, ROOT, "document_review.desktop", "index", folder,
-                              "--progress", *visual_options, timeout=1500, cancelled=cancelled, on_progress=collect)
+                if document_key and model_host is not None and len(manifest["documents"]) > 1:
+                    # 预读只依赖已暂存的工作稿。收到宿主放行信号后才访问已发布索引和审核策略。
+                    options = policy_options(folder, policy, upstream=upstream)
+                    ready, stopped = Event(), Event()
+                    pool = workers.enter_context(ThreadPoolExecutor(max_workers=1))
+                    workers.callback(stopped.set)
+                    preloaded = pool.submit(python_module, sys.executable, ROOT, "document_review.desktop",
+                                            "associate", folder, "--stage", review["stage"], "--progress",
+                                            "--preload-draft", *options, timeout=1500, cancelled=cancelled,
+                                            on_progress=collect, renew_on_progress=True, model_host=model_host,
+                                            ready=ready, stopped=stopped, audit=job.get("audit"))
+                visual = bool(visual_options) and any(Path(row["path"]).suffix.lower() in VISUAL_FORMATS
+                                                     for row in manifest["documents"])
+                with online_slot(online_slots if visual else None, cancelled):
+                    if visual:
+                        with workspace.lock():
+                            check_current(workspace, request, cancelled)
+                    python_module(sys.executable, ROOT, "document_review.desktop", "index", folder,
+                                  "--progress", *visual_options, timeout=1500, cancelled=cancelled, on_progress=collect,
+                                  model_host=model_host, audit=job.get("audit"))
                 built = read_json(work / "build.json")
                 index = publish_cache(workspace, request, cancelled, "indexes", index_key, work,
                                       ("index.sqlite", "build.json"), {"generation": built["scope"]["index_generation"],
-                                      "rawRecipe": recipe("raw"), "excludedPages": filters,
+                                      "rawRecipe": recipe("raw", needs_ocr_recipe(manifest)), "excludedPages": filters,
                                       "summary": {key: built[key] for key in ("files", "fragments")}})
             else:
                 progress.update({"kind": "phase", "stage": "index_reused", "done": 1, "total": 1})
@@ -556,6 +761,8 @@ def prepare(workspace, request, job):
                 write_json(folder / "procedure-sources.json", (upstream or {}).get("procedureSources", []))
                 defer_decomposition = policy["mode"] != "external" and not upstream.get("confirmed")
                 reuse_key = claim_reuse_key(case_id, review, policy, upstream, index[1]["generation"])
+                if compatibility():
+                    association_key = reuse_key = None
                 write_json(folder / "decomposition-input.json", {**upstream["decompositionContext"],
                            "policy_mode": policy["mode"], "policy_digest": policy.get("digest"),
                            "defer_decomposition": defer_decomposition, "persist_reviewed": reuse_key is not None,
@@ -578,15 +785,47 @@ def prepare(workspace, request, job):
                         write_json(folder / "rerank-cache.json", {"path": str(rerank_dir.resolve())})
                     if policy["mode"] != "local":
                         batch_dir = directory(cache_path(workspace, case_id, "claim-batches", batch_key, create=True), create=True)
+                        # 回滚也须保护已发出但结果未知的请求。
+                        if any(path.parent != batch_dir for path in batch_dir.parent.glob("*/*.pending")):
+                            from .association_errors import UNCONFIRMED_REQUEST
+                            raise RequestError(UNCONFIRMED_REQUEST)
                         write_json(folder / "claim-batch-cache.json", {"path": str(batch_dir.resolve()), "prior_paths": prior_paths,
                                                                         "retry": retry, **checkpoint})
                 if prior is not None:
                     write_json(folder / "reusable-association.json", prior)
-                options = policy_options(folder, policy, upstream=upstream)
+                if options is None:
+                    options = policy_options(folder, policy, upstream=upstream)
                 job["step"] = 2
-                python_module(sys.executable, ROOT, "document_review.desktop", "associate", folder,
-                              "--stage", review["stage"], "--progress", *options, timeout=1500,
-                              cancelled=cancelled, on_progress=collect, renew_on_progress=True)
+                refreshed = False
+                materials = (upstream or {}).get("confirmed", {}).get("materials") or {}
+                payment_only = isinstance(materials, dict) and materials and all(
+                    isinstance(row, dict) and row.get("kind") in {"银行回单", "银行流水", "货款分配流水"}
+                    for row in materials.values())
+                if not compatibility() and not retry and policy["mode"] == "online" and (payment_only or (prior is not None and reviewed is not None)):
+                    # 首次准备也可在宿主完成已逐项证明的单笔支付。其他情况回到可取消的工作进程。
+                    from document_review.association import PreparationCacheMiss
+                    from document_review.desktop import prepare_document
+
+                    try:
+                        prepare_document(folder, review["stage"], options[1], cache_only=True)
+                    except PreparationCacheMiss:
+                        pass
+                    else:
+                        refreshed = True
+                if not refreshed:
+                    online = policy["mode"] != "local"
+                    with online_slot(online_slots if online else None, cancelled):
+                        if online:
+                            with workspace.lock():
+                                check_current(workspace, request, cancelled)
+                        if preloaded is not None:
+                            ready.set()
+                            preloaded.result()
+                        else:
+                            python_module(sys.executable, ROOT, "document_review.desktop", "associate", folder,
+                                          "--stage", review["stage"], "--progress", *options, timeout=1500,
+                                          cancelled=cancelled, on_progress=collect, renew_on_progress=True,
+                                          model_host=model_host, audit=job.get("audit"))
                 connections = read_json(work / "associated" / "connections.json")
                 if connections["scope"] != scope or connections["sha256"] != review["hash"]:
                     raise RequestError("文书准备结果与当前版本不符。")
@@ -606,6 +845,8 @@ def prepare(workspace, request, job):
                         raise RequestError("文书拆解准备产物无效，请重新准备。") from error
                     if plan["input_identity"]["document_version"] != review["hash"]:
                         raise RequestError("文书拆解准备产物与当前工作稿不符，请重新准备。")
+                    if policy["mode"] == "online" and preparation_network_interrupted(plan):
+                        raise RequestError("云端主张处理连接中断。已完成批次已保存，恢复网络后可继续办理。")
                     decomposition_meta = {"decompositionVersion": plan["schema_version"]}
                     if (work / "associated" / REVIEWED_FILE).is_file():
                         decomposition_meta.update(reviewedDecomposition=True, claimReuseKey=reuse_key)
@@ -613,6 +854,8 @@ def prepare(workspace, request, job):
                         decomposition_meta["retryGeneration"] = checkpoint["generation"]
                     if "association" in plan:
                         decomposition_meta["decompositionAssociationVersion"] = plan["association"]["schema_version"]
+                if job.get("audit"):
+                    decomposition_meta["preparationRun"] = job["run_id"]
                 publish_cache(workspace, request, cancelled, "documents", document_key, work,
                               ("associated", "review-profile.json"), {"generation": index[1]["generation"], "summary": summary,
                               "policy": policy["mode"], "ordinaryKey": association_key,
@@ -621,10 +864,29 @@ def prepare(workspace, request, job):
     result = status(workspace, request, cancelled)
     if not result["ready"]:
         raise RequestError("准备结果未能发布，请重试。")
+    flow = current_flow()
+    if flow is not None:
+        audit = job.get("audit")
+        flow.checkpoint("prepare.publish", [index_key, document_key, result["indexGeneration"]], "completed",
+                        previous=(audit.published("F2.coverage") or audit.published("D6")) if audit else None)
     return result
 
 
-def restore(workspace, request, folder, cancelled):
+def preparation_network_interrupted(plan):
+    review = plan.get("review", {})
+    batches = [plan.get("extraction", {}).get("model_batches", []), review.get("independent_pass", {}).get("calls", [])]
+    batches.extend(row.get("calls", []) for row in review.get("repair_history", []))
+    for calls in batches:
+        if any(row.get("reason") == "MODEL_REQUEST_UNCONFIRMED" for row in calls):
+            from .association_errors import UNCONFIRMED_REQUEST
+            raise RequestError(UNCONFIRMED_REQUEST)
+        reasons = {row.get("reason") for row in calls if not row.get("reused_unresolved")}
+        if "MODEL_CIRCUIT_OPEN" in reasons and reasons & {"MODEL_CONNECTION_ERROR", "MODEL_TIMEOUT"}:
+            return True
+    return False
+
+
+def restore(workspace, request, folder, cancelled, *, audit=None):
     manifest, projected, omitted, index_key, document_key, policy, restrictions, upstream = inputs(workspace, request, cancelled)
     details = (upstream or {}).get("confirmed", {}).get("caseDetails", {})
     if (upstream or {}).get("referenceOnly") or isinstance(details, dict) and details.get("documentPurpose") in ("historical", "opponent"):
@@ -644,6 +906,12 @@ def restore(workspace, request, folder, cancelled):
         work = folder / "review"
         scope = bind_index(index[0], work, manifest, folder / "materials")
         bind_document(doc[0], work, scope, request["review"])
+        from document_review.task_flow import current
+        flow = current()
+        if flow is not None:
+            prior = doc[1].get("preparationRun")
+            flow.restored("D6", [document_key, scope, prior, file_hash(work / "associated" / "connections.json")],
+                          previous=audit.published("prepare.publish", prior) if audit and prior else None)
         options = policy_options(folder, policy, cached_document=doc[0], upstream=upstream)
         if projected:
             write_json(folder / "projected-materials.json", projected)

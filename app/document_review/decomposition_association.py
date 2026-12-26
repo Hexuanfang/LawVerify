@@ -7,6 +7,7 @@ from collections import defaultdict
 from copy import deepcopy
 from pathlib import PurePosixPath
 
+from harness.evidence_harness.core.payment_records import payment_record
 from retrieval.doclingrag.index import open_index
 from retrieval.doclingrag.provenance import index_scope
 
@@ -305,6 +306,12 @@ def execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pa
         check, = block["checks"]
         if check["status"] == "no_results" or check["status"] == "candidates" and legacy_top_k >= QUERY_LIMIT:
             legacy[block["text"]] = block["citations"]["evidence"][:QUERY_LIMIT]
+    # 仅复用原段完整单笔交易视角。编号、条件、其他段落及缺口仍按独立查询执行。
+    normalized = {text.rstrip("。."): rows for text, rows in legacy.items() if payment_record(text)}
+    for query in queries.values():
+        text = query["text"]
+        if text not in legacy and payment_record(text) and text.rstrip("。.") in normalized:
+            legacy[text] = normalized[text.rstrip("。.")]
     needed = [row["text"] for row in queries.values() if row["text"] not in legacy]
     try:
         found = retrieve(needed) if needed else {}
@@ -379,7 +386,8 @@ def associate_claims(plan, index, scope, documents, blocks, authority, legacy_in
             result.update(reason="NO_RELEASED_CHECKS", source_results=list(requirements.values()))
             return seal_association(plan, result, [])
         banned, excluded_pages = ordinary_guard(index, scope, documents, plan["input_identity"], authority, own_cases)
-        catalog = execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pages, retrieval.get("legacy_top_k", QUERY_LIMIT))
+        catalog = execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pages,
+                                  retrieval.get("legacy_top_k", QUERY_LIMIT))
         material_kinds = {row["document_id"]: row.get("kind", "未分类") for row in authority["materials"]}
         for item in catalog.values():
             item["material_kind"] = material_kinds.get(item["document_id"], "未分类")

@@ -77,6 +77,16 @@ class UnifiedTests(unittest.TestCase):
         review = ReviewServices(authority, settings.catalog, profile=PUBLIC_LEGAL | (profile or {}), legal_sources=self.mcp)
         return verify_document(verifier, authority, review, payload)
 
+    def test_legal_only_plan_keeps_unchecked_facts_pending(self):
+        payload = self.fixture.payload | {"fragment": DOCUMENT, "event_date": "2019-06-01", "stage": "second_instance"}
+        model = fixtures.Model()
+        result = self.verify(payload, model=model, profile={"review_categories": ["legal"]})
+        self.assertEqual(model.calls, [])
+        self.assertEqual(result["conclusion"]["status"], "INCOMPLETE")
+        self.assertEqual(result["evidence"]["claims"], [])
+        self.assertTrue(result["evidence"]["unprocessed_spans"])
+        self.assertEqual(len(result["legal_references"]["items"]), 2)
+
     def test_combines_model_supplement_and_linked_legal_sources_over_http(self):
         fixture = self.fixture
         request, model, search = combined_fixture(fixture)

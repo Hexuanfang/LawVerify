@@ -1,8 +1,12 @@
 import json
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
+from unittest.mock import patch
 
 from document_review.run_local import HARNESS
 from document_review.association import get_json
@@ -31,6 +35,124 @@ class FixedLatencyModel(Model):
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_pending_payment_in_partial_checkpoint_is_not_reusable(self):
+        from document_review.incremental import finish_dependencies
+        from document_review.review import failed
+
+        for status in ("INCOMPLETE", "INVALID_INPUT"):
+            with self.subTest(status=status):
+                entry = {"eligible": True, "check_ids": ["c1"], "payment_claim": "c1"}
+                dependencies = {"fragments": {"b1": entry}}
+                receipt = {"items": [{"fragment_id": "b1", "result": failed("b1", "pending", status)}]}
+                finish_dependencies(dependencies, receipt)
+                self.assertFalse(entry["eligible"])
+                self.assertEqual(entry["reason"], "RESULT_NOT_CLOSED_AND_SUCCESSFUL")
+
+    def test_d7_checkpoint_survives_process_exit_and_reopens_under_current_scope(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "checkpoint.json"
+        child = """
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from test_case_review import CaseFixture
+from document_review.review import publish_receipt
+root = Path(sys.argv[1])
+fixture = CaseFixture(root, [(f"S{i}", f"ID-{i}", str(100+i), "银行回单") for i in range(9)])
+def commit(target, value, **options):
+    publish_receipt(target, value, **options)
+    if target == root / "checkpoint.json":
+        os._exit(74)
+with patch("document_review.run_local.publish_receipt", side_effect=commit):
+    fixture.run(dependency_output=fixture.work / "before.json", checkpoint_path=root / "checkpoint.json",
+                checkpoint_identity={"runId": "crash"})
+"""
+        result = subprocess.run([sys.executable, "-c", child, str(root)], cwd=Path(__file__).resolve().parents[2],
+                                env={**os.environ, "PYTHONPATH": str(Path(__file__).parent)},
+                                capture_output=True, timeout=40)
+        self.assertEqual(result.returncode, 74, result.stderr.decode("utf8", errors="replace"))
+        checkpoint = get_json(path)
+        self.assertEqual(checkpoint["status"], "PARTIAL")
+        self.assertFalse(checkpoint["receipt"]["summary"]["complete"])
+        fixture = CaseFixture.__new__(CaseFixture)
+        fixture.work = root / "review"
+        fixture.config = fixture.work / "config.toml"
+        fixture.policy = fixture.work / "profile.json"
+        fixture.profile = get_json(fixture.policy)
+        resumed, model = fixture.run("resumed.json", previous=checkpoint, dependency_output=fixture.work / "after.json")
+        full, full_model = fixture.run("full.json", force_full=True, dependency_output=fixture.work / "full-deps.json")
+        self.assertEqual(without_run_ids(resumed), without_run_ids(full))
+        self.assertGreater(len(resumed["reuse"]["reused_fragment_ids"]), 0)
+        self.assertLess(len(model.calls), len(full_model.calls))
+
+    def test_d7_unknown_dispatch_is_not_sent_twice(self):
+        from document_review.run_local import DispatchGuard
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        identity = {"runId": "one", "allowOnline": True}
+        guard = DispatchGuard(root / "one.json", identity, {"scope": "case"}, {})
+        guard.begin(1, ["b1", "b2"])
+        with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+            DispatchGuard(root / "rollback.json", {**identity, "execution": "compatibility"}, {"scope": "case"}, {})
+        with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+            DispatchGuard(root / "two.json", {**identity, "runId": "two"}, {"scope": "case"}, {"b1": {}})
+        DispatchGuard(root / "two.json", {**identity, "runId": "two"}, {"scope": "case"}, {"b1": {}, "b2": {}})
+        self.assertFalse(list(root.glob("*.pending")))
+
+    def test_local_batch_only_blocks_recovery_after_gateway_dispatch(self):
+        from document_review.run_local import DispatchGuard
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        identity = {"runId": "one", "allowOnline": True}
+        guard = DispatchGuard(root / "one.json", identity, {}, {}, defer_until_send=True)
+        guard.begin(1, ["b1"])
+        guard.begin(2, ["b2"])
+        DispatchGuard(root / "two.json", identity, {}, {})
+        payload = {"items": [{"fragment_id": "b2"}]}
+        guard.before_send(payload)
+        guard.before_send(payload)
+        with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+            DispatchGuard(root / "two.json", identity, {}, {"b1": {}})
+        DispatchGuard(root / "two.json", identity, {}, {"b2": {}})
+        self.assertFalse(list(root.glob("*.pending")))
+
+    def test_only_all_pre_send_failures_can_release_an_incomplete_batch(self):
+        from document_review.run_local import DispatchGuard
+        from evidence_harness.runtime.tasks import RuntimeEvent
+        root = Path(self.enterContext(TemporaryDirectory()))
+        guard = DispatchGuard(root / "one.json", {"runId": "one"}, {}, {})
+        payload = {"items": [{"fragment_id": "b1"}]}
+        guard.observe(payload, RuntimeEvent(1, "one", "first", "F7.assess", "not_sent", 1))
+        self.assertTrue(guard.unsent(["b1"]))
+        guard.observe(payload, RuntimeEvent(2, "one", "second", "F7.assess", "failed", 2))
+        self.assertFalse(guard.unsent(["b1"]))
+        self.assertFalse(guard.unsent(["b2"]))
+
+    def test_durable_checkpoint_reuses_completed_batch_after_interruption(self):
+        from document_review.review import publish_receipt
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        fixture = CaseFixture(root, [(f"S{i}", f"ID-{i}", str(100 + i), "银行回单") for i in range(9)])
+        path = root / "checkpoint.json"
+        identity = {"runId": "initial-run"}
+
+        def interrupt_after_checkpoint(target, value, **options):
+            publish_receipt(target, value, **options)
+            if target == path:
+                raise RuntimeError("simulated application termination")
+
+        with patch("document_review.run_local.publish_receipt", side_effect=interrupt_after_checkpoint):
+            with self.assertRaisesRegex(RuntimeError, "application termination"):
+                fixture.run(dependency_output=fixture.work / "before.json", checkpoint_path=path, checkpoint_identity=identity)
+        checkpoint = get_json(path)
+        self.assertEqual(checkpoint["status"], "PARTIAL")
+        self.assertEqual(checkpoint["identity"], identity)
+        self.assertGreater(checkpoint["receipt"]["summary"]["counts"].get("ALL_CHECKED_SUPPORTED", 0), 0)
+        resumed, model = fixture.run("resumed.json", previous=checkpoint, dependency_output=fixture.work / "after.json")
+        full, full_model = fixture.run("full.json", force_full=True, dependency_output=fixture.work / "full-deps.json")
+        self.assertGreater(len(resumed["reuse"]["reused_fragment_ids"]), 0)
+        self.assertLess(len(model.calls), len(full_model.calls))
+        self.assertEqual(without_run_ids(resumed), without_run_ids(full))
     def test_p1_c01_c02_c05_50_independent_checks_3_changed(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         old_root, new_root = root / "old", root / "new"
@@ -64,6 +186,37 @@ class IncrementalTests(unittest.TestCase):
         self.assertIn("b2", retry["reuse"]["rerun_fragment_ids"])
         self.assertEqual(len(retry_model.calls), 4)
         self.assertEqual(without_run_ids(retry), without_run_ids(full))
+
+    def test_independent_audit_rechecks_only_invalidated_fragment(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        case = CaseFixture(root, [(f"S{i}", f"ID-{i}", str(100 + i), "银行回单") for i in range(4)])
+        dependency = case.work / "dependencies.json"
+        prior, _ = case.run(dependency_output=dependency)
+        prior["recheck"] = {"tasks": [{"check_id": "check-1-0", "fragment_id": "b2", "action": "REVERIFY"}],
+                            "uncovered": []}
+        replay, model = case.run("recheck.json", previous=previous(prior, dependency))
+        full, _ = case.run("full.json", force_full=True)
+        self.assertEqual(replay["reuse"]["rerun_fragment_ids"], ["b2"])
+        self.assertEqual(replay["reuse"]["reasons"]["b2"], "INDEPENDENT_AUDIT_RECHECK")
+        self.assertEqual(len(model.calls), 1)
+        self.assertEqual(without_run_ids(replay), without_run_ids(full))
+
+    def test_multi_requirement_and_cross_professional_change_matches_full_review(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        rows = [("S1", "ID-1", "100", "银行回单"), ("S1", "ID-2", "200", "合同"),
+                ("S2", "ID-3", "300", "银行回单")]
+        case = CaseFixture(root, rows)
+        checks = case.profile["direction_review"]["checks"]
+        checks["check-0-0"]["requirements"].append(
+            {**checks["check-1-0"]["requirements"][0], "requirement_id": "contract", "purpose": "核对合同依据"})
+        dependency = case.work / "dependencies.json"
+        prior, _ = case.run(dependency_output=dependency)
+        case.profile["facts"]["check-0-0-amount"]["value"] = "100"
+        incremental, _ = case.run("incremental.json", previous=previous(prior, dependency))
+        full, _ = case.run("full.json", force_full=True)
+        self.assertIn("b3", incremental["reuse"]["reused_fragment_ids"])
+        self.assertIn("b1", incremental["reuse"]["rerun_fragment_ids"])
+        self.assertEqual(without_run_ids(incremental), without_run_ids(full))
 
     def test_p1_c02_changed_model_and_open_requirements_are_not_reused(self):
         root = Path(self.enterContext(TemporaryDirectory()))

@@ -146,7 +146,9 @@ pub(super) fn evidence_command(app: &AppHandle) -> Result<Command, String> {
         }
         bundled
     });
-    let project = project.canonicalize().map_err(|_| "无法定位本机 Python 证据后端目录。")?;
+    // Windows 扩展路径不解析 ..，而 python-docx 使用 parts\..\templates 读取页眉。
+    // 对本地盘使用普通绝对路径，无法安全简化的路径保留原形式。
+    let project = dunce::canonicalize(project).map_err(|_| "无法定位本机 Python 证据后端目录。")?;
     let python = std::env::var_os("LOCAL_EVIDENCE_RETRIEVAL_PYTHON").map(PathBuf::from).unwrap_or_else(|| {
         project.join(if cfg!(windows) { "parsing/docling-cpu/runtime/python.exe" } else { "parsing/docling-cpu/runtime/bin/python3" })
     });
@@ -154,7 +156,7 @@ pub(super) fn evidence_command(app: &AppHandle) -> Result<Command, String> {
         !(project.join("desktop_backend/__main__.py").is_file() || project.join("desktop_backend/__main__.pyc").is_file()) {
         return Err("本机 Python 后端未就绪，请核对证据运行环境。".into());
     }
-    let mut command = Command::new(python);
+    let mut command = Command::new(dunce::simplified(&python));
     let data = app.path().app_data_dir().map_err(|_| "无法定位本机模型目录。")?;
     let model_cache = std::env::var_os("LAWVERIFY_MODEL_CACHE_DIR").map(PathBuf::from)
         .unwrap_or_else(|| data.join("models-v1"));
@@ -200,6 +202,9 @@ impl Server {
         if workspace {
             let data = app.path().app_data_dir().map_err(|_| "无法定位应用数据目录。")?;
             command.arg("workspace").arg(data.join("workspace-v1")).arg(&directory);
+            if let Ok(downloads) = app.path().download_dir() {
+                command.arg("--downloads").arg(downloads);
+            }
         } else {
             command.arg("materials").arg(&directory);
         }
@@ -407,6 +412,36 @@ pub async fn process_docling_file(window: WebviewWindow, request: Request<'_>) -
             result
         })
     }).await.map_err(|_| "本机解析任务中断。")?
+}
+
+pub(super) fn publish_checked_word(
+    app: AppHandle, name: String, buffer: Vec<u8>, guard: serde_json::Value,
+) -> Result<String, String> {
+    let response = with_process(app, true, |server| {
+        server.serial += 1;
+        let file = format!("word-{}.bin", server.serial);
+        let request = serde_json::json!({
+            "protocolVersion": 1, "op": "publishCheckedWord",
+            "file": file, "name": name, "guard": guard
+        }).to_string();
+        if request.len() >= MAX_MESSAGE {
+            return Err("导出核对记录过大。".into());
+        }
+        let path = server.directory.join(file);
+        let mut stream = OpenOptions::new().write(true).create_new(true).open(&path)
+            .map_err(|_| "无法暂存导出文件。")?;
+        let written = stream.write_all(&buffer);
+        drop(stream);
+        let result = written.map_err(|_| "无法暂存导出文件。".to_owned())
+            .and_then(|_| server.call(&request));
+        let _ = fs::remove_file(path);
+        result
+    })?;
+    let reply: serde_json::Value = serde_json::from_str(&response).map_err(|_| "导出回执无效。")?;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    reply["result"].as_str().map(str::to_owned).ok_or_else(|| "导出回执无效。".into())
 }
 
 #[tauri::command]

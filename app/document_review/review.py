@@ -1,14 +1,15 @@
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from hashlib import sha256
 import json
 import os
+import sqlite3
 from http.client import HTTPConnection, HTTPException
-from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import monotonic
 
+from harness.evidence_harness.runtime.tasks import TaskGraph, TaskSpec
 from .association import get_json, json_bytes, source_catalog
 from .coverage import coverage_report, validate_anchors
 from .review_plan import report_plan
@@ -150,6 +151,8 @@ def publish_receipt(path, value, *, replace_existing=False):
         with NamedTemporaryFile(prefix=".verification-", dir=path.parent, delete=False) as temporary:
             staged = Path(temporary.name)
             temporary.write(json_bytes(value))
+            temporary.flush()
+            os.fsync(temporary.fileno())
         if replace_existing:
             os.replace(staged, path)
         elif os.name == "nt":
@@ -162,7 +165,9 @@ def publish_receipt(path, value, *, replace_existing=False):
 
 
 def finish(work, port, token, timeout, output=None, transport=request_review, *, progress=None, review_mapping=None,
-           document_timeout=None, case_aggregate=None, reused_results=None, reuse_report=None, batch_workers=1):
+           document_timeout=None, case_aggregate=None, reused_results=None, reuse_report=None, batch_workers=1,
+           on_checkpoint=None, dispatch_guard=None, shared_audit=False, on_published=None,
+           defer_checkpoint_audit=None):
     if len(token) < 24 or any(not 33 <= ord(character) <= 126 for character in token):
         raise ValueError("请设置至少 24 个可见 ASCII 字符的 HARNESS_SERVICE_TOKEN。")
     work = work.resolve(strict=True)
@@ -185,7 +190,7 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
     from .decomposition import PLAN_FILE
     from .decomposition_association import verify_association_sources
     from .claim_handoff import validate_draft_binding
-    from .claim_results import build_claim_review
+    from harness.evidence_harness.runtime.skill_runtime import invoke_skill
 
     decomposition_path = work / "associated" / PLAN_FILE
     decomposition = get_json(decomposition_path) if decomposition_path.is_file() else None
@@ -249,7 +254,10 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
             budget = timeout if deadline is None else min(timeout, deadline - monotonic())
             if budget <= 0:
                 raise ValueError("DOCUMENT_REVIEW_DEADLINE")
-            answer = transport(port, token, budget, {**envelope, "items": items}, **options)
+            payload = {**envelope, "items": items}
+            if dispatch_guard is not None:
+                dispatch_guard.begin(number, ids, flow.batch_identity(payload) if flow and flow.audit else None)
+            answer = transport(port, token, budget, payload, **options)
             if answer.get("schema_version") != 2 or answer.get("snapshot") != snapshot:
                 raise ValueError("HARNESS_SNAPSHOT_MISMATCH")
             returned = answer.get("items")
@@ -274,62 +282,105 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
         return {**reuse_report, "claimSelection": {**selection, "executed_fragment_ids": executed,
                 "pending_fragment_ids": [fid for fid in selection["rerun_fragment_ids"] if fid not in executed]}}
 
+    def aggregate(receipt, *, final=False):
+        # 独立于签发者，从当前索引读取一次。主张和全案各自核验权限及引用关系。
+        sources = None
+        if shared_audit and decomposition is not None and authority_data:
+            from .case_sources import receipt_references
+
+            try:
+                sources = invoke_skill("F9", "audit", work / "index.sqlite", scope, receipt_references(receipt))
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                from .case_pipeline import unavailable_case_review
+
+                sources = {}
+                if case_aggregate is not None:
+                    receipt["case_review"] = unavailable_case_review(receipt, "CASE_SOURCE_INDEX_UNAVAILABLE")
+        if case_aggregate is not None and "case_review" not in receipt:
+            receipt["case_review"] = case_aggregate(receipt, draft, sources) if shared_audit else case_aggregate(receipt, draft)
+        if decomposition is not None:
+            action = "ledger" if final and shared_audit else "claims"
+            result = invoke_skill("F9", action, decomposition, receipt, review_mapping, work / "index.sqlite",
+                                  authority_data, sources=sources)
+            if action == "ledger":
+                receipt["claim_review"] = result["review"]
+                if result["recheck"] or result["uncovered"]:
+                    receipt["recheck"] = {"tasks": result["recheck"], "uncovered": result["uncovered"]}
+            else:
+                receipt["claim_review"] = result
+        elif final and shared_audit:
+            tasks = invoke_skill("F9", "recheck", {}, receipt)
+            if tasks:
+                receipt["recheck"] = {"tasks": tasks, "uncovered": []}
+
     def consume(batch):
         number, ids, returned, receipt = batch
         if receipt is not None:
             completed_batches[number] = receipt
             batch_runs[:] = [completed_batches[key] for key in sorted(completed_batches)]
         results.update(zip(ids, returned, strict=True))
-        if checkpoint is not None:
+        if checkpoint is not None or on_checkpoint is not None:
             partial, _ = make_receipt(connections, scope, results, batch_runs, inventory, text, review_mapping, draft, partial=True)
-            if case_aggregate is not None:
-                partial["case_review"] = case_aggregate(partial, draft)
-            if decomposition is not None:
-                partial["claim_review"] = build_claim_review(decomposition, partial, review_mapping, work / "index.sqlite", authority_data)
+            if defer_checkpoint_audit and defer_checkpoint_audit(results):
+                from .case_pipeline import unavailable_case_review
+
+                # 中断时只保留可恢复的片段，最终回执仍须通过完整 F9 审计。
+                partial["case_review"] = unavailable_case_review(partial, "CASE_AUDIT_PENDING")
+            else:
+                aggregate(partial)
             if reuse_report is not None:
                 partial["reuse"] = current_reuse()
-            publish_receipt(checkpoint, partial, replace_existing=True)
+            if checkpoint is not None:
+                publish_receipt(checkpoint, partial, replace_existing=True)
+            if on_checkpoint is not None:
+                on_checkpoint(partial)
+            if dispatch_guard is not None and receipt is not None and (dispatch_guard.unsent(ids) or all(
+                    item["conclusion"]["status"] in {"ALL_CHECKED_SUPPORTED", "REVIEW_REQUIRED", "NO_VERIFIABLE_CONTENT"}
+                    for item in returned)):
+                dispatch_guard.complete(number)
         if progress is not None:
             for item in returned:
                 report_result(lambda event: emit(event, number), item)
 
-    batches = iter(enumerate(review_batches(pending), 1))
-    if batch_workers == 1:
+    from .task_flow import current, digest
+    flow = current()
+    batches = enumerate(review_batches(pending), 1)
+    if batch_workers == 1 and flow is None:
         for number, items in batches:
             consume(execute(number, items))
     else:
-        # 发出两个独立请求，完成一个再补一个；检查点与最终回执统一在主线程写入。
-        with ThreadPoolExecutor(max_workers=batch_workers) as pool:
-            active = {pool.submit(execute, number, items) for number, items in islice(batches, batch_workers)}
-            while active:
-                done, active = wait(active, return_when=FIRST_COMPLETED)
-                failure = None
-                for future in done:
-                    try:
-                        batch = future.result()
-                    except Exception as error:
-                        failure = error
-                    else:
-                        consume(batch)
-                if failure is not None:
-                    # 已经发出的另一批仍可能成功，先提交其检查点，再终止后续派发。
-                    for future in as_completed(active):
-                        try:
-                            batch = future.result()
-                        except Exception:
-                            continue
-                        consume(batch)
-                    raise failure
-                for number, items in islice(batches, len(done)):
-                    active.add(pool.submit(execute, number, items))
+        # 任务身份绑定完整请求，完成回调在调度线程串行写入现有检查点。
+        requests, tasks = {}, {}
+        for number, items in batches:
+            payload = {**envelope, "items": items}
+            spec = flow.batch_spec(payload) if flow else TaskSpec("D7", digest(payload))
+            requests[spec.value] = (number, items)
+            tasks[spec.value] = spec
+        actions = {"D7": lambda key, _: execute(*requests[key])}
+        graph = (flow.graph(actions, after=("D6",), workers=batch_workers) if flow else
+                 TaskGraph(sha256(json_bytes([scope, snapshot, str(work)])).hexdigest(), actions, workers=batch_workers))
+        def accept(key, batch):
+            # 只把本轮已合入回执的批次加入检查点依赖，排除尚在等待消费的并发回包。
+            if flow:
+                flow.accepted_result(graph.identities[key])
+            consume(batch)
+
+        graph.run(tasks, on_result=accept)
     result, incomplete = make_receipt(connections, scope, results, batch_runs, inventory, text, review_mapping, draft)
-    if case_aggregate is not None:
-        result["case_review"] = case_aggregate(result, draft)
-    if decomposition is not None:
-        result["claim_review"] = build_claim_review(decomposition, result, review_mapping, work / "index.sqlite", authority_data)
+    if flow and flow.mode == "candidate":
+        # 独立审计依赖原件回查和全部片段，不能以模型成功代替。
+        audit = flow.graph({"F9.audit": lambda _, inputs: aggregate(result, final=True)}, upstream=flow.parents())
+        audit.run({"audit": TaskSpec("F9.audit", digest(result))})
+        flow.stage("F9.audit", audit.identities["audit"])
+    else:
+        aggregate(result, final=True)
     if reuse_report is not None:
         result["reuse"] = current_reuse()
     publish_receipt(output, result)
+    if flow:
+        flow.checkpoint("D7.publish", sha256(json_bytes(result)).hexdigest(), "partial" if incomplete else "completed")
+    if on_published is not None:
+        on_published(result)
     return result["summary"], output, incomplete
 
 

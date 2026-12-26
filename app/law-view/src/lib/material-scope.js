@@ -28,6 +28,9 @@ export function materialStatus(material){
   return {label:'待解析',tone:'idle'};
 }
 
+// 原型允许部分解析的材料继续核验，完全没有可用内容的已选材料须先处理。
+export const materialBlocksPlan=material=>material.evidenceScope!=='exclude'&&['idle','error'].includes(materialStatus(material).tone);
+
 const normalizedPages=pages=>[...new Set(pages||[])].sort((a,b)=>a-b);
 const samePages=(left,right)=>JSON.stringify(normalizedPages(left))===JSON.stringify(normalizedPages(right));
 

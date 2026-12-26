@@ -1,3 +1,4 @@
+from importlib import import_module
 import re
 from decimal import Decimal
 from unicodedata import normalize
@@ -5,12 +6,17 @@ from unicodedata import normalize
 from .support_relations import AWARD_CLAIM, AWARD_RESULT, CLAUSE, SETTLEMENT_FORMATION, responsibility_incomplete, support_conflict
 
 
-PAYMENT = r"(?:支付|付款|还款|偿还|给付|交付|转账|打款|清偿|结清|付清)"
-PAID = re.compile(r"(?:已(?:经)?(?:实际)?|实际)" + PAYMENT + r"|(?:于|向)[^。；\n]{1,45}" + PAYMENT)
-NEGATIVE = re.compile(r"(?:从未|从来没有|从来未|始终未|此后未(?:再)?|之后未(?:再)?|再未|未再|没有任何)\s*(?:实际)?" + PAYMENT)
-ATTRIBUTED = re.compile(r"(?:原告|被告|对方|我方|上诉人|被上诉人|申请人|被申请人|当事人|其)(?:主张|自称|声称|称|表示|陈述)|(?:假设|即使|若|如若|不认可|不承认)")
-OBLIGATION = re.compile(r"(?:应当|应于|应在|约定由|约定应|承诺于|承诺将|须于|拟于)[^。；\n]{0,60}" + PAYMENT)
-RECEIVED = re.compile(r"(?:已(?:经)?(?:实际)?|实际)(?:收到|收取|到账|入账|收讫|付|款项交付|支付|转账|偿还|清偿|结清)|签收|实收|确认收款")
+_fields = import_module("evidence_harness.skills.harness-source-projection.scripts.text_fields")
+DATE, QUANTITY, SENTENCE = _fields.DATE, _fields.QUANTITY, _fields.SENTENCE
+containing_sentence, compact_numbers = _fields.containing_sentence, _fields.compact_numbers
+FACT_TERMS = import_module("evidence_harness.skills.harness-event-identification.scripts.event_terms").FACT_TERMS
+
+
+_conditions = import_module("evidence_harness.skills.harness-deterministic-proof.scripts.conditions")
+apply_payment_scope = import_module("...harness-deterministic-proof.scripts.payment", __package__).apply_payment_scope
+PAYMENT, ATTRIBUTED, OBLIGATION = _conditions.PAYMENT, _conditions.ATTRIBUTED, _conditions.OBLIGATION
+PAID, NEGATIVE, RECEIVED = _conditions.PAID, _conditions.NEGATIVE, _conditions.RECEIVED
+
 ACTUAL_PAYMENT_CLAIM = re.compile(r"实际(?:向[^，。；]{1,24})?(?:退还|返还|退款|退费|支付|付款|给付|偿还)")
 ACTUAL_PAYMENT_ASSERTION = re.compile(r"(?:已(?:经)?(?:实际)?|实际)(?:向[^，。；\n]{1,24})?(?:支付|付款|给付|偿还|退还|返还|付清|结清|清偿)")
 MONETARY_OBLIGATION = r"(?:全部|部分|相应|首期|首笔|第一期|第一笔)?(?:货款|工程款|设备款|服务费|价款|租金|款项|本息|本金|还款|付款|支付|给付|金钱债务)"
@@ -34,9 +40,7 @@ PASSIVE_WAGE_RESULT = re.compile(
 COURT_PAYMENT_ORDER = re.compile(r"(?:法院|仲裁庭)[^。；]{0,20}(?:判决|判令|裁决)[^。；]{0,60}(?:退还|返还|退款|退费|支付|给付|偿还)|(?:^|[，。；\n])\s*(?:最终|依法|因此|故|据此)?(?:判决|判令|裁决)[^。；]{0,60}(?:退还|返还|退款|退费|支付|给付|偿还)")
 ACTUAL_REFUND_RECEIPT = re.compile(r"(?:已(?:经)?(?:实际)?)(?:退还|返还|退款|退费)|(?:退款|款项)[^，。；]{0,12}(?:已到账|已汇入|实际到账)|(?:收到|拿到)(?:了)?退款|(?:查明|确认|认定)[^，。；]{0,24}实际(?:退还|返还)")
 SETTLED = re.compile(r"结清|付清|清偿完毕|(?:全部|全额)(?:偿还|付清|清偿)")
-SENTENCE = re.compile(r"[。！？；!?;\r\n]")
 GENERIC_GAP = re.compile(r"(?:请补充|缺少|缺乏|未提供|未找到|没有|暂无)?(?:相关|有效|可用)?(?:证据(?:材料)?|材料|佐证)[。！!]?")
-DATE = re.compile(r"(?<!\d)(?:(\d{4})[年/-])?(\d{1,2})(?:月(?:([0-3]?\d)日?)?|[/-]([0-3]?\d))(?!\d)")
 DIRECT_DATE_LEAD = re.compile(rf"\s*(?:时间回溯至|时间来到|于|在)?{DATE.pattern}[，,\s]*")
 DIRECT_AWARD_LEAD = re.compile(r"\s*(?:(?:人民法院|法院|本院|仲裁庭|本庭)\s*)?(?:最终|依法)?(?:判决|判令|裁定|裁决)(?:如下)?\s*[：:]\s*")
 NUMBERED_AWARD_LEAD = re.compile(rf"\s*(?:[\u4e00-\u9fff]{{0,24}}?(?:人民法院|法院)|仲裁庭)\s*(?:于{DATE.pattern})?"
@@ -45,21 +49,13 @@ NUMBERED_AWARD_LEAD = re.compile(rf"\s*(?:[\u4e00-\u9fff]{{0,24}}?(?:人民法�
 LEADING_AWARD = re.compile(r"\s*(?:(?:人民法院|法院|本院|仲裁庭|本庭)\s*)?(?:最终|依法)?(?:判决|判令|裁定|裁决)")
 EXPLICIT_COURT_DISPOSITION = re.compile(r"(?:法院|本院|仲裁庭|本庭)[^。；\n]{0,25}(?:判决|判令|裁定|裁决)")
 REQUESTED_AWARD = re.compile(r"(?:请求|诉请|要求|申请)[^，。；\n]{0,24}$")
-QUANTITY = re.compile(r"(?<![\d.])([0-9]+(?:\.\d+)?)(万|亿)?(港元|港币|人民币|美元|元|天|%)")
 APPROXIMATE_AMOUNT = re.compile(r"(?<![\d.])([0-9]+(?:\.\d+)?)(万|亿)?(余|多)(港元|港币|人民币|美元|元)")
 NUMBER = re.compile(r"(?<![\d.])[0-9]+(?:\.\d+)?(?![\d.])")
 CASE_IDENTIFIER = re.compile(r"\(\d{4}\)[\u3400-\u9fffA-Za-z0-9*]{2,40}号")
 WORDS = re.compile(r"[\u3400-\u9fff]{2,}|[A-Za-z]+(?:[-_][A-Za-z0-9]+|\d+)*")
 GENERIC_WORDS = {"本案", "双方", "原告", "被告", "当事", "事人", "证据", "材料", "相关", "答辩", "诉讼", "主张", "事实", "根据"}
-FACT_TERMS = (
-    ("清盘呈请", "清盘申请"), ("港股通",), ("担保票据",),
-    ("亏损", "损失", "总盈亏", "累计盈亏", "实现盈亏", "浮亏"), ("持仓", "持有", "建仓", "持股"),
-    ("卖出", "抛售", "出售", "销售"), ("买入", "购入", "购买", "采购"),
-    ("签署", "签订", "订立", "签下"), ("交付", "交货", "送达", "交接"),
-    ("签收", "收讫", "收到"), ("验收",), ("违约", "逾期", "未履行"),
-    ("选股", "选择股票"), ("分析",), ("操盘", "交易操作"),
-    ("银行转账", "银行汇款", "银行划款"),
-)
+FRAUD_ALLEGATION = re.compile(r"(?<![不未])构成(?:民事)?(?:欺诈|诈骗)")
+DECEPTION_RECORD = re.compile(r"欺诈|诈骗|欺骗|骗取|虚构|隐瞒|伪造|虚假|误导")
 ENTITY_EVENT_WORDS = {"销售", "采购", "分析"}
 PARTIAL_REFUND = re.compile(r"(?:退还|返还)(?:了)?[^，。；]{0,15}部分[^，。；]{0,18}(?:费用|预付款|货款|款项|余额)")
 REFUND_BENEFICIARY = re.compile(r"家长|消费者|会员|学员|客户|买受人|购房人")
@@ -126,10 +122,6 @@ MATERIAL_SUGGESTIONS = (
 )
 
 
-def containing_sentence(text, start, end):
-    left = max((hit.end() for hit in SENTENCE.finditer(text, 0, start)), default=0)
-    right = SENTENCE.search(text, max(start, end - 1))
-    return text[left:right.start() if right else len(text)]
 
 
 def missing_materials(claim):
@@ -143,16 +135,6 @@ def missing_materials(claim):
     return ["能直接证明本条主张的原始记录或凭证"]
 
 
-def compact_numbers(text):
-    text = normalize("NFKC", text)
-    # OCR 将小数点、日期分隔符及三位分组拆开时，只恢复有明确格式的数值。
-    text = re.sub(r"(?<=\d)[ \t]*([,./])[ \t]*(?=\d)", r"\1", text)
-    text = re.sub(r"(?<!\d)([12])[ \t]+(\d{3})(?=[年/-])", r"\1\2", text)
-    text = re.sub(r"(?<=\d),(\d[ \t]*\d[ \t]*\d)(?![ \t]*\d)",
-                  lambda match: "," + re.sub(r"[ \t]", "", match[1]), text)
-    text = re.sub(r"(?<=\d)\s+(?=[年月日天%元])", "", text)
-    text = re.sub(r"(?<=[年月日])\s+(?=\d)", "", text)
-    return re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", text)
 
 
 def date_keys(text):
@@ -608,6 +590,23 @@ def first_refund_receipts(statement, references, evidence):
     return [ref for ref in support if ref in refund_refs or ref in installment_refs], not refund_refs, references
 
 
+def check_fraud_support(statement, references, coverage, missing, reason):
+    support = [ref for ref in references if ref["relation"] == "SUPPORT"]
+    if not FRAUD_ALLEGATION.search(statement) or not support or any(DECEPTION_RECORD.search(ref["quote"]) for ref in support):
+        return references, coverage, missing, reason
+    # 债务确认、催款或请求延期只能说明相应事实，缺少欺骗行为的引文时保留为背景。
+    advice = "将证明目的限定为引文实际记载的事实，另行核对欺骗行为及法律依据。"
+    gap = "证明目的超出引文范围。支持引文未记载欺骗行为。" + advice
+    # A4 评价这段引文的证明范围。事实是否成立仍由完整证据和后续复核确定。
+    purpose_check = {"code": "A4", "verdict": "fail", "advice": advice}
+    references = [
+        {**ref, "relation": "CONTEXT", "reason": gap, "purpose_check": purpose_check.copy()}
+        if ref["relation"] == "SUPPORT" else ref
+        for ref in references
+    ]
+    return references, "UNCERTAIN", list(dict.fromkeys([gap, *missing]))[:20], gap
+
+
 def check_cited_support(claim, references, coverage, missing, reason, evidence=None):
     if coverage in {"FULL", "PARTIAL"} and evidence:
         statement = claim["statement"]
@@ -870,39 +869,3 @@ def check_cited_opposition(claim, references, coverage, missing, reason, evidenc
     if not any(ref["relation"] in {"SUPPORT", "OPPOSE"} for ref in checked):
         coverage = "UNCERTAIN"
     return checked, coverage, list(dict.fromkeys([*gaps, *missing]))[:20], gaps[0]
-
-
-def apply_payment_scope(fragment, claim, assessment, evidence):
-    if not any(ref["relation"] == "SUPPORT" for ref in assessment["references"]):
-        return assessment
-    assertion = claim["quote"]
-    if ATTRIBUTED.search(containing_sentence(fragment, claim["start"], claim["end"])):
-        return assessment
-
-    negative = bool(NEGATIVE.search(assertion))
-    if not negative and not PAID.search(assertion):
-        return assessment
-
-    missing = ("请补充同一债务在相关期间、账户和渠道的完整付款记录。" if negative else
-               "请补充能证明该笔资金实际支付或交付的记录。")
-    references = []
-    changed = False
-    for ref in assessment["references"]:
-        if ref["relation"] == "SUPPORT":
-            item = evidence[ref["evidence_id"]]
-            source = containing_sentence(item.text, ref["start"], ref["end"])
-            limited = ATTRIBUTED.search(source) or (OBLIGATION.search(source) and not RECEIVED.search(source))
-            if negative or limited:
-                reason = "该材料无法证明完整付款范围。" if negative else "该句只记载约定或当事人说法。"
-                ref = {**ref, "relation": "CONTEXT", "reason": reason}
-                changed = True
-        references.append(ref)
-
-    if not changed:
-        return assessment
-    supported = any(ref["relation"] == "SUPPORT" for ref in references)
-    opposed = any(ref["relation"] == "OPPOSE" for ref in references)
-    verdict = ("CONFLICT" if supported else "CONTRADICTED") if opposed else ("PARTIAL" if supported else "INDETERMINATE")
-    return {**assessment, "verdict": verdict, "coverage": "PARTIAL" if supported else "UNCERTAIN",
-            "references": references, "missing": list(dict.fromkeys([missing, *assessment["missing"]]))[:20],
-            "reason": missing, "search_hint": "付款记录" if negative else "实际支付"}

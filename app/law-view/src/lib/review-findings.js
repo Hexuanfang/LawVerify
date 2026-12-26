@@ -1,4 +1,4 @@
-import { claimDecisionCurrent, reviewDisplayMessage } from './harness.js';
+import { claimDecisionCurrent, fieldReviewCurrent, reviewDisplayMessage } from './harness.js';
 import { closed, needsSupply } from './review.js';
 
 export const findingGroups = [
@@ -17,6 +17,30 @@ const legalFailures = {
   PROFILE_QUOTE_UNVERIFIED: '引用原文未核实', LEGAL_REFERENCE_LIMIT: '部分法源引用尚未执行',
 };
 
+export function statuteReplacement(reference) {
+  const verification = reference?.verification;
+  const candidate = verification?.verified_replacement;
+  const source = candidate?.source;
+  if (reference?.kind !== 'statute' || reference.status !== 'REVIEW_REQUIRED' ||
+      verification?.temporal_status !== 'OUTSIDE_DOCUMENTED_WINDOW' ||
+      candidate?.temporal_status !== 'WITHIN_DOCUMENTED_WINDOW' ||
+      !candidate.name || !source?.locator || !source.version || !source.authority ||
+      !candidate.verifiedText?.trim() || !candidate.verifiedSources?.length) return null;
+  const locator = /^\d+$/.test(source.locator) ? `第${source.locator}条` : source.locator;
+  return {label: `《${candidate.name}》${locator}`, text: candidate.verifiedText, authority: source.authority,
+    version: source.version, url: source.url, original: reference.anchor?.quote};
+}
+
+export function statuteRevision(item) {
+  const proposals = (item?.harnessResult?.legal_references?.items || []).map(statuteReplacement).filter(Boolean);
+  if (proposals.length !== 1) return null;
+  const proposal = proposals[0];
+  const original = proposal.original;
+  if (!original || !item.text?.includes(original) || item.text.indexOf(original) !== item.text.lastIndexOf(original) ||
+      /[”"\r\n]/.test(proposal.text)) return null;
+  return {...proposal, revised: item.text.replace(original, () => `${proposal.label}规定：“${proposal.text}”`)};
+}
+
 function legalFindings(item) {
   const legal = item.harnessResult?.legal_references;
   const represented = new Set();
@@ -28,7 +52,10 @@ function legalFindings(item) {
     const identity = reference.identity || {};
     const name = [identity.name || identity.public_case_label || identity.case_number, identity.provision].filter(Boolean).join(' ');
     if (issue) represented.add(issue);
-    const reason = legalFailures[code] || (verification.citation?.status ? '引用文本仍待核实' : verification.temporal_status ? '法源适用时点仍待核实' : '法源仍待核实');
+    const candidate = statuteReplacement(reference);
+    const reason = candidate ? `原条文超出适用期，建议复核${candidate.label}（${candidate.authority} · ${candidate.version}）` :
+      legalFailures[code] || (verification.temporal_status === 'OUTSIDE_DOCUMENTED_WINDOW' ? '事实日期超出原条文适用期' :
+        verification.citation?.status ? '引用文本仍待核实' : verification.temporal_status ? '法源适用时点仍待核实' : '法源仍待核实');
     return [{key:reference.citation_id || reference.id || name || code, title:name, reason}];
   });
   for (const issue of legal?.issues || []) if (!represented.has(issue)) {
@@ -120,9 +147,15 @@ export function reviewFindings(record, documentRows) {
     for (const diagnostic of review?.diagnostics || []) {
       if (diagnostic.kind === 'CLAIM_NOT_EXECUTED' && checks.has(diagnostic.check_id)) continue;
       const quotes = diagnostic.anchor_refs?.map(anchor => anchor.quote).filter(Boolean) || [];
-      const id = JSON.stringify([document.id, 'diagnostic', diagnostic.kind, diagnostic.check_id, diagnostic.anchor_refs, diagnostic.reason]);
+      const id = JSON.stringify([document.id, 'diagnostic', diagnostic.kind, diagnostic.field_id, diagnostic.check_id, diagnostic.anchor_refs, diagnostic.reason]);
       if (seenDiagnostics.has(id)) continue;
       seenDiagnostics.add(id);
+      if(diagnostic.field_id&&diagnostic.kind==='MISSING_FIELD'){
+        const confirmed=fieldReviewCurrent(receipt,diagnostic);
+        findings.push({...base,id,category:confirmed?'confirmed':'review',title:diagnostic.field,
+          detail:confirmed?receipt.fieldDecisions[diagnostic.field_id].reason:diagnostic.reason,reviewState:confirmed?'已确认不适用':'待确认适用性'});
+        continue;
+      }
       const claim = checks.get(diagnostic.check_id);
       const item = items.find(row => row.fragmentId === claim?.fragment_id && Boolean(claim?.fragment_id));
       findings.push({ ...base, id, category: 'incomplete', title: quotes.join(' / ') || '待核原文范围',

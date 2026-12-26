@@ -14,7 +14,10 @@ DOCUMENT_TYPES = ("民事起诉状", "答辩状", "代理词", "上诉状", "二
 MATERIAL_TYPES = ("民事判决书", "民事裁定书", "送达回证", "借款合同", "买卖合同", "补充协议", "合同", "银行回单", "银行流水", "放款及还款流水", "货款分配流水", "合同对账单", "送货单", "交付记录", "签收单", "验收单", "发票", "仲裁协议", "仲裁通知", "仲裁受理通知书", "仲裁答辩通知书", "仲裁反请求通知书", "仲裁补充协议", "仲裁异议提交记录", "仲裁庭审记录", "补正裁定书", "民事送达回证", "法条", "案例", "未分类")
 JUDGMENTS = {"民事判决书", "民事裁定书"}
 CASE_NUMBER = re.compile(r"[(（][0-9]{4}[)）][\u3400-\u9fff0-9]{2,22}[0-9]+号")
-SCOPE_KINDS = {"full": None, "facts": {"fact", "legal", "exhibit", "general"}, "requests": {"request"}}
+REVIEW_CATEGORIES = ("facts", "amounts", "legal")
+SCOPE_KINDS = {"full": None, "facts": {"fact", "legal", "exhibit", "general"}, "requests": {"request"},
+               "facts_evidence": {"request", "fact", "exhibit", "general"},
+               "facts_amounts": {"request", "fact", "exhibit", "general"}}
 EVENT_KINDS = ("PAYMENT", "DELIVERY", "CONTRACT", "LOAN_DRAW", "PRINCIPAL_REPAYMENT", "REFUND", "REVERSAL", "SERVICE", "DECISION", "CLAIM", "OTHER")
 EVENT_FACT_FIELDS = ("amount", "date", "identifier", "currency")
 FACT_FIELDS = (*EVENT_FACT_FIELDS, "subject", "counterparty", "matter", "case_number", "rate")
@@ -168,6 +171,14 @@ def confirmed_materials(upstream):
     return scopes
 
 
+def review_categories(upstream):
+    selected = upstream.get("confirmed", {})
+    categories = selected.get("checkCategories", list(REVIEW_CATEGORIES))
+    if not isinstance(categories, list) or not categories or any(value not in REVIEW_CATEGORIES for value in categories):
+        raise ValueError("请选择有效的核验检查项。")
+    return [value for value in REVIEW_CATEGORIES if value in categories]
+
+
 def scope_mode(upstream):
     mode = upstream.get("confirmed", {}).get("scope", upstream.get("preparationScope", "full"))
     if not isinstance(mode, str) or mode not in SCOPE_KINDS:
@@ -267,16 +278,19 @@ def document_candidates(report, upstream, *, decomposition=None):
     courts = {match[1].strip() for match in re.finditer(r"(?m)^\s*(?:此致\s*)?([^\n，；。]{2,70}(?:人民法院|仲裁委员会))\s*$", "\n".join(row["text"] for row in rows))}
     if len(courts) == 1:
         suggested["court"] = next(iter(courts))
-    causes = {name for name in ("买卖合同纠纷", "服务合同纠纷", "民间借贷纠纷") if name in head}
+    causes = {name for name in ("买卖合同纠纷", "服务合同纠纷", "民间借贷纠纷", "合伙合同纠纷") if name in head}
     if len(causes) == 1:
         suggested["type"] = next(iter(causes))
+    defense_roles = {match[1] for match in re.finditer(r"(?m)^\s*答辩人\s*[（(](原告|被告)[）)]\s*[:：]", head)}
+    if len(defense_roles) == 1:
+        suggested["side"] = next(iter(defense_roles))
     roles = list(dict.fromkeys(f"{match[1]}：{match[2].strip()}" for match in re.finditer(r"(?m)^(原告|被告|原审原告|原审被告|上诉人|被上诉人|申请人|被申请人|答辩人)\s*[:：]\s*([^\n，；。]{1,100})", head)))
     if roles:
         suggested["document_roles"] = "；".join(roles)[:500]
     title = primary.get("name") if primary.get("name") in DOCUMENT_TYPES[:-1] else None
     stage = primary.get("suggested_stage") if title and primary.get("subtype") != "defense" and primary.get("suggested_stage") in {
         "first_instance", "second_instance", "final_award"} else None
-    return {"sourceKey": upstream.get("sourceKey"), "case": upstream.get("case", {}), "stage": upstream.get("stage"),
+    return {"sourceKey": upstream.get("sourceKey"), "sourceInputsKey": upstream.get("sourceInputsKey"), "case": upstream.get("case", {}), "stage": upstream.get("stage"),
             "documentType": title, "suggestedStage": stage, "dates": dates,
             "materials": upstream.get("materials", []), "caseNumbers": numbers, "suggestedCase": suggested,
             "caseDetailsCandidates": case_details(report, upstream.get("materials", [])),
@@ -296,6 +310,8 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
     selected = upstream.get("confirmed", {})
     legal = selected.get("legal", {})
     legal = legal if isinstance(legal, dict) else {}
+    categories = review_categories(upstream)
+    legal_enabled = online and "legal" in categories and scope_mode(upstream) not in ("facts_evidence", "facts_amounts")
     choices = selected.get("materials") or {}
     choices = choices if isinstance(choices, dict) else {}
     known_numbers = {case_identity(number) for material in candidates["materials"] for number in material["numbers"]
@@ -306,10 +322,12 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
                              if row.get("blockId") and row.get("value"))
     permitted = {case_identity(number) for number in legal.get("externalCases", []) if isinstance(number, str)} if isinstance(legal.get("externalCases"), list) else set()
     profile = {"case_context": {"case": upstream["case"], "scope": scope_mode(upstream)},
-               "legal_egress": {"statutes": online and legal.get("statutes") is True,
-                                "guiding_cases": online and legal.get("guidingCases") is True,
+               "legal_egress": {"statutes": legal_enabled and legal.get("statutes") is True,
+                                "guiding_cases": legal_enabled and legal.get("guidingCases") is True,
                                 "external_case_numbers": [number for number in candidates["caseNumbers"]
-                                                          if online and case_identity(number) in permitted - known_numbers]}}
+                                                          if legal_enabled and case_identity(number) in permitted - known_numbers]}}
+    if "checkCategories" in selected:
+        profile["review_categories"] = categories
     own = {}
     for material_id, number in own_case_documents(upstream).items():
         keys = [row for row in catalog["initial_evidence"] if row["document_id"] == material_id]
@@ -397,7 +415,7 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
             events[key] = {"kind": event, "matter": requirement["matter"], "check_ids": [key], "fields": event_fields}
         if choice.get("caseSearch") is True:
             issue["case_search"] = True
-            if online and choice.get("caseSearchAuthorized") is True:
+            if legal_enabled and choice.get("caseSearchAuthorized") is True:
                 requested_searches.add(issue_id)
     if checks:
         profile["direction_review"] = {"approved": True, "snapshot": snapshot, "checks": checks, "issues": issues}

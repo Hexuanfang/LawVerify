@@ -1693,6 +1693,8 @@ dependencies = [
 name = "lawverify-desktop"
 version = "0.4.1"
 dependencies = [
+ "dunce",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

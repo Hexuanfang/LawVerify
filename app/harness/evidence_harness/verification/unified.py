@@ -7,7 +7,7 @@ from evidence_harness.verification.procedure_review import statement_document_id
 from evidence_harness.legal.legal_egress import identity_text
 from evidence_harness.legal.legal_references import CASE_NUMBER, finish_references, references_in, schedule_references
 from evidence_harness.core.service_contracts import fields, require_snapshot_fragment, snapshot_ref
-from evidence_harness.runtime.skill_runtime import skill_handler
+from evidence_harness.runtime.skill_runtime import invoke_skill, skill_run
 from evidence_harness.verify import BatchItem, _Run
 
 
@@ -34,9 +34,9 @@ def verification_context(authority, value, *required):
 
 
 def deterministic_check(review, procedure, fragment, evidence, fragment_start=None):
-    return (skill_handler("harness-recalculate-deadline", "appeal")(review, procedure, fragment, evidence, fragment_start=fragment_start)
-            or skill_handler("harness-recalculate-amount", "loan")(review, fragment, evidence, fragment_start=fragment_start)
-            or skill_handler("harness-recalculate-amount", "sale")(review, fragment, evidence, fragment_start=fragment_start))
+    return (invoke_skill("S3", "appeal", review, procedure, fragment, evidence, fragment_start=fragment_start)
+            or invoke_skill("S4", "loan", review, fragment, evidence, fragment_start=fragment_start)
+            or invoke_skill("S4", "sale", review, fragment, evidence, fragment_start=fragment_start))
 
 
 def fragment_calculations(review, procedure, fragment, evidence, structured, fragment_start=None):
@@ -72,14 +72,21 @@ def fragment_inputs(verifier, authority, review, procedure, data, run, coordinat
     if structured is not None:
         structured.runner.fragment_id = run.fragment_id
     references = references_in(fragment, review.citation_policy)
-    calculations = fragment_calculations(review, procedure, fragment, evidence, structured, run.fragment_start)
+    calculations = (fragment_calculations(review, procedure, fragment, evidence, structured, run.fragment_start)
+                    if "amounts" in review.categories else [])
     checked = tuple((item["start"], item["end"]) for item in calculations)
     checked += structured.spans if structured is not None else ()
     run.citation_spans = [(item.start, item.end) for item in references] + list(checked)
     ordinary = has_unchecked_text(fragment, run.citation_spans, references) if structured is not None else not calculations
     # 文书列值的算术复算不代替同一原文中的真实事实核验。
-    for arithmetic in skill_handler("harness-recalculate-amount", "loss_share")(fragment):
-        calculations.append(arithmetic | {"claim_id": f"d{len(calculations) + 1}"})
+    if "amounts" in review.categories:
+        for arithmetic in invoke_skill("S4", "loss_share", fragment):
+            calculations.append(arithmetic | {"claim_id": f"d{len(calculations) + 1}"})
+    if "facts" not in review.categories:
+        ordinary = False
+        if has_unchecked_text(fragment, run.citation_spans, references):
+            run.issue("UNPROCESSED_FRAGMENT", "split")
+            run.unprocessed = [{"start": 0, "end": len(fragment), "quote": fragment}]
     if structured is not None and structured.procedural:
         references = [item for item in references if item.identity.get("case_number") not in structured.private_numbers]
         run.private_documents |= structured.runner.private_documents
@@ -118,6 +125,7 @@ def fragment_result(run, fragment, calculations, structured, review, procedure, 
     return verification_result(evidence, law, reviewed)
 
 
+@skill_run
 def verify_document(verifier, authority, review, data, *, progress=None):
     procedure, event_date = verification_context(authority, data, "fragment", "initial_evidence")
     run = _Run(verifier, None, procedure)
@@ -128,17 +136,17 @@ def verify_document(verifier, authority, review, data, *, progress=None):
     if progress is not None:
         progress.begin(run.run_id)
         run.emit("fragment", "started")
-    if not ordinary and structured is None:
+    if not ordinary and structured is None and (not references or "facts" in review.categories):
         result = fragment_result(run, fragment, calculations, structured, review, procedure, event_date)
     else:
         legal_started = legal_progress(run, references, structured)
         with schedule_references([(fragment, references)], review, run.clock, run.deadline, event_date, procedure) as reviews:
             if ordinary:
                 if evidence and getattr(verifier.model, "supports_combined_evidence", False):
-                    skill_handler("harness-verify-evidence", "batch")(
+                    invoke_skill("S1", "batch",
                         run, [BatchItem("single", "b1", run, fragment, evidence)])
                 else:
-                    skill_handler("harness-verify-evidence", "single")(run, fragment, evidence)
+                    invoke_skill("S1", "single", run, fragment, evidence)
             result = fragment_result(run, fragment, calculations, structured, review, procedure, event_date,
                                      reviews[0], legal_started=legal_started)
     shared_conflicts(review, [result])

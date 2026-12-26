@@ -7,8 +7,8 @@ from .decomposition import fingerprint, utf16_size
 from .decomposition_claims import (AMOUNT, CASE, CONDITION, CROSS, DATE, ERR, EVIDENCE, FOCUS, LAW, LEGAL,
                                     NEGATIVE, PROC, PURPOSE, RATE, REPORTER, SUBJECT, TERM, ADJUDICATOR_ROLE, IMPLICIT_AWARD,
                                     INDEPENDENT_SWITCH, RULE_VERSION, TEMPORAL_LEAD, AGREEMENT_TEMPORAL_LEAD, anchor, attribution_only, candidate, clauses,
-                                    derived_calculation, recorded_fact, reported_actor, select_elements, table_columns, text_ranges)
-from .decomposition_normalization import anchor_key, fields_for, semantic_key, stable_id
+                                    derived_calculation, protected_quotes, recorded_fact, reported_actor, response_target_heading, select_elements, table_columns, text_ranges)
+from .decomposition_normalization import anchor_key, fields_for, occurrence_key, semantic_key, stable_id
 from .statement_patterns import IDENTIFIER
 
 
@@ -23,7 +23,7 @@ CLAUSE_SWITCH = re.compile(INDEPENDENT_SWITCH.pattern + r"|[，,]\s*(?=(?:我方
 HISTORICAL_NOTICE = re.compile(r"(?:发出|致送|发送|发函|寄送|送达)[^。！？；]{0,70}(?:函|通知)")
 
 
-def mechanical_inventory(blocks, regions):
+def mechanical_inventory(blocks, regions, *, verify_payments=False):
     """仅确认原文直接表示的身份、独立请求、证据身份及引文编号。
 
     请求拆分采用独立的请求区语法，事实、法律评价与复杂程序语义仍须语义复核。
@@ -36,6 +36,16 @@ def mechanical_inventory(blocks, regions):
         region = regions[block["region_id"]]
         allowed = region["allowed_elements"]
         text = block["text"]
+        if verify_payments and block["kind"] == "fact" and "E-FACT" in allowed:
+            from harness.evidence_harness.core.payment_records import payment_record
+
+            # 独立于 D3 的句子切分，按完整交易语法从原文回切。
+            if payment_record(text):
+                end = len(text.rstrip("。."))
+                rows.append(candidate("E-FACT", region, [anchor(block, 0, end)], method="INDEPENDENT_RULE"))
+                continue
+        if response_target_heading(text, region):
+            continue
         if region["confidence"] == "HIGH" and "E-SUBJ" in allowed and SUBJECT.match(text):
             rows.append(candidate("E-SUBJ", region, [anchor(block, 0, len(text))], method="INDEPENDENT_RULE"))
             continue
@@ -68,11 +78,21 @@ def mechanical_inventory(blocks, regions):
                 if element in allowed:
                     offset = left + len(raw) - len(raw.lstrip())
                     rows.append(candidate(element, region, [anchor(block, offset, offset + len(clean))], method="INDEPENDENT_RULE"))
+            else:
+                # 只确认逐字引用身份，法律论证及案例适用性仍由完整语义复核处理。
+                if "E-LAW" in allowed:
+                    for match in LAW.finditer(raw):
+                        if match.group().startswith("《") and LAW.fullmatch(match.group()):
+                            rows.append(candidate("E-LAW", region, [anchor(block, left + match.start(), left + match.end())], method="INDEPENDENT_RULE"))
+                citation_context = raw + "\n" + str(block.get("section") or "")
+                if ("E-CASE" in select_elements(raw, block, region) and re.search(r"参见|参考|参照|援引|另案|类案|案例|判例|裁判观点", citation_context)):
+                    for match in CASE.finditer(raw):
+                        rows.append(candidate("E-CASE", region, [anchor(block, left + match.start(), left + match.end())], method="INDEPENDENT_RULE"))
     return rows
 
 
 def check_signature(row):
-    return (row["element_type"], row["region_id"], tuple(sorted(anchor_key(a) for a in row["anchors"])))
+    return (row["element_type"], row["region_id"], tuple(sorted(occurrence_key(a) for a in row["anchors"])))
 
 
 def expected_check_id(plan, row):
@@ -210,6 +230,8 @@ def original_semantics_supported(row, indexed, regions):
     text, kind = row["statement"], row["element_type"]
     region = regions[row["region_id"]]
     blocks = [indexed[anchor_key(a)[:3]] for a in row["anchors"]]
+    if any(response_target_heading(block["text"], region) for block in blocks):
+        return False
     supported = {
         "E-SUBJ": bool(SUBJECT.match(text)),
         "E-CLAIM": bool(REQUEST_START.match(text) or (any(b["kind"] == "request" or REQUEST_START.match(b["text"]) for b in blocks) and re.match(RELIEF, text))),
@@ -241,8 +263,15 @@ def original_semantics_supported(row, indexed, regions):
         raw = block["text"].encode("utf-16-le")
         left = len(raw[:(a["start"]-offset)*2].decode("utf-16-le"))
         right = left + len(a["quote"])
-        sentence_start = max((m.end() for m in SENTENCE_BOUNDARY.finditer(block["text"], 0, left)), default=0)
-        next_boundary = SENTENCE_BOUNDARY.search(block["text"], right)
+        quoted = protected_quotes(block["text"])
+        if any(left < end and start < right and not (left < start and end <= right) for start, end in quoted):
+            return False
+        # A literal, explicitly typed citation identifies a legal source; neighboring legal analysis is a separate scope.
+        if (kind == "E-LAW" and LAW.fullmatch(a["quote"].strip()) or kind == "E-CASE" and CASE.fullmatch(a["quote"].strip())):
+            continue
+        boundaries = [m for m in SENTENCE_BOUNDARY.finditer(block["text"]) if not any(start <= m.start() < end for start, end in quoted)]
+        sentence_start = max((m.end() for m in boundaries if m.end() <= left), default=0)
+        next_boundary = next((m for m in boundaries if m.start() >= right), None)
         sentence_end = next_boundary.start() if next_boundary else len(block["text"])
         if kind == "E-FACT":
             if AGREEMENT_TEMPORAL_LEAD.fullmatch(a["quote"].strip()):

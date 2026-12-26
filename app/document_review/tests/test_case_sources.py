@@ -6,7 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from document_review.association import attach_evidence, candidate, indexed_evidence, source_catalog
+from document_review.association import (PreparationCacheMiss, attach_evidence, candidate, indexed_evidence,
+                                         payment_candidates, source_catalog)
 from document_review.case_sources import current_sources
 from retrieval.doclingrag.evidence_v2 import Cell, Record
 from retrieval.doclingrag.index import STRUCTURED_INDEX_VERSION, Evidence, add_evidence, initialize
@@ -16,6 +17,102 @@ from retrieval.doclingrag.http_search import search_document_index
 
 
 class CurrentSourcesTests(unittest.TestCase):
+    def test_payment_retrieval_routes_only_unique_complete_authorized_records(self):
+        from document_review.payment_tasks import payment_retrieval
+
+        text = "甲公司于2026年3月1日支付回单编号A-101的货款人民币1200元。"
+        competing = text.replace("A-101", "A-102")
+        missing = text.replace("A-101", "A-103")
+        rows = [text.replace("1200", "1500"), competing, "回单 A-102 另有退款说明。"]
+        path = Path(self.enterContext(TemporaryDirectory())) / "case.sqlite"
+        with closing(sqlite3.connect(path)) as db, db:
+            initialize(db)
+            add_evidence(db, [Evidence("bank.docx", str(i), (), row) for i, row in enumerate(rows)])
+            store_provenance(db, {"case_id": "case", "snapshot_id": "app-1"},
+                             {"bank.docx": ("doc", "1", "f" * 64)})
+        scope, documents = source_catalog(path)
+        material = {"kind": "未分类", "document_id": "doc", "document_version": "1"}
+        authority = {"materials": [material]}
+        blocks = [{"id": f"b{i}", "kind": "fact", "text": value}
+                  for i, value in enumerate((text, competing, missing), 1)]
+        identity = {"material_restrictions": []}
+        found = payment_retrieval(blocks, path, scope, documents, authority, identity)
+        self.assertEqual(list(found), [text])
+        self.assertEqual(found[text][0]["text"], rows[0])
+        with patch("document_review.association.retrieve_candidates", return_value={competing: [], missing: []}) as retrieve:
+            attach_evidence(blocks, path, scope, documents, 1, None, None, materials=[material], payment_matches=found)
+        self.assertEqual(retrieve.call_args.args[0], blocks[1:])
+        self.assertEqual(blocks[0]["citations"]["evidence"], found[text])
+        for restriction in ({"subject": "乙公司"}, {"kind": "裁判文书"}, {"account": "888"}):
+            limited = {"materials": [{**material, **restriction}]}
+            self.assertFalse(payment_retrieval(blocks, path, scope, documents, limited, identity))
+        with self.assertRaises(ValueError):
+            payment_retrieval(blocks, path, {**scope, "index_generation": "stale"}, documents, authority, identity)
+
+    def test_payment_lookup_requires_complete_unique_bank_records(self):
+        text = "甲公司于2026年3月1日支付回单编号A-101的货款人民币1200元。"
+        other = text.replace("A-101", "A-102")
+        materials = [{"kind": "银行回单", "document_id": "doc", "document_version": "1"}]
+        blocks = [{"id": "b1", "kind": "fact", "text": text}]
+        for rows, expected in (([text, other], True), ([text, text], False),
+                               ([text, text.replace("1200", "1500")], False),
+                               ([text, "该笔款项已经退还。"], False), ([other], False)):
+            with self.subTest(rows=rows), TemporaryDirectory() as folder:
+                path = Path(folder) / "case.sqlite"
+                with closing(sqlite3.connect(path)) as db, db:
+                    initialize(db)
+                    add_evidence(db, [Evidence("bank.docx", str(i), (), row) for i, row in enumerate(rows)])
+                    store_provenance(db, {"case_id": "case", "snapshot_id": "app-1"},
+                                     {"bank.docx": ("doc", "1", "f" * 64)})
+                scope, documents = source_catalog(path)
+                found = payment_candidates(blocks, path, scope, documents, materials)
+                self.assertEqual(found is not None, expected)
+                if expected:
+                    ref, = found[text]
+                    self.assertEqual(ref["text"], text)
+                    self.assertEqual(indexed_evidence(path, scope, documents, [ref["evidence_id"]], 1),
+                                     {ref["evidence_id"]: ref})
+                    self.assertIsNone(payment_candidates(blocks, path, scope, documents, [{"kind": "未分类"}]))
+                    with self.assertRaises(ValueError):
+                        payment_candidates(blocks, path, {**scope, "index_generation": "stale"}, documents, materials)
+                else:
+                    with patch("document_review.association.retrieve_candidates") as retrieve:
+                        with self.assertRaises(PreparationCacheMiss):
+                            attach_evidence(blocks, path, scope, documents, 1, None, None, materials=materials,
+                                            cache_only=True)
+                        retrieve.assert_not_called()
+
+    def test_cached_single_payment_requires_current_unique_proof(self):
+        text = "甲公司于2026年3月1日支付回单编号A-101的货款人民币1200元。"
+        other = text.replace("A-101", "A-102")
+        blocks = [{"id": "b1", "kind": "fact", "text": text}, {"id": "b2", "kind": "fact", "text": other}]
+        path = Path(self.enterContext(TemporaryDirectory())) / "case.sqlite"
+        with closing(sqlite3.connect(path)) as db, db:
+            initialize(db)
+            add_evidence(db, [Evidence("bank.docx", str(i), (), text if i == 0 else f"原件第{i}项")
+                              for i in range(12)])
+            store_provenance(db, {"case_id": "case", "snapshot_id": "app-1"},
+                             {"bank.docx": ("doc", "1", "f" * 64)})
+        scope, documents = source_catalog(path)
+        rows = [candidate({"case_id": "case", "path": "bank.docx", "document_id": "doc", "document_version": "1",
+                           "location": {"position": str(i), "pages": []},
+                           "text": text if i == 0 else f"原件第{i}项"}, documents, "case") for i in range(12)]
+        cached = {text: rows[:1], other: rows[1:11]}
+        with patch("document_review.association.cached_candidates", return_value=cached), \
+                patch("document_review.association.retrieve_candidates") as retrieve:
+            attach_evidence(blocks, path, scope, documents, 1, None, None, cache_only=True,
+                            previous_connections={"scope": scope}, payment_matches={text: rows[:1]})
+            self.assertEqual([len(row["checks"][0]["evidence_ids"]) for row in blocks], [1, 10])
+            for proof in ({}, {text: rows[1:2]}):
+                with self.assertRaises(PreparationCacheMiss):
+                    attach_evidence(blocks, path, scope, documents, 1, None, None, cache_only=True,
+                                    previous_connections={"scope": scope}, payment_matches=proof)
+            cached[other] = rows[1:10]
+            with self.assertRaises(PreparationCacheMiss):
+                attach_evidence(blocks, path, scope, documents, 1, None, None, cache_only=True,
+                                previous_connections={"scope": scope}, payment_matches={text: rows[:1]})
+            retrieve.assert_not_called()
+
     def test_desktop_adaptive_ordinary_budget_preserves_simple_query_and_expands_complex_query(self):
         simple = "双方已经签订设备合同。"
         complex_text = "双方签订设备采购合同，约定总价10000元，已支付5000元，尚欠货款5000元。"

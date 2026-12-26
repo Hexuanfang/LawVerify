@@ -1,15 +1,34 @@
 """当前准备缓存的分页读取、预览和原子编辑提交。"""
 
 from copy import deepcopy
+from collections import defaultdict
 from datetime import datetime, timezone
 from threading import Event
 
 from document_review.claim_edits import apply_edit, claim_closure, claim_fragments, original_only_ids, plan_binding, validate_ledger
-from document_review.claim_handoff import claim_binding
+from document_review.claim_handoff import claim_binding, original_scope_blocks
 from document_review.decomposition import PLAN_FILE, fingerprint, rebind_decomposition
 
 from . import preparation
 from .files import RequestError, encode, is_id
+
+
+def unresolved_range_count(ranges):
+    """同一原文内重叠或相接的待解析区间只计算一次，保留原始诊断记录。"""
+    intervals = defaultdict(list)
+    for row in ranges:
+        key = (row["origin"], row.get("attachment_id"), row["block_id"])
+        intervals[key].append((row["start"], row["end"]))
+    count = 0
+    for spans in intervals.values():
+        end = None
+        for left, right in sorted(spans):
+            if end is None or left > end:
+                count += 1
+                end = right
+            else:
+                end = max(end, right)
+    return count
 
 
 def current_plan(workspace, request):
@@ -92,7 +111,7 @@ def pending_supplements(snapshot, document, receipt):
             and (task.get('checked') or {}).get(document['id'], {}).get('binding') != supplement_binding(snapshot, task)]
 
 
-def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_ids, max_fragments, manifest, *, allow_expansion=False, base=None):
+def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_ids, max_fragments, manifest, *, allow_expansion=False, base=None, history=None):
     expected = sorted(task['id'] for task in tasks)
     if not isinstance(task_ids, list) or not expected or any(not is_id(key) for key in task_ids) or sorted(task_ids) != expected:
         raise RequestError('补证待办范围已变化，请重新确认定向重核。')
@@ -105,16 +124,31 @@ def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_id
                 raise RequestError('补充凭证尚待解析或纳入证据范围，请先整理材料。')
     by_id = {row['check_id']: row for row in plan['checks']}
     mappings = {row['check_id']: row.get('fragment_id') for row in plan['dispatch_mapping']}
-    # 共享证据变化或原文无法唯一绑定时，必须重新确认本份文书的完整范围。
+    # 原文或历史身份无法唯一绑定时，必须重新确认本份文书的完整范围。
     identity = plan['input_identity']
     selected = set()
-    full = receipt.get('scope', {}).get('index_generation') != identity['index_generation'] or receipt.get('document', {}).get('sha256') != identity['document_version']
+    full = receipt.get('document', {}).get('sha256') != identity['document_version']
+    if receipt.get('scope', {}).get('index_generation') != identity['index_generation']:
+        # 只把有完整历史依赖的片段列为候选。执行前仍须重新匹配指纹和当前原件。
+        previous = (history or {}).get('receipt', {})
+        dependencies = (history or {}).get('dependencies', {}).get('fragments', {})
+        full = full or not (history and history.get('status') in ('COMPLETE', 'PARTIAL')
+                            and history.get('run_id') == receipt.get('historyRunId')
+                            and history.get('document_id') == document['id']
+                            and previous.get('claim_review') == receipt.get('claimReview')
+                            and previous.get('scope') == receipt.get('scope')
+                            and any(row.get('eligible') and (history['status'] == 'COMPLETE' or row.get('payment_source'))
+                                    for row in dependencies.values()))
+        selected.update(cid for cid, fid in mappings.items() if not dependencies.get(fid, {}).get('eligible')
+                        or history and history.get('status') == 'PARTIAL' and not dependencies[fid].get('payment_source'))
+    requested = set()
     for task in tasks:
         matches = [row['check_id'] for row in plan['checks'] if task.get('anchors') and row.get('anchors') == task['anchors']]
         if task.get('documentId') != document['id'] or len(matches) != 1 or not mappings.get(matches[0]):
             full = True
         else:
-            selected.add(matches[0])
+            requested.add(matches[0])
+    selected.update(requested)
     affected = set(by_id) if full else claim_closure(plan, selected)
     fragments = claim_fragments(plan)
     required = set(max_fragments) if full else {fid for cid in affected for fid in fragments.get(cid, set())}
@@ -127,11 +161,19 @@ def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_id
         full, required, affected = True, set(max_fragments), set(by_id)
     if not required:
         raise RequestError('当前文书没有可重核片段。')
-    return {**(base or {}), 'requested_check_ids': sorted(selected | set((base or {}).get('requested_check_ids', []))),
+    return {**(base or {}), 'requested_check_ids': sorted(requested | set((base or {}).get('requested_check_ids', []))),
             'affected_check_ids': sorted(affected), 'required_fragment_ids': sorted(required), 'max_fragment_ids': sorted(max_fragments),
             'unmapped_check_ids': sorted(cid for cid in affected if not mappings.get(cid)), 'full_scope_required': full,
             'allow_expansion': allow_expansion, 'affected_claims': scope_claims(plan, affected),
             'supplement_task_ids': expected, 'supplement_bindings': {task['id']: supplement_binding(snapshot, task) for task in tasks}}
+
+
+def supplement_history(workspace, case_id, receipt):
+    from .review_history import ReviewHistory
+    try:
+        return ReviewHistory(workspace).read(case_id, receipt.get('historyRunId'))
+    except RequestError:
+        return None
 
 
 def edit_selection_scope(plan, document, receipt, revision, max_fragments, *, allow_expansion=False):
@@ -226,7 +268,8 @@ def page(workspace, request):
     if query.get('supplementTaskIds') is not None:
         manifest = preparation.inputs(workspace, request, Event())[0]
         scope = supplement_selection_scope(plan, document, receipt, snapshot, pending_supplements(snapshot, document, receipt),
-                                           query['supplementTaskIds'], [row['id'] for row in preparation.read_json(associated / 'connections.json')['blocks']], manifest, base=scope)
+                                           query['supplementTaskIds'], [row['id'] for row in preparation.read_json(associated / 'connections.json')['blocks']], manifest, base=scope,
+                                           history=supplement_history(workspace, request['caseId'], receipt))
     if kind == "claims":
         rows = plan["checks"]
         search = query.get("query", "")
@@ -247,6 +290,7 @@ def page(workspace, request):
             candidates = {row["candidate_id"]: row for row in check_candidates(draft, blocks, decomposition=plan, initial=catalog["initial_evidence"])}
         dispatch = {row["check_id"]: row for row in plan["dispatch_mapping"]}
         result = [{**row, "binding": claim_binding(plan, row), "candidate": candidates.get(row["check_id"]),
+                   **({"originalScope": True} if row["check_id"] not in candidates and original_scope_blocks(plan, row["anchors"]) else {}),
                    **({"originalOnly": True} if row["check_id"] in original_only_ids(plan) else {}),
                    **({"editAudit": audits[row["manual_edit_id"]]} if row.get("manual_edit_id") in audits else {}),
                    "fragmentId": dispatch.get(row["check_id"], {}).get("fragment_id")} for row in current]
@@ -264,7 +308,8 @@ def page(workspace, request):
                                                   *row.get("member_check_ids", [])]]
         result = rows[offset:offset + limit]
     return {"revision": request["revision"], "planBinding": binding, "kind": kind, "offset": offset,
-            "total": len(rows), "rows": result, **({"selectionScope": scope} if scope else {})}
+            "total": len(rows), "rows": result, "unresolvedRangeCount": unresolved_range_count(plan["review"].get("unresolved_ranges", [])),
+            **({"selectionScope": scope} if scope else {})}
 
 
 def preview(plan, request):

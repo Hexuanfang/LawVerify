@@ -2,9 +2,11 @@
 from datetime import date
 from decimal import Decimal
 import re
+from importlib import import_module
 
 from evidence_harness.core.contracts import get_array, get_text
-from evidence_harness.verification.procedure_review import source_pages
+from evidence_harness.core.payment_records import PAYMENT_SOURCE_KINDS
+source_pages = import_module("...harness-source-projection.scripts.source_scope", __package__).source_pages
 from .evidence_rules import ATTRIBUTED, REFUND_PARTY, date_keys
 
 
@@ -17,8 +19,8 @@ ACTUAL_TRANSACTION = re.compile(
     r"(?:人民币)?(?P<amount>[0-9]+(?:\.[0-9]{1,2})?)元"
 )
 ABSENCE = re.compile(r"未(?:找到|发现|检索到|见到)|无(?:关于|相关|对应|相应)|没有(?:找到|相关|对应)")
-SOURCE_DOUBT = re.compile(r"真实性|伪造|篡改|签章|签名|来源不明|单方陈述|当事人称|自称|仅(?:为|是).{0,12}约定|不认可|不承认|无法确认|不足以|缺少原件|缺乏原件")
-ELIGIBLE_KINDS = {"银行回单", "银行流水", "货款分配流水", "未分类"}
+SOURCE_DOUBT = import_module("evidence_harness.skills.harness-deterministic-proof.scripts.conditions").SOURCE_DOUBT
+ELIGIBLE_KINDS = PAYMENT_SOURCE_KINDS
 
 
 def full_sentence(text):

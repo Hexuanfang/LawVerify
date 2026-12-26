@@ -194,6 +194,22 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(model.calls, [])
         self.assertEqual(retrieval.queries, [])
 
+    def test_desktop_service_shares_transport_contract_without_documentation(self):
+        settings = replace(self.settings, allow_model_transfer=False)
+        verifier = Verification(settings, Model(), Retrieval())
+        with listen(verifier, self.authority, self.token, desktop=True) as port:
+            self.assertEqual(call(port, "GET", "/healthz"), (200, {"status": "ok"}))
+            for path in ("/docs", "/openapi.json", "/healthz/", "/healthz?query=1", "/%68ealthz"):
+                self.assertEqual(call(port, "GET", path), (404, {"error": "NOT_FOUND"}))
+            self.assertEqual(call(port, "PUT", VERIFY_PATH), (405, {"error": "METHOD_NOT_ALLOWED"}))
+            self.assertEqual(call(port, "POST", VERIFY_PATH, payload=self.payload),
+                             (401, {"error": "UNAUTHORIZED"}))
+            self.assertEqual(call(port, "POST", VERIFY_PATH, token=self.token, raw=b"{"),
+                             (400, {"error": "INVALID_JSON"}))
+            status, result = call(port, "POST", VERIFY_PATH, token=self.token, payload=self.payload)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["evidence"]["issues"][0]["code"], "MODEL_TRANSFER_NOT_ALLOWED")
+
     def test_transport_statuses(self):
         with listen(Verification(self.settings, Model(), Retrieval()), self.authority, self.token) as port:
             self.assertEqual(call(port, "GET", "/healthz"), (200, {"status": "ok"}))

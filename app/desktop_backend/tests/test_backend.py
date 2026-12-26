@@ -25,6 +25,16 @@ from document_review.desktop_parse import artifact, segment
 
 
 class ReviewProgressTests(unittest.TestCase):
+    def test_risk_preview_is_read_only_and_available_alongside_progress(self):
+        tracker = ReviewProgress()
+        risk = {"documentId": "draft", "documentVersion": "current", "items": [{"quote": "合成原文", "label": "证据缺口待核"}]}
+        tracker.update({"kind": "risk_preview", **risk})
+        snapshot = tracker.read(0)
+        self.assertEqual(snapshot["riskPreview"], risk)
+        self.assertEqual(snapshot["events"], [])
+        tracker.update({"kind": "phase", "stage": "index_reused", "done": 1, "total": 1})
+        self.assertEqual(tracker.read(snapshot["version"])["riskPreview"], risk)
+
     def test_parallel_batch_progress_is_attributed_to_its_own_batch(self):
         tracker = ReviewProgress()
         tracker.update({"kind": "batch", "number": 1, "batch": 1})
@@ -96,7 +106,7 @@ class ReviewPublicationTests(unittest.TestCase):
         request = {"caseId": "case-1", "revision": 1, "review": {"documentId": "draft", "hash": digest, "stage": "first_instance"}}
         job = {"cancelled": Event(), "step": 0, "progress": ReviewProgress()}
 
-        def restore(_workspace, _request, folder, _cancelled):
+        def restore(_workspace, _request, folder, _cancelled, *, audit=None):
             associated = folder / "review" / "associated"
             associated.mkdir(parents=True)
             (associated / "connections.json").write_text(json.dumps({"blocks": []}), encoding="utf-8")
@@ -126,7 +136,7 @@ class ReviewPublicationTests(unittest.TestCase):
         request = {"caseId": "case-2", "revision": 1, "review": {"documentId": "draft", "hash": digest, "stage": "first_instance"}}
         job = {"cancelled": Event(), "step": 0, "progress": ReviewProgress()}
 
-        def restore(_workspace, _request, folder, _cancelled):
+        def restore(_workspace, _request, folder, _cancelled, *, audit=None):
             associated = folder / "review" / "associated"
             associated.mkdir(parents=True)
             (associated / "connections.json").write_text(json.dumps({"scope": scope, "snapshot": snapshot,
@@ -154,6 +164,49 @@ class WorkspaceTests(unittest.TestCase):
         self.staging = self.root / "staging"
         self.staging.mkdir()
         self.workspace = Workspace(self.root / "workspace-v1", self.staging)
+
+    def test_workspace_threads_queue_before_file_lock_and_release_on_error(self):
+        from desktop_backend.workspace import exclusive_lock
+
+        waiting = Event()
+
+        def acquire():
+            waiting.set()
+            with self.workspace.lock():
+                return self.workspace.cases()
+
+        with patch("desktop_backend.workspace.exclusive_lock", wraps=exclusive_lock) as file_lock:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    with self.workspace.lock():
+                        pending = pool.submit(acquire)
+                        self.assertTrue(waiting.wait(2))
+                        self.assertFalse(pending.done())
+                        file_lock.assert_called_once_with(self.workspace.root / ".workspace-lock")
+                        raise ValueError("interrupted")
+                self.assertEqual(pending.result(timeout=2), [])
+                self.assertEqual(file_lock.call_count, 2)
+
+    def test_approval_draft_survives_workspace_restart_without_changing_review_revision(self):
+        case_id = "case-approval"
+        (self.staging / "input-1.bin").write_bytes(b"synthetic document")
+        digest = self.workspace.handle({"op": "storeWorkspaceBlob", "file": "input-1.bin", "caseId": case_id})
+        context = {"confirmed": True, "claimConfirmationPending": True, "sourceKey": "source", "confirmedAt": "first"}
+        snapshot = {"id": case_id, "name": "Approval restart case", "schemaVersion": 1, "materials": [],
+                    "documents": [{"id": "doc-1", "file": {"hash": digest, "name": "trial.docx"}, "items": [], "reviewContext": context}]}
+        revision = self.workspace.handle({"op": "saveDocumentProjection", "caseId": case_id, "revision": 0, "snapshot": snapshot})
+        fields = {"caseId": case_id, "documentId": "doc-1"}
+        draft = {"identity": json.dumps([case_id, "doc-1", digest, "source", "first", {"planDigest": "plan"}]),
+                 "entries": {"b1.1": {"binding": "anchor", "decision": "approved", "choice": {}}}, "lastSelected": "b2.1"}
+        self.assertTrue(self.workspace.handle({"op": "saveClaimApprovalDraft", **fields, "draft": draft}))
+        reopened = Workspace(self.workspace.root, self.staging)
+        self.assertEqual(reopened.handle({"op": "loadClaimApprovalDraft", **fields}), draft)
+        self.assertEqual(reopened.latest(case_id)["revision"], revision)
+        context["confirmedAt"] = "second"
+        reopened.handle({"op": "saveDocumentProjection", "caseId": case_id, "revision": revision, "snapshot": snapshot})
+        self.assertIsNone(reopened.handle({"op": "loadClaimApprovalDraft", **fields}))
+        with self.assertRaisesRegex(RequestError, "与当前方案不一致"):
+            reopened.handle({"op": "saveClaimApprovalDraft", **fields, "draft": draft})
 
     def test_review_excludes_duplicate_draft_and_original_but_preserves_evidence(self):
         case_id = "case-1"
@@ -319,6 +372,45 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual([body["method"] for _, _, body in self.requests],
                          ["initialize", "notifications/initialized", "tools/call", "tools/call"])
         self.assertEqual(statute_citations("《民法典》第五百零九条第一款、第510条")[-1]["key"], "《中华人民共和国民法典》第510条")
+
+    def test_case_legal_jobs_require_current_permission_and_matching_identity(self):
+        from harness.evidence_harness.legal.legal_egress import LegalEgress
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        (folder / "stage").mkdir()
+        workspace = Workspace(folder / "workspace", folder / "stage")
+        snapshot = {"schemaVersion": 1, "id": "case-1", "name": "法源测试", "materials": [],
+                    "documents": [{"id": "draft", "items": [], "reviewContext": {
+                        "confirmed": True, "legal": {"statutes": False, "guidingCases": False}}}]}
+        save = {"op": "saveDocumentProjection", "caseId": "case-1", "snapshot": snapshot}
+        workspace.handle(save)
+        service = Legal(workspace)
+        self.addCleanup(service.close)
+        binding = ("case-1", 1, "draft")
+        chunks = [{"id": 1, "start": 1, "end": 1, "text": "《民法典》第509条。（2024）京01民终123号"}]
+        with self.assertRaisesRegex(RequestError, "未授权"):
+            service.handle("startLegalSearch", {"chunks": chunks}, binding=binding)
+        self.assertEqual(self.requests, [])
+        snapshot["documents"][0]["reviewContext"]["legal"]["statutes"] = True
+        workspace.handle(save | {"revision": 1})
+        binding = ("case-1", 2, "draft")
+        with patch.object(service, "permissions", return_value=LegalEgress(True, False, frozenset())):
+            job = service.handle("startLegalSearch", {"chunks": chunks}, binding=binding)
+            service.jobs[job["jobId"]]["future"].result(timeout=5)
+            for operation in ("readLegalJob", "cancelLegalJob"):
+                with self.assertRaisesRegex(RequestError, "不符"):
+                    service.handle(operation, job, binding=("other", 2, "draft"))
+            result = service.handle("readLegalJob", job, binding=binding)
+            self.assertEqual([row["kind"] for row in result["updates"]], ["statute", "statute"])
+            self.assertEqual([body["method"] for _, _, body in self.requests],
+                             ["initialize", "notifications/initialized", "tools/call"])
+            with self.assertRaisesRegex(RequestError, "查询结果"):
+                service.handle("startLegalDetail", {"source": {"kind": "case", "id": "unknown"}}, binding=binding)
+        snapshot["documents"][0]["reviewContext"]["legal"]["statutes"] = False
+        workspace.handle(save | {"revision": 2})
+        with self.assertRaisesRegex(RequestError, "案卷已更新"):
+            service.handle("readLegalJob", job, binding=binding)
+        self.assertTrue(service.handle("cancelLegalJob", job, binding=binding))
 
     def test_numbered_statutes_keep_original_references_and_filter_provider_rows(self):
         citations = statute_citations("依据《民法典》第九百六十八、969条及第９７２条第一款和第九百七十二条第（二）项，"

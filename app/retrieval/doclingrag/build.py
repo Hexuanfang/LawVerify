@@ -1,8 +1,11 @@
 import os
 import sqlite3
 import sys
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from contextlib import closing, ExitStack
 from pathlib import Path
+from queue import Empty, SimpleQueue
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
@@ -28,6 +31,7 @@ def build_index(
     model_threads=2,
     visual_cloud=True,
     visual_supplements=None,
+    models=None,
 ) -> tuple[int, int]:
     corpus = corpus.resolve()
     output = output.parent.resolve() / output.name
@@ -82,12 +86,17 @@ def build_index(
     engine_root = str(app_root / "parsing" / "docling-cpu")
     if not sys.path or sys.path[0] != engine_root:
         sys.path.insert(0, engine_root)
-    from .parsing.evidence import extract_conversion
-
     converter = None
+    word_converter = None
 
     def convert(path):
-        nonlocal converter
+        nonlocal converter, word_converter
+        if path.suffix.lower() == ".docx":
+            if word_converter is None:
+                from .parsing.engine import make_word_converter
+
+                word_converter = make_word_converter()
+            return word_converter(path, max_file_size=256 * 1024**2)
         if converter is None:
             from .parsing.engine import make_converter
 
@@ -98,9 +107,76 @@ def build_index(
     ) as tmp:
         temporary = Path(tmp.name)
     try:
-        with closing(sqlite3.connect(temporary)) as db, db:
+        with closing(sqlite3.connect(temporary)) as db, db, ExitStack() as resources:
             initialize(db, version=version)
             structured = version == STRUCTURED_INDEX_VERSION
+            from .neural import model_directory, Encoder, SharedEncoder, add_vectors, initialize_vectors, VectorPipeline
+            from .model_channel import CHANNEL
+
+            if models is not None:
+                encoder = models["encoder"]
+            elif os.environ.get(CHANNEL):
+                encoder = SharedEncoder(model_directory() / "e5", threads=2)
+            else:
+                encoder = Encoder(model_directory() / "e5", threads=model_threads)
+            preload = None
+            rank_preload = None
+            pipeline = None
+            needs_parse = any(path.relative_to(corpus).as_posix() not in projections
+                              and path.relative_to(corpus).as_posix() not in reused for path in sources)
+            if structured and needs_parse and all(path.suffix.lower() in _VISUAL or path.suffix.lower() == ".docx"
+                                                  for path in sources):
+                # 与原生文档或视觉材料解析重叠加载本地模型。纯投影和已有结构行直接进入建库。
+                def load_encoder():
+                    return encoder.fingerprint, encoder.load()
+
+                pool = resources.enter_context(ThreadPoolExecutor(max_workers=1))
+                preload = pool.submit(load_encoder)
+                if models is not None:
+                    # 同一次完整准备可在解析期间加载后续重排模型。
+                    rank_pool = resources.enter_context(ThreadPoolExecutor(max_workers=1))
+                    rank_preload = rank_pool.submit(models["reranker"].load)
+                if any(path.suffix.lower() in _VISUAL for path in sources):
+                    initialize_vectors(db)
+                    pipeline = VectorPipeline(db, encoder, pool)
+
+            def parse_visual(path, relative, report):
+                from .parsing.cache import parse_cached_visual
+                from .parsing.document_ocr import digest_file
+
+                digest = documents[relative][2] if provenance else digest_file(path)
+                audit = output.parent / f"{output.name}.ocr-v3" / f"{digest}-{uuid4().hex}"
+                return parse_cached_visual(path, digest, audit, threads=threads, cloud=visual_cloud,
+                                           supplement=relative in supplements, max_file_size=256 * 1024**2,
+                                           progress=report)
+
+            def visual_progress(done, total, _phase):
+                if progress is not None:
+                    progress("index_material_pages", done, total)
+
+            # 单个视觉工作线程串行持有 PDFium，主线程按原清单顺序写索引和发布进度。
+            pending_visual = None
+            visual_pool = None
+            if pipeline is not None and provenance and threads > 1:
+                fresh = [p for p in sources if p.relative_to(corpus).as_posix() not in projections
+                         and p.relative_to(corpus).as_posix() not in reused]
+                if any(p.suffix.lower() == ".docx" for p in fresh) and any(p.suffix.lower() in _VISUAL for p in fresh):
+                    visual_pool = resources.enter_context(ThreadPoolExecutor(max_workers=1))
+                    visual_paths = iter(p for p in fresh if p.suffix.lower() in _VISUAL)
+
+            def prefetch_visual():
+                path = next(visual_paths, None)
+                if path is None:
+                    return None
+                events = SimpleQueue()
+                future = visual_pool.submit(copy_context().run, parse_visual, path, path.relative_to(corpus).as_posix(),
+                                            lambda *event: events.put(event))
+                return future, events
+
+            if visual_pool is not None:
+                pending_visual = prefetch_visual()
+            if needs_parse:
+                from .parsing.evidence import extract_conversion
             count = 0
             for position, path in enumerate(sources, 1):
                 relative = path.relative_to(corpus).as_posix()
@@ -115,18 +191,18 @@ def build_index(
                     entries = projections[relative]
                 else:
                     if path.suffix.lower() in _VISUAL:
-                        from .parsing.cache import parse_cached_visual
-                        from .parsing.document_ocr import digest_file
-
-                        digest = documents[relative][2] if provenance else digest_file(path)
-                        audit = output.parent / f"{output.name}.ocr-v3" / f"{digest}-{uuid4().hex}"
-                        def visual_progress(done, total, _phase):
-                            if progress is not None:
-                                progress("index_material_pages", done, total)
-
-                        cached = parse_cached_visual(path, digest, audit, threads=threads, cloud=visual_cloud,
-                                                     supplement=relative in supplements,
-                                                     max_file_size=256 * 1024**2, progress=visual_progress)
+                        if pending_visual is None:
+                            cached = parse_visual(path, relative, visual_progress)
+                        else:
+                            future, events = pending_visual
+                            while not future.done() or not events.empty():
+                                try:
+                                    event = events.get(timeout=0.05)
+                                except Empty:
+                                    continue
+                                visual_progress(*event)
+                            cached = future.result()
+                            pending_visual = None
                         optional_text = optional_text or cached.status == "needs_review" or bool(cached.pending)
                         result = cached.conversion
                     else:
@@ -144,14 +220,19 @@ def build_index(
                 if not written and not optional_text:
                     raise ValueError(f"文件没有可检索的文字。{relative}")
                 count += written
+                if visual_pool is not None and path.suffix.lower() in _VISUAL and relative not in projections:
+                    pending_visual = prefetch_visual()
+                if pipeline is not None and position < len(sources):
+                    pipeline.submit_available()
                 if progress is not None:
                     progress("index_materials", position, len(sources))
-            from .neural import model_directory, Encoder, add_vectors
-
             if progress is not None:
                 progress("index_vectors", 0, 0)
-            encoder = Encoder(model_directory() / "e5", threads=model_threads)
-            add_vectors(db, encoder, progress=progress)
+            if preload is not None:
+                preload.result()
+            if rank_preload is not None:
+                rank_preload.result()
+            add_vectors(db, encoder, progress=progress, pipeline=pipeline)
             if structured:
                 from .rag import build_projection
 

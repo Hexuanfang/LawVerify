@@ -132,9 +132,11 @@ class CoverageTests(unittest.TestCase):
             return {"schema_version": 2, "snapshot": payload["snapshot"], "run_id": "done",
                     "items": [{"fragment_id": row["fragment_id"], "conclusion": {"status": "REVIEW_REQUIRED"}}
                               for row in payload["items"]]}
+        committed = []
         with self.assertRaisesRegex(RuntimeError, "process interruption"):
-            finish(self.work, 8766, TOKEN, 5, transport=transport, document_timeout=10)
+            finish(self.work, 8766, TOKEN, 5, transport=transport, document_timeout=10, on_checkpoint=committed.append)
         checkpoint = get_json(self.work / ".verification-partial.json")
+        self.assertEqual(committed, [checkpoint])
         self.assertFalse(checkpoint["summary"]["complete"])
         self.assertEqual(checkpoint["summary"]["counts"], {"REVIEW_REQUIRED": 4, "INCOMPLETE": 1})
         self.assertEqual(checkpoint["items"][-1]["result"]["error"], "DOCUMENT_REVIEW_INTERRUPTED")

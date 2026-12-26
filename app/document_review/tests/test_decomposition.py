@@ -132,6 +132,13 @@ class DecompositionTests(unittest.TestCase):
         self.assertEqual(result["confidence"], "HIGH")
 
     def test_conflicting_title_filename_and_unknown_are_conservative(self):
+        report = self.report("对证据1的质证意见：真实性、关联性均不予认可，该证据不予采信。", filename="起诉状.docx")
+        region, = classify_document(report)["regions"]
+        self.assertIsNone(region["profile_key"])
+        self.assertEqual(region["confidence"], "LOW")
+        self.assertEqual({row["profile_key"] for row in region["candidates"]}, {"qs", "zz"})
+        self.assertFalse(region["procedure_checks_allowed"])
+
         report = self.report("民事起诉状", "对证据1真实性、关联性均不予认可。")
         region, = classify_document(report)["regions"]
         self.assertEqual(region["confidence"], "LOW")

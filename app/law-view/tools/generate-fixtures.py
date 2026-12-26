@@ -110,5 +110,19 @@ def make_case(record):
         (docx_material if material['kind'] == 'docx' else pdf_material)(material)
 
 
+def make_opinion():
+    doc = style_document()
+    title(doc, '代理意见')
+    paragraph(doc, '青屿设备有限公司诉澄川工程有限公司买卖合同纠纷')
+    paragraph(doc, '一、合同订立及履行', heading=True)
+    paragraph(doc, '双方于 2025 年 3 月 4 日签订《设备采购合同》，约定采购工业循环泵两台，合同总价为人民币 186,000 元。', indent=True)
+    paragraph(doc, '供货验收单载明被告于 2025 年 3 月 18 日签收并验收合格。', indent=True)
+    paragraph(doc, '二、付款条件与逾期损失', heading=True)
+    paragraph(doc, '合同约定设备验收合格并收到等额发票后 30 日内付款；发票签收记录载明财务部于 2025 年 3 月 20 日签收。', indent=True)
+    paragraph(doc, '关于逾期付款损失，应结合实际付款情况、付款条件及计算依据依法核对。', indent=True)
+    doc.save(OUTPUT / 'agent-opinion.docx')
+
+
 make_case(MAIN)
-print('Generated main demo originals:', len(MAIN['documents']) + len(MAIN['materials']))
+make_opinion()
+print('Generated main demo originals:', len(MAIN['documents']) + len(MAIN['materials']) + 1)

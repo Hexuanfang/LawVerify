@@ -62,13 +62,18 @@ def check_case(label, create=False):
                "import os,runpy,sys; sys.path.insert(0,os.getcwd()); runpy.run_module('desktop_backend',run_name='__main__')",
                'workspace', str(workspace), str(stage)]
     env = {key: os.environ[key] for key in ('PATH', 'TMPDIR', 'HOME') if key in os.environ}
-    env.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', LAWVERIFY_REVIEW_EXECUTION='candidate')
+    env.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', LAWVERIFY_REVIEW_EXECUTION='candidate',
+               LAWVERIFY_MODEL_CACHE_DIR=str(work / 'model-cache'),
+               LOCAL_EVIDENCE_OCR_CACHE_DIR=str(work / 'ocr-cache'))
     with (out / (label + '.log')).open('w') as errors, subprocess.Popen(
             process, cwd=bundle, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True, encoding='utf8', env=env) as child:
         def call(op, **args):
             child.stdin.write(json.dumps({'op': op, 'protocolVersion': 1, **args}, ensure_ascii=False) + chr(10))
             child.stdin.flush()
-            return json.loads(child.stdout.readline())['result']
+            reply = child.stdout.readline()
+            if not reply:
+                raise RuntimeError(f'{label}: backend closed before {op}; see {label}.log')
+            return json.loads(reply)['result']
         try:
             if create:
                 assert call('listWorkspaceCases') == []

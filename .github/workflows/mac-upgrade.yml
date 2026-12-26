@@ -1,0 +1,55 @@
+name: Verify Mac desktop upgrade and rollback
+
+on:
+  push:
+    branches:
+      - 'build/mac-desktop-0.4.1-harness-w436-upgrade'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upgrade:
+    name: macOS upgrade ${{ matrix.arch }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            sha256: 42c4770598b1e67d188e49bc6f3002611c5a1eae187a28c52516252fac688051
+          - arch: x64
+            runner: macos-15-intel
+            sha256: e91811fc91d8aa9ad2a5b89dc5a82910d3a4dbfba7fa8f083fa230ca43816962
+    runs-on: ${{ matrix.runner }}
+    env:
+      WORK: ${{ github.workspace }}/.work/app/mac-upgrade
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch previous verified test image
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '51024877431'
+          name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
+          path: .work/app/mac-upgrade/previous
+      - name: Fetch current W438 test image
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '51972851208'
+          name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
+          path: .work/app/mac-upgrade/current
+      - name: Verify isolated upgrade and rollback
+        run: python3 scripts/desktop/verify-macos-upgrade.py "${{ matrix.arch }}" "${{ matrix.sha256 }}" "$WORK"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-upgrade-${{ matrix.arch }}
+          path: .work/app/mac-upgrade/verification/
+          if-no-files-found: ignore
+          retention-days: 14

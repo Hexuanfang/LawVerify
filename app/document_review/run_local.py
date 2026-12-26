@@ -359,7 +359,7 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
         record = {"identity": checkpoint_identity, "run_id": checkpoint_identity["runId"], "status": "PARTIAL",
                   "procedure": receipt["procedure"], "receipt": receipt, "receipt_sha256": fingerprint(receipt),
                   "dependencies": finish_dependencies(staged, receipt)}
-        publish_receipt(checkpoint_path, record, replace_existing=True)
+        publish_receipt(checkpoint_path, record, replace_existing=True, compact=True)
         if flow:
             flow.checkpoint("D7.checkpoint", record["receipt_sha256"], "partial")
     search_token, service_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)

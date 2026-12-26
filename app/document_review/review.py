@@ -145,12 +145,12 @@ def make_receipt(connections, scope, results, batch_runs, inventory, text, revie
     return result, incomplete
 
 
-def publish_receipt(path, value, *, replace_existing=False):
+def publish_receipt(path, value, *, replace_existing=False, compact=False):
     staged = None
     try:
         with NamedTemporaryFile(prefix=".verification-", dir=path.parent, delete=False) as temporary:
             staged = Path(temporary.name)
-            temporary.write(json_bytes(value))
+            temporary.write(json_bytes(value, compact=compact))
             temporary.flush()
             os.fsync(temporary.fileno())
         if replace_existing:
@@ -331,7 +331,7 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
             if reuse_report is not None:
                 partial["reuse"] = current_reuse()
             if checkpoint is not None:
-                publish_receipt(checkpoint, partial, replace_existing=True)
+                publish_receipt(checkpoint, partial, replace_existing=True, compact=True)
             if on_checkpoint is not None:
                 on_checkpoint(partial)
             if dispatch_guard is not None and receipt is not None and (dispatch_guard.unsent(ids) or all(

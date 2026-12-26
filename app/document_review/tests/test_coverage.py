@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from document_review.association import associate, fragment_blocks, get_json, put_json, source_catalog
+from document_review.coverage import coverage_report
 from document_review.docx import read_document
 from document_review.review import finish
 from document_review.run_local import verify
@@ -85,6 +86,29 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(rows["b3"]["status"], "CHECKED")
         self.assertEqual(rows["b4"]["status"], "NEEDS_REVIEW")
         self.assertEqual(rows["b8"]["status"], "UNSUPPORTED")
+
+    def test_pending_checks_only_block_their_fragments_and_keep_order(self):
+        text = "甲，乙。"
+        inventory = {
+            "units": [{"fragment_ids": ["a", "b"], "snapshot_anchor": {"start": 0, "end": 4},
+                       "confirmed_skip": False}],
+            "fragments": {"a": {"start": 0, "end": 2}, "b": {"start": 2, "end": 4}},
+            "limitations": [],
+        }
+        results = {key: {"conclusion": {"status": "ALL_CHECKED_SUPPORTED"},
+                         "evidence": {"claims": [{"start": 0, "end": 1, "quote": char, "assessment_complete": True}]}}
+                   for key, char in (("a", "甲"), ("b", "乙"))}
+        pending = [{"fragment_id": None, "status": "INVALID"}, {"fragment_id": "b", "status": "NOT_EXECUTED"}]
+        report = coverage_report(inventory, text, results, {"checks": pending})
+        self.assertEqual(report["units"][0]["status"], "PARTIAL")
+        self.assertEqual(report["limitations"], pending)
+        pending[1]["status"] = "EXECUTED"
+        report = coverage_report(inventory, text, results, {"checks": pending})
+        self.assertEqual(report["units"][0]["status"], "CHECKED")
+        self.assertEqual(report["status"], "PARTIAL")
+        self.assertEqual(report["limitations"], pending[:1])
+        results["b"]["evidence"]["claims"][0].update(start=1, end=2, quote="。")
+        self.assertEqual(coverage_report(inventory, text, results, None)["units"][0]["status"], "PARTIAL")
 
     def test_p0_b01_long_table_row_mapping(self):
         cell1, cell2 = "甲" * 3900, "乙" * 800

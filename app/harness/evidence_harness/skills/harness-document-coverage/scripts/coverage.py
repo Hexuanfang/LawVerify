@@ -149,13 +149,14 @@ def significant(char):
 def coverage_report(inventory, text, results, review_plan):
     if inventory is None:
         return {"status": "UNAVAILABLE", "summary": {}, "units": [], "limitations": []}
+    pending_checks = [row for row in (review_plan or {}).get("checks", []) if row["status"] != "EXECUTED"]
+    pending_fragments = {row.get("fragment_id") for row in pending_checks}
     units = []
     for entry in inventory["units"]:
         unit = {key: value for key, value in entry.items() if key not in {"confirmed_skip", "evidence_omitted"}}
         ids = unit["fragment_ids"]
         if ids:
             anchor = unit["snapshot_anchor"]
-            relevant = {offset for offset in range(anchor["start"], anchor["end"]) if significant(text[offset])}
             covered = set()
             for key in ids:
                 span = inventory["fragments"][key]
@@ -163,14 +164,14 @@ def coverage_report(inventory, text, results, review_plan):
                 for start, end in checked_spans(value, text[span["start"]:span["end"]]):
                     if 0 <= start < end <= span["end"] - span["start"]:
                         covered.update(range(span["start"] + start, span["start"] + end))
-            found = relevant & covered
             unfinished = any(results.get(key, {}).get("conclusion", {}).get("status") in {None, "INCOMPLETE", "INVALID_INPUT"}
                              for key in ids)
-            blocked = entry.get("evidence_omitted", False) or any(row.get("fragment_id") in ids and row["status"] != "EXECUTED"
-                          for row in (review_plan or {}).get("checks", []))
-            if relevant <= covered and not unfinished and not blocked:
+            blocked = entry.get("evidence_omitted", False) or not pending_fragments.isdisjoint(ids)
+            # 已核完的文字无需逐字分类，尚未开始的片段也无需扫描原文。
+            offsets = range(anchor["start"], anchor["end"])
+            if not unfinished and not blocked and all(offset in covered or not significant(text[offset]) for offset in offsets):
                 unit.update(status="CHECKED", reason="VERIFIED_SPANS")
-            elif found:
+            elif any(offset in offsets and significant(text[offset]) for offset in covered):
                 unit.update(status="PARTIAL", reason="UNCHECKED_OR_INCOMPLETE_SPANS")
             elif entry["confirmed_skip"] and not unfinished and not blocked:
                 unit.update(status="SKIPPED_CONFIRMED", reason="STRUCTURAL_OR_BOILERPLATE")
@@ -182,7 +183,6 @@ def coverage_report(inventory, text, results, review_plan):
     statuses = ("CHECKED", "PARTIAL", "SKIPPED_CONFIRMED", "NEEDS_REVIEW", "UNSUPPORTED", "UNPROCESSED")
     counts = Counter(unit["status"] for unit in units)
     summary = {"total": len(units), **{status.lower(): counts[status] for status in statuses}}
-    pending_checks = [row for row in (review_plan or {}).get("checks", []) if row["status"] != "EXECUTED"]
     complete = summary["total"] == summary["checked"] + summary["skipped_confirmed"] and not pending_checks
     complete = complete and not inventory.get("blocked_reason") and (review_plan or {}).get("status") != "INVALID"
     complete = complete and not any(row.get("reason") == "LIMITED_REVIEW_SCOPE" for row in inventory["limitations"])

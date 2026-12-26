@@ -5,8 +5,9 @@ from retrieval.doclingrag.index import STRUCTURED_INDEX_VERSION, open_index
 from retrieval.doclingrag.provenance import index_scope
 
 
-def json_bytes(value):
-    return (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
+def json_bytes(value, *, compact=False):
+    options = {"separators": (",", ":")} if compact else {"indent": 2}
+    return (json.dumps(value, ensure_ascii=False, allow_nan=False, **options) + "\n").encode("utf-8")
 
 
 def put_json(path, value):

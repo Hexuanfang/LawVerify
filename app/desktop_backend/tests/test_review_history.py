@@ -478,6 +478,22 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(self.history.select("case-1", "doc-1", 2)["run_id"], "run-complete")
             self.assertEqual(self.history.select("case-1", "doc-1", 2, include_partial=True)["run_id"], "run-partial")
 
+    def test_history_selection_rechecks_candidates_and_accepts_legacy_field_order(self):
+        with self.workspace.lock():
+            self.history.save("case-1", "doc-1", 1, "legacy", self.receipt(), self.dependency(), {})
+            folder = self.history.folder("case-1")
+            original = folder / "legacy.json"
+            # 旧文件可有不同字段顺序，规范摘要仍应匹配。
+            original.write_text(json.dumps(json.loads(original.read_text("utf8")), sort_keys=True), "utf8")
+            self.history.save("case-1", "doc-1", 1, "new", self.receipt(), self.dependency(), {})
+            self.assertEqual(self.history.select("case-1", "doc-1", 1)["run_id"], "new")
+            newer = folder / "new.json"
+            newer.write_bytes(newer.read_bytes().replace(b'"complete":true', b'"complete":false'))
+            self.assertEqual(self.history.select("case-1", "doc-1", 1)["run_id"], "legacy")
+            self.assertEqual(self.history.list("case-1")[-1]["status"], "INVALID")
+            original.write_bytes(original.read_bytes()[:-1])
+            self.assertIsNone(self.history.select("case-1", "doc-1", 1))
+
     def test_earlier_payment_history_must_still_be_authorized_and_match_current_source(self):
         source = {"document_id": "material-1", "sha256": self.sha, "document_version": "1"}
         manifest = {"documents": [source]}

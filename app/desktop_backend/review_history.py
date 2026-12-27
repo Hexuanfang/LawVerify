@@ -161,16 +161,55 @@ class ReviewHistory:
         state = states.get(record["run_id"])
         return state in (None, "completed") or (state == "partial" and record["status"] == "PARTIAL")
 
-    def select(self, case_id, document_id, revision, *, include_partial=False):
-        statuses = {"COMPLETE", "PARTIAL"} if include_partial else {"COMPLETE"}
+    @staticmethod
+    def candidate_metadata(data):
+        # save 将排序字段写在 snapshot 前。旧文件的字段顺序或空白格式不同，回退到完整解析。
+        boundary = data.find(b',"snapshot":', 0, 4096)
+        if boundary > 0:
+            try:
+                fields = json.loads(data[:boundary] + b"}")
+                if {"run_id", "document_id", "revision", "created_at", "status"} <= fields.keys():
+                    return fields
+            except ValueError:
+                pass
+        return json.loads(data)
+
+    def candidates(self, case_id, document_id, revision, statuses):
+        """排序只使用候选元数据。返回前重新核对完整回执、原版本和当前材料授权。"""
+        if not is_id(document_id):
+            raise RequestError("文书标识无效。")
         states = self.publication_states(case_id)
-        for row in self.list(case_id, document_id):
-            if row.get("status") not in statuses or row.get("revision", 0) > revision or not self.published(row, states):
+        try:
+            folder = self.folder(case_id)
+        except FileNotFoundError:
+            return
+        order = []
+        for path in folder.glob("*.json"):
+            if not is_id(path.stem):
                 continue
             try:
-                record = self.read(case_id, row["run_id"])
+                row = self.candidate_metadata(read_file(path, MAX_MESSAGE))
+                if (row["run_id"] != path.stem or row["document_id"] != document_id
+                        or type(row["revision"]) is not int or row["revision"] > revision
+                        or not isinstance(row["created_at"], str) or row["status"] not in statuses
+                        or not self.published(row, states)):
+                    continue
+                order.append((row["revision"], row["created_at"], path.stem))
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+        for version, created, run_id in sorted(order, reverse=True):
+            try:
+                record = self.read(case_id, run_id)
             except RequestError:
                 continue
+            if (record["document_id"] == document_id and record["revision"] == version
+                    and record.get("created_at") == created and record.get("status") in statuses
+                    and self.published(record, states)):
+                yield record
+
+    def select(self, case_id, document_id, revision, *, include_partial=False):
+        statuses = {"COMPLETE", "PARTIAL"} if include_partial else {"COMPLETE"}
+        for record in self.candidates(case_id, document_id, revision, statuses):
             if record.get("dependencies", {}).get("fragments"):
                 return record
             if include_partial and record["status"] == "PARTIAL":
@@ -182,14 +221,8 @@ class ReviewHistory:
         """只找同稿件、当前仍可读取的完整历史。实际复用由 D7 重新证明。"""
         case_id, doc_id = current["case_id"], current["document_id"]
         sources = {item["document_id"]: (item["sha256"], item["document_version"]) for item in manifest["documents"]}
-        states = self.publication_states(case_id)
-        for row in self.list(case_id, doc_id):
-            if (row.get("status") != "COMPLETE" or not self.published(row, states) or row["revision"] >= current["revision"]
-                    or row.get("document_sha256") != current["document_sha256"]):
-                continue
-            try:
-                record = self.read(case_id, row["run_id"])
-            except RequestError:
+        for record in self.candidates(case_id, doc_id, current["revision"] - 1, {"COMPLETE"}):
+            if record["document_sha256"] != current["document_sha256"]:
                 continue
             dependencies = record.get("dependencies", {})
             if (not any(entry.get("eligible") and entry.get("payment_claim") for entry in dependencies.get("fragments", {}).values())

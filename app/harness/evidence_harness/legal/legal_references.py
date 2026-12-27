@@ -77,6 +77,15 @@ def plan_reference(reference, context, event_date, schedule, fragment, procedure
     mode = reference.mode or ("excerpt" if "…" in asserted or "..." in asserted else "quote")
     if reference.kind == "statute":
         return invoke_skill("S5", "plan", reference, context, event_date, schedule, fragment, procedure, mode)
+    if (reference.kind == "case" and not asserted and reference.identity.get("case_number")
+            and re.fullmatch(r"\s*案号\s*[:：]\s*", fragment[:reference.start])
+            and not fragment[reference.end:].strip()):
+        from .legal_egress import identity_text
+
+        number = context.profile.get("current_case_number")
+        if isinstance(number, str) and number and identity_text(number) == reference.identity["case_number"]:
+            return {"source_status": "REVIEW_PROFILE_LOCATED", "source_type": "CURRENT_CASE_METADATA",
+                    "case_number": reference.identity["case_number"]}
     return invoke_skill("S7", "plan", reference, context, schedule, mode)
 
 

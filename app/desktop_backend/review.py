@@ -282,6 +282,10 @@ class Reviews:
                 document = next((row for row in snapshot.get('documents', []) if row['id'] == review.get('documentId')), {})
                 receipt = snapshot.get('harnessReceipts', {}).get(review.get('documentId'), {})
             supplement_tasks = pending_supplements(snapshot, document, receipt)
+            retry = review.get("retryIncomplete")
+            if retry and (self.history is None or receipt.get("historyRunId") != retry or selection is not None
+                          or review.get("forceFull") or not review.get("allowOnline")):
+                raise RequestError("原核验回执已变化，已停止定向重试。")
             if supplement_tasks and (not isinstance(selection, dict) or not selection.get('supplementTaskIds')):
                 raise RequestError('补证材料尚待确认定向重核。')
             if pending_edit_review(document, receipt) and (not isinstance(selection, dict) or selection.get("editRevision") is None):
@@ -322,6 +326,12 @@ class Reviews:
             if self.history is not None and not review.get("forceFull", False):
                 with self.workspace.lock():
                     prior = self.history.select(case_id, review["documentId"], request["revision"], include_partial=True)
+                if retry:
+                    if not prior or prior["run_id"] != retry or prior["status"] != "PARTIAL" or prior["document_sha256"] != review["hash"]:
+                        raise RequestError("找不到当前文书的原部分回执。")
+                    details = document.get("reviewContext", {}).get("caseDetails", {})
+                    number = details.get("caseNumber", "")
+                    (folder / "retry-incomplete.json").write_bytes(encode({"runId": retry, "caseNumber": number}))
                 if prior is not None and ((prior["status"] == "PARTIAL" and prior["receipt"].get("omitted_materials", []) == omitted)
                                           or (prior["status"] == "COMPLETE" and not omitted)):
                     (folder / "prior-review.json").write_bytes(encode(prior))
@@ -354,7 +364,7 @@ class Reviews:
                     if resume_id or not review.get("forceFull", False):
                         candidates.extend(sorted((path for path in checkpoints.glob("*.json") if is_id(path.stem)),
                                                  key=lambda path: path.stat().st_mtime_ns, reverse=True))
-                    for candidate in candidates:
+                    for candidate in [] if retry else candidates:
                         if any(existing.get("run_id") == candidate.stem and not existing["future"].done()
                                for existing in self.jobs.copy().values()):
                             continue
@@ -534,6 +544,8 @@ class Reviews:
                     or review.get("stage") not in STAGES or type(request.get("revision")) is not int or request["revision"] < 1
                     or type(review.get("forceFull", False)) is not bool
                     or type(review.get("allowOnline", False)) is not bool
+                    or ("retryIncomplete" in review and (op not in {"startEvidenceReview", "getEvidencePreparation"}
+                        or not is_id(review["retryIncomplete"]) or not review.get("allowOnline") or index_only))
                     or ("maxPoints" in review and (type(review["maxPoints"]) is not int or not 0 <= review["maxPoints"] <= 2**31))
                     or (review.get("resumeRunId") is not None and (op != "startEvidenceReview" or not is_id(review["resumeRunId"])))
                     or type(review.get("retryDecomposition", False)) is not bool

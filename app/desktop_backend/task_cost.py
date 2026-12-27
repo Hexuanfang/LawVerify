@@ -48,13 +48,49 @@ def quote(kind):
     return price
 
 
+def _legacy_refund(origin, headers, request_id, kind):
+    """旧网关的消费流水可能仍在执行中，只有完整退款对才能证明终态。"""
+    request = Request(origin + "/api/account/point-ledger", headers=headers)
+    with build_opener(NoRedirect()).open(request, timeout=10) as response:
+        reply = json.loads(response.read(1024 * 1024 + 1))
+    items = reply["data"]["items"]
+    if reply["success"] is not True or not isinstance(items, list):
+        raise ValueError
+    keys = ("ai:" + request_id, "ai-refund:" + request_id)
+    matches = [row for row in items if row.get("operationKey") in keys]
+    if len(matches) != 2:
+        raise RequestError("最近的积分流水中缺少完整的扣费和退款记录。")
+    entries = {row["operationKey"]: row for row in matches}
+    debit, refund = (entries[key] for key in keys)
+    points = refund["delta"]
+    if (debit["entryType"] != "consume" or refund["entryType"] != "refund"
+            or debit["actionType"] != kind or refund["actionType"] != kind
+            or type(points) is not int or not 0 < points <= 2**31
+            or type(debit["delta"]) is not int or debit["delta"] != -points
+            or not debit["id"] or not refund["id"] or debit["id"] == refund["id"]):
+        raise ValueError
+    return "refunded", points
+
+
 def _charge(request_id, kind):
-    """只读取已结算流水。旧网关、超时、缺失记录和不匹配回执均保持原预留。"""
-    request = Request(gateway_origin() + "/api/ai/requests/" + request_id + "/charge",
-                      headers={"Authorization": "Bearer " + gateway_token()})
+    """只读取已结算流水。超时、缺失记录和不匹配回执均保持原预留。"""
+    origin = gateway_origin()
+    headers = {"Authorization": "Bearer " + gateway_token()}
+    path = "/api/ai/requests/" + request_id + "/charge"
+    request = Request(origin + path, headers=headers)
     try:
-        with build_opener(NoRedirect()).open(request, timeout=10) as response:
-            data = json.loads(response.read(65537))
+        try:
+            with build_opener(NoRedirect()).open(request, timeout=10) as response:
+                data = json.loads(response.read(65537))
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            with error:
+                body = json.loads(error.read(8193))
+            if (body.get("success") is False and
+                    body.get("error") == {"message": "Route not found: GET " + path}):
+                return _legacy_refund(origin, headers, request_id, kind)
+            raise
         points = data["points"]
         if (data["requestId"] != request_id or data["actionType"] != kind
                 or data["status"] not in ("succeeded", "refunded")
@@ -68,7 +104,9 @@ def _charge(request_id, kind):
         raise RequestError(f"网关账务查询返回 HTTP {error.code}。") from error
     except OSError as error:
         raise RequestError("网关账务查询连接失败，请检查网络后重试。") from error
-    except (ValueError, TypeError, KeyError, AttributeError) as error:
+    except RequestError:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
         raise RequestError("账务回执未通过校验，保留预留积分并暂停新请求。") from error
     return ("completed" if data["status"] == "succeeded" else "refunded"), points
 

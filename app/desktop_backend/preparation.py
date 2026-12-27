@@ -27,6 +27,26 @@ def file_hash(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
+@lru_cache(maxsize=2)
+def compatible_files():
+    """仅对已核实的 D7 补丁沿用原准备配方。补丁外文件仍按实际内容计算。"""
+    path = ROOT / "review-upgrade.json"
+    if not path.is_file():
+        return {}
+    changes = read_json(path)
+    if not isinstance(changes, dict) or not all(
+            isinstance(row, dict) and is_digest(row.get("prior")) and is_digest(row.get("current"))
+            for row in changes.values()):
+        raise ValueError("核验升级清单无效。")
+    return changes
+
+
+def recipe_hash(path):
+    actual = file_hash(path)
+    change = compatible_files().get(path.relative_to(ROOT).as_posix())
+    return change["prior"] if change and change["current"] == actual else actual
+
+
 @lru_cache(maxsize=5)
 def recipe(kind, include_ocr=True):
     # 随包代码和模型在进程生命周期内固定；软件升级后重新计算版本。
@@ -62,7 +82,7 @@ def recipe(kind, include_ocr=True):
                        if path.is_file() and path.name in {"model.onnx", "tokenizer.json"}]
     else:
         model_files = []
-    return digest(sorted([(str(path.relative_to(ROOT)), file_hash(path)) for path in files] + model_files))
+    return digest(sorted([(str(path.relative_to(ROOT)), recipe_hash(path)) for path in files] + model_files))
 
 
 def read_json(path):
@@ -204,7 +224,7 @@ def inputs(workspace, request, cancelled):
                                 and 0 < len(anchor["quote"]) <= 4000 and type(anchor.get("start")) is int and type(anchor.get("end")) is int
                                 and isinstance(anchor.get("block_id"), str)):
                             discovered.append({key: anchor[key] for key in ("origin", "block_id", "start", "end", "quote")})
-            if discovered:
+            if discovered and not review.get("retryIncomplete"):
                 upstream["decompositionContext"]["harness_discoveries"] = list({digest(row):row for row in discovered}.values())
         upstream["procedureSources"] = sources
         upstream["managedPolicy"] = policy["mode"] == "external"
@@ -564,6 +584,8 @@ def status(workspace, request, cancelled):
             check_current(workspace, request, cancelled)
     if document and (not index or document[1].get("generation") != index[1].get("generation")):
         document = None
+    if request["review"].get("retryIncomplete") and not document:
+        raise RequestError("原核验准备产物已变化，已停止本次定向重试。")
     return {"ready": bool(index and (not document_key or document)), "indexReady": bool(index),
             "revision": request["revision"], "documentId": request["review"].get("documentId"),
             "indexGeneration": index[1]["generation"] if index else None,

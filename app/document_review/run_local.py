@@ -38,14 +38,14 @@ from evidence_harness.runtime.config import Endpoint, Settings, read_config
 from evidence_harness.verify import Verification
 from evidence_harness.verification.case_legal import CaseLegalResults
 from .case_pipeline import review_case, unavailable_case_review
-from .incremental import (audit_targets, closed_result, fragment_dependencies, plan_reuse, plan_resume,
+from .incremental import (audit_targets, closed_result, fragment_dependencies, plan_reuse, plan_resume, runtime_fingerprint,
                           finish_dependencies, restrict_claim_reuse)
 
 
 class DispatchGuard:
     """对跨进程中断的 D7 批次保留发送状态。仅在已有检查点目录内记录摘要。"""
 
-    def __init__(self, path, identity, dependencies, reused, *, defer_until_send=False, audit=None):
+    def __init__(self, path, identity, dependencies, reused, *, defer_until_send=False, audit=None, prior=None):
         from desktop_backend.files import MAX_MESSAGE, read_file
         from evidence_harness.verification.case_review import fingerprint
 
@@ -61,6 +61,9 @@ class DispatchGuard:
             data = json.loads(read_file(marker, MAX_MESSAGE))
             if data.get("scope") != self.scope and data.get("document") != self.document:
                 continue
+            if prior and data.get("run_id") == prior["run_id"] and self.published_batch(data, prior, identity, dependencies):
+                marker.unlink()
+                continue
             if data.get("scope") != self.scope or not data.get("fragments"):
                 raise ValueError("MODEL_REQUEST_UNCONFIRMED")
             if not set(data["fragments"]).issubset(reused or {}):
@@ -70,6 +73,40 @@ class DispatchGuard:
                     raise ValueError("MODEL_REQUEST_UNCONFIRMED")
             # 已验证回执落盘或该批次已全部退款后，才允许清理原标记。
             marker.unlink()
+
+    def published_batch(self, data, prior, identity, dependencies):
+        """已发布的部分回执允许明确重试未完成项，仍须核实原批次全部请求已结束。"""
+        from desktop_backend.task_cost import account_identity
+        from evidence_harness.verification.case_review import fingerprint
+
+        if not self.audit or not data.get("batch_id") or data.get("document") != self.document:
+            return False
+        # 定向重试使用增量入口，批次身份仍须按原回执的核验模式校验。
+        reasons = prior["receipt"].get("reuse", {}).get("reasons", {})
+        if reasons and all(reason == "FORCE_FULL" for reason in reasons.values()):
+            identity = {**identity, "forceFull": True}
+        old = {**identity, "revision": prior["revision"]}
+        old.pop("runId", None)
+        # 原发送身份使用独立审计前的依赖，审计后会追加重核原因。
+        saved = prior["dependencies"]
+        original = {**dependencies, "runtime_sha256": saved["runtime_sha256"],
+                    "snapshot": saved["snapshot"], "scope": saved["scope"]}
+        if data.get("scope") != fingerprint([old, original]):
+            return False
+        if not any(b["fragment_ids"] == data.get("fragments") for b in prior["receipt"]["batches"]):
+            return False
+        with self.audit.connect() as db:
+            rows = db.execute("""SELECT a.account_sha256,e.state FROM attempts a
+                JOIN runs r ON r.run_id=a.run_id AND r.state='partial' AND r.end_ns IS NOT NULL
+                JOIN events s ON s.sequence=a.start_event AND s.run_id=a.run_id AND s.task_id=a.task_id
+                LEFT JOIN events e ON e.sequence=a.end_event AND e.run_id=a.run_id AND e.task_id=a.task_id
+                WHERE a.run_id=? AND a.request_id IS NOT NULL AND s.dependencies=?
+                  AND EXISTS (SELECT 1 FROM events d WHERE d.run_id=a.run_id AND d.task_id=?
+                              AND d.action='D7' AND d.state='completed')""",
+                (prior["run_id"], json.dumps([data["batch_id"]]), data["batch_id"])).fetchall()
+        owner = account_identity()
+        return bool(rows) and all(account == owner and state in {"completed", "refunded", "not_sent"}
+                                  for account, state in rows)
 
     def begin(self, number, ids, batch_id=None):
         if self.deferred is not None:
@@ -275,10 +312,27 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
         from harness.evidence_harness.runtime.skill_runtime import invoke_skill
         payment_proofs = invoke_skill("F6", "prove", work, connections, authority, settings.catalog, profile, anchors)
     dependencies, reused, reuse_report = None, None, None
+    retry = get_json(work.parent / "retry-incomplete.json") if (work.parent / "retry-incomplete.json").is_file() else None
     if dependency_output is not None or previous is not None or claim_selection is not None or checkpoint_path is not None:
         dependencies = fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors,
                                              payment_proofs=payment_proofs)
-        if not force_full and previous and previous.get("status") == "PARTIAL":
+        if retry:
+            if (not previous or previous.get("run_id") != retry["runId"] or previous["status"] != "PARTIAL"
+                    or force_full or claim_selection is not None or not bind_desktop_policy):
+                raise ValueError("定向重试所需的原核验回执不可用。")
+            old = previous["dependencies"]
+            compatible = dependencies
+            if old["runtime_sha256"] != dependencies["runtime_sha256"]:
+                runtime = runtime_fingerprint(settings, legal, prior_patch=True)
+                if runtime != old["runtime_sha256"]:
+                    runtime = runtime_fingerprint(settings, legal, previous_patch=True)
+                compatible = {**dependencies, "runtime_sha256": runtime}
+            reused, reuse_report = plan_resume(work, authority, settings, compatible, connections, previous, incomplete_only=True)
+            targets = [row["fragment_id"] for row in previous["receipt"]["items"]
+                       if row["result"]["conclusion"]["status"] in {"INCOMPLETE", "INVALID_INPUT"}]
+            if not targets or reuse_report["rerun_fragment_ids"] != targets:
+                raise ValueError("已完成片段无法安全复用，已停止定向重试。")
+        elif not force_full and previous and previous.get("status") == "PARTIAL":
             reused, reuse_report = plan_resume(work, authority, settings, dependencies, connections, previous)
             supplement = bool(claim_selection and claim_selection.get("supplement_task_ids") and payment_proofs
                               and not previous.get("identity"))
@@ -340,13 +394,16 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 return False
         return all(closed_result(value, entries[key]["check_ids"]) for key, value in results.items())
 
+    if retry:
+        # 案号栏只在本机和已确认的案卷案号核对，不扩大外部检索许可。
+        profile = {**(profile or {}), "current_case_number": retry["caseNumber"]}
     guard = None
     if checkpoint_path is not None and settings.allow_model_transfer and checkpoint_identity.get("allowOnline"):
         # 仅桌面网关的闭合付款批次可延后标记，模型与法源发送均经过计费入口。
         defer_send = (flow.audit is not None and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
                       and settings.model.key_env == "LAWVERIFY_CLOUD_TOKEN" and defer_payment_audit(reused or {}))
         guard = DispatchGuard(checkpoint_path, checkpoint_identity, dependencies, reused,
-                              defer_until_send=defer_send, audit=flow.audit)
+                              defer_until_send=defer_send, audit=flow.audit, prior=previous if retry else None)
 
     initial = {block["id"]: block["citations"]["evidence"] for block in connections["blocks"]} if checkpoint_path else None
 

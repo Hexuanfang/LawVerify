@@ -19,7 +19,7 @@ import { parseMaterialQueue } from './lib/material-parse-queue.js';
 import { cloudAccessDenied, defaultServicePermissions, migrateServicePermissions, sessionAllowsOnline } from './lib/service-permissions.js';
 import { reviseWord, exportReviewedWord } from './lib/word.js';
 import { canPass, changeMaterial, closed, confirmMaterialChange, markReferences, needsSupply, priorityItem, registerSupplement, updateItem } from './lib/review.js';
-import { claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
+import { canResumeReview, claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
 import { finishHarnessProgress, mergeHarnessProgress } from './lib/harness-run.js';
 import { accountRequest, claimDecompositionPage, currentReview, editClaim, fromSnapshot, loadCases, nativeAvailable, preparationStatus, runPreparation, runReview, saveWord, toSnapshot, workspace } from './lib/native.js';
 import { applyMaterialDraft, needsMaterialParsing, materialBlocksPlan, invalidateExcludedEvidence } from './lib/material-scope.js';
@@ -720,9 +720,12 @@ export function App(){
       const revision=revisions.current.get(record.id);
       if(!revision)throw new Error('请先保存案卷再启动核验。');
       const stage=reviewStage(record,document);
-      const ready=await preparationStatus(record.id,revision,document,stage,online);
+      const prior=record.harnessReceipts?.[id];
+      const retryIncomplete=online&&!forceFull&&!claimSelection&&canResumeReview(record,document)?prior.historyRunId:null;
+      const ready=await preparationStatus(record.id,revision,document,stage,online,retryIncomplete);
       if(!reviewActive.current)throw new Error('当前任务已取消。');
       if(!ready.ready||!contextReady(record,[{result:ready}])){
+        if(retryIncomplete)throw new Error('核验输入已变化，已停止定向重试。');
         if(ready.ready&&!contextReady(record,[{result:ready}])){
           setReviewRun(null);setPrepareStage(2);await prepareCase(record,{show:true,resumeStage:2,documentId:id});return;
         }
@@ -733,7 +736,7 @@ export function App(){
       }
       if(online&&!canUseCloud())throw new Error('登录已失效，请重新登录后继续核验。');
       const receipt=await runReview(record.id,revision,document,stage,{resumeJob,resumeRunId:!resumeJob?savedResume?.identity.runId:null,onJob:job=>{activeJob=job;putTask(job.identity,{jobId:job.jobId,state:'running',message:'',progress:savedResume?.progress||null});},update:progress=>{setReviewRun(value=>({...value,progress:mergeHarnessProgress(value.progress,progress)}));if(activeJob){const phase=progress.phase||progress;const done=progress.fragments?.filter(row=>row.status).length||0;putTask(activeJob.identity,{progress:{stage:phase.stage,done:progress.total?done:phase.done,total:progress.total||phase.total}});}},
-        active:()=>reviewActive.current,allowOnline:online,maxPoints:online?record.maxPoints:undefined,forceFull,claimSelection});
+        active:()=>reviewActive.current,allowOnline:online,maxPoints:online?record.maxPoints:undefined,forceFull,claimSelection,retryIncomplete});
       if(!reviewActive.current)throw new Error('当前任务已取消。');
       if(!receipt.items?.length){
         caseFlow.current=null;

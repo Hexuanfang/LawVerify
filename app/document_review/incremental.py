@@ -51,13 +51,24 @@ def translate_claim_ids(value, aliases, field=None):
     return translate(value) if field in IDENTITY_FIELDS else value
 
 
-def runtime_fingerprint(settings, legal):
+def runtime_fingerprint(settings, legal, *, prior_patch=False, previous_patch=False):
+    if prior_patch or previous_patch:
+        from desktop_backend.preparation import compatible_files
+
+        changes = compatible_files()
+
     code = []
     for folder in (ROOT / "harness/evidence_harness", ROOT / "document_review", ROOT / "retrieval/doclingrag"):
         for path in sorted(folder.rglob("*")):
             if (path.suffix in {".py", ".pyc", ".md", ".txt"} and "tests" not in path.parts
                     and "__pycache__" not in path.parts and path.is_file()):
-                code.append((path.relative_to(ROOT).as_posix(), sha256(path.read_bytes()).hexdigest()))
+                name = path.relative_to(ROOT).as_posix()
+                checksum = sha256(path.read_bytes()).hexdigest()
+                if prior_patch or previous_patch:
+                    change = changes.get(name)
+                    if change and change["current"] == checksum:
+                        checksum = change["prior"] if prior_patch else change.get("previous", checksum)
+                code.append((name, checksum))
     return fingerprint({"model_id": settings.model_id, "model_endpoint": settings.model.url, "model_timeout": settings.model.timeout,
                         "model_transfer": settings.allow_model_transfer, "retrieval_timeout": settings.retrieval.timeout,
                         "run_timeout": settings.timeout, "legal_provider_config": sorted((str(key), value) for key, value in getattr(legal, "urls", {}).items()),
@@ -371,7 +382,7 @@ def plan_reuse(work, authority, settings, profile, dependencies, anchors, previo
                     "rerun_fragment_ids": [key for key in entries if key not in reused], "reasons": reasons}
 
 
-def plan_resume(work, authority, settings, dependencies, connections, previous):
+def plan_resume(work, authority, settings, dependencies, connections, previous, *, incomplete_only=False):
     """同一执行输入的可信片段复用；开放事实不能跨索引或授权配置复用。"""
     entries = dependencies["fragments"]
     reasons = dict.fromkeys(entries, "PARTIAL_INPUT_CHANGED")
@@ -398,7 +409,8 @@ def plan_resume(work, authority, settings, dependencies, connections, previous):
             raise ValueError("PARTIAL_INPUT_CHANGED")
 
         candidates, references = {}, {}
-        targets = audit_targets(prior)
+        # 明确重试未完成项时，已执行片段的复核任务保留给最终独立审计。
+        targets = set() if incomplete_only else audit_targets(prior)
         for key, block in current_rows.items():
             if key in targets:
                 reasons[key] = "INDEPENDENT_AUDIT_RECHECK"
@@ -413,7 +425,14 @@ def plan_resume(work, authority, settings, dependencies, connections, previous):
                         or result["fragment_id"] != key or entries[key]["check_ids"] or result.get("review") is not None
                         or result["conclusion"]["status"] not in {"ALL_CHECKED_SUPPORTED", "REVIEW_REQUIRED", "NO_VERIFIABLE_CONTENT"}
                         or evidence["run_status"] != "COMPLETE" or evidence["summary"]["incomplete"] != 0
-                        or evidence.get("unprocessed_spans") or legal["status"] != "COMPLETE" or legal["items"]):
+                        or evidence.get("unprocessed_spans") or legal["status"] != "COMPLETE"
+                        or (legal["items"] and not incomplete_only)):
+                    continue
+                if incomplete_only and any(
+                        item["status"] != "SOURCE_LINKED" or item["kind"] != "statute"
+                        or item["verification"]["source_status"] != "LOCATED"
+                        or not exact_span(row["text"], item["anchor"], "INVALID_LEGAL_ANCHOR")
+                        for item in legal["items"]):
                     continue
                 refs = []
                 for claim in evidence["claims"]:

@@ -253,6 +253,46 @@ class TaskAuditTests(unittest.TestCase):
         self.assertEqual(replay["budget"]["reservedPoints"], 0)
         self.assertEqual(replay["budget"]["unknownRequests"], [])
 
+    def test_legacy_gateway_requires_exact_refund_pair_and_missing_route(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        from desktop_backend.task_cost import _charge
+
+        request = str(uuid4())
+        path = "/api/ai/requests/" + request + "/charge"
+        kind = "evidence_summary"
+        debit = {"id": "one", "operationKey": "ai:" + request, "entryType": "consume",
+                 "actionType": kind, "delta": -2}
+        refund = {"id": "two", "operationKey": "ai-refund:" + request, "entryType": "refund",
+                  "actionType": kind, "delta": 2}
+
+        def response(data):
+            return BytesIO(json.dumps(data).encode())
+
+        def missing_route():
+            return HTTPError(path, 404, "missing", {}, response(
+                {"success": False, "error": {"message": "Route not found: GET " + path}}))
+
+        with patch("desktop_backend.task_cost.gateway_origin", return_value="https://gateway.invalid"), \
+                patch("desktop_backend.task_cost.gateway_token", return_value="synthetic"), \
+                patch("desktop_backend.task_cost.build_opener") as opener:
+            send = opener.return_value.open
+            for items in ([debit], [debit, refund, refund], [debit, refund | {"delta": 1}],
+                          [debit, refund | {"actionType": "case_reference"}],
+                          [debit, refund | {"operationKey": "ai-refund:" + str(uuid4())}]):
+                send.side_effect = [missing_route(), response({"success": True, "data": {"items": items}})]
+                with self.assertRaises(RequestError):
+                    _charge(request, kind)
+            send.side_effect = [missing_route(), response({"success": True, "data": {"items": [refund, debit]}})]
+            self.assertEqual(_charge(request, kind), ("refunded", 2))
+            self.assertEqual(send.call_args.args[0].full_url, "https://gateway.invalid/api/account/point-ledger")
+            send.reset_mock()
+            send.side_effect = HTTPError(path, 404, "missing", {}, response(
+                {"success": False, "error": {"code": "AI_CHARGE_UNAVAILABLE"}}))
+            with self.assertRaises(RequestError):
+                _charge(request, kind)
+            self.assertEqual(send.call_count, 1)
+
     def test_unknown_charge_requires_matching_authoritative_settlement_after_restart(self):
         from io import BytesIO
         for status, committed in (("refunded", 0), ("succeeded", 3)):
@@ -311,6 +351,35 @@ class TaskAuditTests(unittest.TestCase):
                         with paid_request("document_parse", str(uuid4())):
                             pass
                 second.finish("completed")
+
+    def test_retry_incomplete_uses_original_full_batch_identity(self):
+        from document_review.run_local import DispatchGuard
+
+        first = TaskAudit(self.path, "first", "candidate")
+        first.start("case")
+        identity = {"runId": first.run_id, "revision": 3, "allowOnline": True, "forceFull": True}
+        dependencies = {"runtime_sha256": digest("runtime"), "snapshot": {}, "scope": {}}
+        path = self.path.parent / "first.json"
+        batch = digest("batch")
+        guard = DispatchGuard(path, identity, dependencies, {}, audit=first)
+        guard.begin(1, ["b1"], batch)
+        first.observe(RuntimeEvent(1, first.run_id, batch, "D7", "started", 1.0), ())
+        with bind(first.flow(), batch), paid_request("evidence_summary", str(uuid4())):
+            pass
+        first.observe(RuntimeEvent(2, first.run_id, batch, "D7", "completed", 2.0), ())
+        first.finish("partial")
+
+        prior = {"run_id": first.run_id, "revision": 3, "dependencies": dependencies,
+                 "receipt": {"batches": [{"fragment_ids": ["b1"]}], "reuse": {"reasons": {"b1": "FORCE_FULL"}}}}
+        second = TaskAudit(self.path, "second", "candidate")
+        second.start("case")
+        retry = {**identity, "runId": second.run_id, "revision": 4, "forceFull": False}
+        with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
+            with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+                DispatchGuard(path, retry, dependencies, {}, audit=second, prior=prior)
+        DispatchGuard(path, retry, dependencies, {}, audit=second, prior=prior)
+        self.assertFalse(list(path.parent.glob("*.pending")))
+        second.finish("completed")
 
     def test_dispatch_marker_requires_all_requests_in_the_same_batch_to_be_refunded(self):
         from contextlib import ExitStack

@@ -161,8 +161,10 @@ function reviewInput(document,stage,allowOnline){
     stage,forceFull:true,allowOnline};
 }
 
-export function preparationStatus(caseId,revision,document,stage,allowOnline){
-  return workspace('getEvidencePreparation',{caseId,revision,review:reviewInput(document,stage,allowOnline)});
+export function preparationStatus(caseId,revision,document,stage,allowOnline,retryIncomplete){
+  const review=reviewInput(document,stage,allowOnline);
+  if(retryIncomplete)review.retryIncomplete=retryIncomplete;
+  return workspace('getEvidencePreparation',{caseId,revision,review});
 }
 
 export function sameTaskIdentity(actual,expected){
@@ -215,8 +217,9 @@ export async function runPreparation(caseId,revision,document,stage,{allowOnline
   return prepared;
 }
 
-export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,resumeRunId,maxPoints,...options}={}){
+export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,resumeRunId,maxPoints,retryIncomplete,...options}={}){
   const review={...reviewInput(document,stage,allowOnline),forceFull,...(claimSelection?{claimSelection}:{}),...(resumeRunId?{resumeRunId}:{})};
+  if(retryIncomplete)review.retryIncomplete=retryIncomplete;
   if(maxPoints!==undefined)review.maxPoints=maxPoints;
   const receipt=await runEvidenceTask('startEvidenceReview',caseId,revision,review,options);
   if(receipt?.scope?.case_id!==caseId||receipt.scope.snapshot_id!==`app-${revision}`||receipt.document?.sha256!==review.hash)

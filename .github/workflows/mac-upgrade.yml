@@ -20,9 +20,6 @@ jobs:
           - arch: arm64
             runner: macos-15
             sha256: 56749aad3fb4ce50e14578d573a53eb92cae818cafe191bd4a9434b2b2c1df03
-          - arch: x64
-            runner: macos-15-intel
-            sha256: c0641fab991ee0e902df70f0c0a4a3944864a0a2e04615176c1df8157836f823
     runs-on: ${{ matrix.runner }}
     env:
       WORK: ${{ github.workspace }}/.work/app/mac-upgrade
@@ -37,7 +34,7 @@ jobs:
           run-id: '51972851208'
           name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
           path: .work/app/mac-upgrade/previous
-      - name: Fetch current W438 test image
+      - name: Fetch current W463 test image
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}

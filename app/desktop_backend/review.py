@@ -368,6 +368,9 @@ class Reviews:
                         if any(existing.get("run_id") == candidate.stem and not existing["future"].done()
                                for existing in self.jobs.copy().values()):
                             continue
+                        # 完整结果已发布时，必须通过历史登记校验，不能从中断任务的检查点绕过登记。
+                        if audit and audit.published("D7.publish", candidate.stem, include_partial=False):
+                            continue
                         try:
                             prior = json.loads(read_file(candidate, MAX_MESSAGE))
                         except (OSError, ValueError, TypeError):

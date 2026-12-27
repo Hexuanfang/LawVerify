@@ -3,7 +3,7 @@ name: Package Mac desktop 0.4.1
 on:
   push:
     branches:
-      - 'build/mac-desktop-0.4.1-harness-w667'
+      - 'build/mac-desktop-0.4.1-harness-w681'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-latest
+            runner: macos-26
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}

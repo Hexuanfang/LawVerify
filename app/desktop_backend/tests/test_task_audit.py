@@ -418,6 +418,17 @@ class TaskAuditTests(unittest.TestCase):
         self.assertFalse(list(marker.parent.glob("*.pending")))
         second.finish("completed")
 
+    def test_final_publication_is_distinct_from_resumable_partial_output(self):
+        for state in ("partial", "completed"):
+            audit = TaskAudit(self.path, state, "candidate")
+            audit.start("case")
+            audit.flow().checkpoint("D7.publish", "result", state)
+            audit.finish("interrupted")
+            published = audit.published("D7.publish", state)
+            self.assertIsNotNone(published)
+            self.assertEqual(audit.published("D7.publish", state, include_partial=False),
+                             published if state == "completed" else None)
+
     def test_cross_process_dependencies_and_resume_are_bound_to_actual_batches(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         path = root / "task-audit-v1.sqlite"

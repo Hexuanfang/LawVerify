@@ -117,12 +117,12 @@ class TaskAudit:
                 state = "completed" if self._history_committed(db, prior, history) else "interrupted"
                 self._finish(db, prior, state)
 
-    def published(self, action, run_id=None):
+    def published(self, action, run_id=None, *, include_partial=True):
         """只链接已落盘的任务。旧案卷没有审计记录时仍按业务产物重新校验。"""
         with self.connect() as db:
             row = db.execute("""SELECT task_id FROM events WHERE run_id=? AND action=?
-                AND state IN ('completed','partial') ORDER BY sequence DESC LIMIT 1""",
-                             (run_id or self.run_id, action)).fetchone()
+                AND (state='completed' OR (? AND state='partial')) ORDER BY sequence DESC LIMIT 1""",
+                             (run_id or self.run_id, action, include_partial)).fetchone()
         return row[0] if row and is_digest(row[0]) else None
 
     def resume(self, prior_run):

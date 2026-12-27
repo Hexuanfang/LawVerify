@@ -150,19 +150,11 @@ class ModelHost:
             return encoder.run(data)[0]
         return encoder.encode(data, query=path == "/query")
 
-    def _ensure_started(self):
-        if self.server is None:
-            self._start()
-
-    def preload(self):
-        """在材料暂存期间加载本地模型，子进程启动时才签发通道令牌。"""
-        with self.lock:
-            self._ensure_started()
-
     @contextmanager
     def channel(self):
         with self.lock:
-            self._ensure_started()
+            if self.server is None:
+                self._start()
             token = secrets.token_urlsafe(32)
             self.tokens.add(token)
         try:

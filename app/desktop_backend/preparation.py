@@ -705,8 +705,6 @@ def prepare(workspace, request, job, *, model_host=None, online_slots=None):
             preloaded = None
             options = None
             if index is None:
-                if model_host is not None and manifest["documents"]:
-                    model_host.preload()
                 stage_review(workspace, folder, case_id, request["revision"], review, cancelled,
                              validated_inputs=(manifest, projected, omitted, restrictions))
                 filters = page_filters(manifest, restrictions)

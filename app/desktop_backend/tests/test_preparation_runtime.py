@@ -29,11 +29,6 @@ class PreparationRuntimeTests(unittest.TestCase):
 
         host = ModelHost()
         self.addCleanup(host.close)
-        host.preload()
-        loading = host.loading
-        host.preload()
-        self.assertIs(host.loading, loading)
-        self.assertFalse(host.tokens)
         worker = """
 import os, sys
 sys.path.insert(0, os.getcwd())
@@ -51,7 +46,6 @@ sys.stdout.buffer.write(models["encoder"].encode([text]).tobytes())
                                      cancelled=Event(), model_host=host)
 
             first = child("交易记录甲")
-            self.assertIs(host.loading, loading)
             sessions = tuple(model.session for model in host.models.values())
             second = child("交易记录乙")
             self.assertNotEqual(first, second)

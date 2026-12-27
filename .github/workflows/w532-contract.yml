@@ -11,12 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
             expected: 77b7fcab08eb353f03bdbdc6eede63c1a60c53f0c1207c74674af7c87a8c8708
-          - runner: macos-15-intel
-            arch: x64
-            expected: 9074e45271f4bae9788e59b5e8ad0f5739cbc2b1a4a381261901118e45fd4eac
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:

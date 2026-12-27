@@ -10,17 +10,27 @@ export function TaskCenter({tasks,cases,busy,onClose,onResume}){
     const {caseId,runId}=task.identity;
     setChecking(true);
     let settled=0;
+    let requestId;
+    let refunded=0;
+    let charged=0;
     try{
       const audit=await evidenceTaskAudit(caseId,runId);
       const pending=audit.budget?.unknownAttempts||[];
       for(const attempt of pending){
-        await reconcileEvidenceTaskCharge(caseId,attempt.runId,attempt.requestId);
+        requestId=attempt.requestId;
+        const result=await reconcileEvidenceTaskCharge(caseId,attempt.runId,requestId);
+        if(result.state==='refunded')refunded++;
+        if(result.state==='completed')charged++;
         settled++;
       }
       setFeedback(previous=>({...previous,[task.key]:settled
-        ?'已核对 '+settled+' 笔请求。继续核验前请确认剩余预算。':'当前案卷没有待对账请求。'}));
-    }catch{
-      setFeedback(previous=>({...previous,[task.key]:'已核对 '+settled+' 笔。其余账务尚未确认，请稍后核对。'}));
+        ?'已核对 '+settled+' 笔，退款 '+refunded+' 笔，已扣费 '+charged+' 笔。'+
+          (charged?'已扣费的请求如缺少核验结果，请联系平台核查。':'可继续核验已退款的批次。')
+        :'当前案卷没有待对账请求。'}));
+    }catch(error){
+      const detail=error instanceof Error?error.message:'请稍后核对。';
+      setFeedback(previous=>({...previous,[task.key]:'已核对 '+settled+' 笔。'+
+        (requestId?'待确认请求 '+requestId+'。':'读取任务审计失败。')+detail}));
     }finally{setChecking(false);}
   }
   const rows=Object.values(tasks).filter(task=>task.state!=='complete'&&cases.some(row=>row.id===task.identity.caseId)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));

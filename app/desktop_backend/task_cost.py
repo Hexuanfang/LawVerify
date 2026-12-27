@@ -2,7 +2,7 @@
 from contextlib import closing, contextmanager
 import json
 import sqlite3
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 from uuid import UUID
 
@@ -60,8 +60,16 @@ def _charge(request_id, kind):
                 or data["status"] not in ("succeeded", "refunded")
                 or type(points) is not int or not 0 < points <= 2**31):
             raise ValueError
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        raise RequestError("账务终态未确认，保留预留积分并暂停新请求。") from error
+    except HTTPError as error:
+        if error.code in (401, 403):
+            raise RequestError("请核对登录账号及网关查询权限。") from error
+        if error.code == 404:
+            raise RequestError("网关未提供可核实的扣费或退款记录。") from error
+        raise RequestError(f"网关账务查询返回 HTTP {error.code}。") from error
+    except OSError as error:
+        raise RequestError("网关账务查询连接失败，请检查网络后重试。") from error
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise RequestError("账务回执未通过校验，保留预留积分并暂停新请求。") from error
     return ("completed" if data["status"] == "succeeded" else "refunded"), points
 
 
@@ -124,6 +132,28 @@ def ocr_charges(path):
 
 def refunded_ocr_requests(path):
     return {request_id for request_id, state in ocr_charges(path).items() if state == "refunded"}
+
+
+def claim_request_retryable(audit, request_id):
+    """主张拆解的标记绑定单个请求号。仅接受同账号已结束运行的退款或未发送记录。"""
+    if not isinstance(request_id, str) or not audit:
+        return False
+    try:
+        if str(UUID(request_id)) != request_id:
+            return False
+    except ValueError:
+        return False
+    account = account_identity()
+    with audit.connect() as db:
+        rows = db.execute("""SELECT a.account_sha256, a.charge_kind, e.state, a.points
+            FROM attempts a JOIN runs r ON r.run_id=a.run_id
+            LEFT JOIN events e ON e.sequence=a.end_event AND e.run_id=a.run_id AND e.task_id=a.task_id
+                AND e.action='gateway.evidence_summary' AND r.state<>'running' AND r.end_ns IS NOT NULL
+            WHERE a.request_id=?""", (request_id,)).fetchall()
+    return bool(rows) and all(
+        owner == account and kind == "evidence_summary" and
+        (state == "not_sent" or (state == "refunded" and type(points) is int and points > 0))
+        for owner, kind, state, points in rows)
 
 
 def batch_refunded(audit, run_id, batch_id):

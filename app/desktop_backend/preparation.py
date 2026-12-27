@@ -659,6 +659,27 @@ def online_slot(slots, cancelled):
             slots.release()
 
 
+def check_claim_requests(batch_dir, audit):
+    """在同案作业锁内恢复当前及旧版本的主张批次，兼容已有的待确认标记。"""
+    from .association_errors import UNCONFIRMED_REQUEST
+    from .task_cost import claim_request_retryable
+
+    for marker in batch_dir.parent.glob("*/*.pending"):
+        if audit and is_digest(marker.parent.name) and is_digest(marker.stem):
+            try:
+                directory(marker.parent)
+                data = json.loads(read_file(marker, 1024))
+            except (OSError, ValueError, RecursionError):
+                raise RequestError(UNCONFIRMED_REQUEST) from None
+            if (isinstance(data, dict) and data.get("key") == marker.stem
+                    and claim_request_retryable(audit, data.get("request_id"))):
+                marker.unlink()
+                continue
+        # 当前目录由批次缓存先校验可复用回执，再决定是否阻止发送。
+        if marker.parent != batch_dir:
+            raise RequestError(UNCONFIRMED_REQUEST)
+
+
 def prepare(workspace, request, job, *, model_host=None, online_slots=None):
     from .review import VISUAL_FORMATS, page_filters, stage_review
     from document_review.task_flow import compatibility, current as current_flow
@@ -786,9 +807,7 @@ def prepare(workspace, request, job, *, model_host=None, online_slots=None):
                     if policy["mode"] != "local":
                         batch_dir = directory(cache_path(workspace, case_id, "claim-batches", batch_key, create=True), create=True)
                         # 回滚也须保护已发出但结果未知的请求。
-                        if any(path.parent != batch_dir for path in batch_dir.parent.glob("*/*.pending")):
-                            from .association_errors import UNCONFIRMED_REQUEST
-                            raise RequestError(UNCONFIRMED_REQUEST)
+                        check_claim_requests(batch_dir, job.get("audit"))
                         write_json(folder / "claim-batch-cache.json", {"path": str(batch_dir.resolve()), "prior_paths": prior_paths,
                                                                         "retry": retry, **checkpoint})
                 if prior is not None:

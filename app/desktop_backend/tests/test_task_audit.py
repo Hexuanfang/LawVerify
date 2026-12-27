@@ -178,6 +178,64 @@ class TaskAuditTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         resumed.finish("completed")
 
+    def test_claim_pending_requires_same_account_refund_after_restart(self):
+        from desktop_backend.preparation import check_claim_requests
+        from document_review.claim_batches import ClaimBatchCache
+
+        folder = self.path.parent / "claim-batches" / digest("old")
+        folder.mkdir(parents=True)
+        cache = ClaimBatchCache(folder, {"gateway": True})
+        key = cache.key("D3", {})
+        marker = folder / (key + ".pending")
+        first = TaskAudit(self.path, "first", "candidate")
+        first.start("case")
+
+        def send():
+            from document_review.claim_batches import gateway_request_id
+            with paid_request("evidence_summary", gateway_request_id.get()):
+                raise TimeoutError
+
+        with bind(first.flow()), self.assertRaises(TimeoutError):
+            cache.evaluate("D3", {}, send, int, True)
+        first.finish("failed")
+        request = json.loads(marker.read_text("utf8"))["request_id"]
+        resumed = TaskAudit(self.path, "second", "candidate")
+        resumed.start("case")
+        other = folder.parent / digest("new")
+        other.mkdir()
+        with self.assertRaises(RequestError):
+            check_claim_requests(other, resumed)
+        with patch("desktop_backend.task_cost._charge", return_value=("refunded", 2)):
+            reconcile(first, request)
+        with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
+            with self.assertRaises(RequestError):
+                check_claim_requests(other, resumed)
+        self.assertTrue(marker.exists())
+        check_claim_requests(folder, resumed)
+        self.assertFalse(marker.exists())
+        self.assertEqual(cache.evaluate("D3", {}, lambda: 7, int, True), 7)
+
+    def test_claim_pending_keeps_charged_request_without_result(self):
+        from desktop_backend.preparation import check_claim_requests
+
+        first = TaskAudit(self.path, "first", "candidate")
+        first.start("case")
+        request = str(uuid4())
+        with bind(first.flow()), self.assertRaises(TimeoutError):
+            with paid_request("evidence_summary", request):
+                raise TimeoutError
+        first.finish("failed")
+        with patch("desktop_backend.task_cost._charge", return_value=("completed", 2)):
+            reconcile(first, request)
+        folder = self.path.parent / "claim-batches" / digest("old")
+        folder.mkdir(parents=True)
+        key = digest("batch")
+        marker = folder / (key + ".pending")
+        marker.write_text(json.dumps({"key": key, "request_id": request}), "utf8")
+        with self.assertRaises(RequestError):
+            check_claim_requests(folder.parent / digest("new"), first)
+        self.assertTrue(marker.exists())
+
     def test_failed_dispatch_marker_releases_reservation_without_sending(self):
         audit = TaskAudit(self.path, "first", "candidate")
         audit.start("case", max_points=2, account="a" * 64)

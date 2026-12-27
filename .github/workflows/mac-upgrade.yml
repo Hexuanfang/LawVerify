@@ -3,7 +3,7 @@ name: Verify Mac desktop upgrade and rollback
 on:
   push:
     branches:
-      - 'build/mac-desktop-0.4.1-harness-w436-upgrade'
+      - 'build/mac-desktop-0.4.1-harness-w606-upgrade'
 
 permissions:
   actions: read
@@ -18,11 +18,13 @@ jobs:
       matrix:
         include:
           - arch: arm64
+            run: "52080761962"
             runner: macos-15
-            sha256: 77b7fcab08eb353f03bdbdc6eede63c1a60c53f0c1207c74674af7c87a8c8708
+            sha256: 8bbc58104121cf473dc47eaf7b73484a2c9a2e96d88a9b02bf4cd542aafc2e9f
           - arch: x64
+            run: "52079055807"
             runner: macos-15-intel
-            sha256: 9074e45271f4bae9788e59b5e8ad0f5739cbc2b1a4a381261901118e45fd4eac
+            sha256: 861404ca88f266923de06c066f49be685a8d1a064454949209f88b990808ca35
     runs-on: ${{ matrix.runner }}
     env:
       WORK: ${{ github.workspace }}/.work/app/mac-upgrade
@@ -34,18 +36,40 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '52059662285'
+          run-id: '52065909434'
           name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
           path: .work/app/mac-upgrade/previous
-      - name: Fetch current W532 test image
+      - name: Fetch current W606 test image
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '52065909434'
+          run-id: '${{ matrix.run }}'
           name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
           path: .work/app/mac-upgrade/current
       - name: Verify isolated upgrade and rollback
         run: python3 scripts/desktop/verify-macos-upgrade.py "${{ matrix.arch }}" "${{ matrix.sha256 }}" "$WORK"
+      - name: Validate the installed interface contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          export W388_RUNTIME="$WORK/Applications/LawVerify.app/Contents/Resources/local-evidence-cpu"
+          export PROBE_OUTPUT="$WORK/contract"
+          mkdir "$PROBE_OUTPUT"
+          "$W388_RUNTIME/harness/runtime/bin/python3" -I -B scripts/desktop/w606-contract.py > "$WORK/verification/contract.log"
+          cat "$WORK/verification/contract.log"
+      - name: Validate recovery against the same installed images
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/desktop/fetch-macos-models.py "$WORK/model-assets"
+          mkdir -p "$WORK/recovery"
+          cp scripts/desktop/w606-recovery.py "$WORK/recovery/recovery.py"
+          cp scripts/desktop/w606-worker.py "$WORK/recovery/worker.py"
+          cd "$WORK/recovery"
+          python3 recovery.py "$WORK/previous.app/Contents/Resources/local-evidence-cpu" "$WORK/Applications/LawVerify.app/Contents/Resources/local-evidence-cpu" "$WORK/model-assets"
+          cp refunded.log succeeded.log "$WORK/verification/"
+          cp refunded/calls.json "$WORK/verification/refunded-calls.json"
+          cp succeeded/calls.json "$WORK/verification/succeeded-calls.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

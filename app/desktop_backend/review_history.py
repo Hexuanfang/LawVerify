@@ -139,8 +139,8 @@ class ReviewHistory:
                 rows.append({"run_id": path.stem, "status": "INVALID", "reason": "HISTORY_RECEIPT_INVALID"})
         return sorted(rows, key=lambda row: (row.get("revision", 0), row.get("created_at", ""), row["run_id"]), reverse=True)
 
-    def unpublished_runs(self, case_id):
-        """审计只用于排除未完成发布的运行。没有审计记录的旧回执仍由原有校验决定。"""
+    def publication_states(self, case_id):
+        """一次读取同案运行状态，保留升级前无审计记录的历史兼容路径。"""
         from .task_audit import _DB
 
         self.workspace.require_live(case_id)
@@ -148,19 +148,24 @@ class ReviewHistory:
         if path.is_symlink() or path.is_junction():
             raise RequestError("任务审计路径无效。")
         if not path.exists():
-            return set()
+            return {}
         try:
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-                return {row[0] for row in db.execute(
-                    "SELECT run_id FROM runs WHERE state NOT IN ('completed', 'partial')")}
+                return dict(db.execute("SELECT run_id, state FROM runs"))
         except sqlite3.Error as error:
             raise RequestError("任务审计不可用，请核对核验记录。") from error
 
+    @staticmethod
+    def published(record, states):
+        # 完整文件可能已写入，但登记失败后运行仅部分完成。此时不能把文件当作正式回执。
+        state = states.get(record["run_id"])
+        return state in (None, "completed") or (state == "partial" and record["status"] == "PARTIAL")
+
     def select(self, case_id, document_id, revision, *, include_partial=False):
         statuses = {"COMPLETE", "PARTIAL"} if include_partial else {"COMPLETE"}
-        unpublished = self.unpublished_runs(case_id)
+        states = self.publication_states(case_id)
         for row in self.list(case_id, document_id):
-            if row["run_id"] in unpublished or row.get("status") not in statuses or row.get("revision", 0) > revision:
+            if row.get("status") not in statuses or row.get("revision", 0) > revision or not self.published(row, states):
                 continue
             try:
                 record = self.read(case_id, row["run_id"])
@@ -177,9 +182,9 @@ class ReviewHistory:
         """只找同稿件、当前仍可读取的完整历史。实际复用由 D7 重新证明。"""
         case_id, doc_id = current["case_id"], current["document_id"]
         sources = {item["document_id"]: (item["sha256"], item["document_version"]) for item in manifest["documents"]}
-        unpublished = self.unpublished_runs(case_id)
+        states = self.publication_states(case_id)
         for row in self.list(case_id, doc_id):
-            if (row["run_id"] in unpublished or row.get("status") != "COMPLETE" or row["revision"] >= current["revision"]
+            if (row.get("status") != "COMPLETE" or not self.published(row, states) or row["revision"] >= current["revision"]
                     or row.get("document_sha256") != current["document_sha256"]):
                 continue
             try:
@@ -239,7 +244,7 @@ class ReviewHistory:
         from document_review.upstream import CASE_FIELDS
 
         case_id, doc_id = record["case_id"], record["document_id"]
-        if record["run_id"] in self.unpublished_runs(case_id):
+        if not self.published(record, self.publication_states(case_id)):
             raise RequestError("核验任务未完成发布，请重新核验当前版本。")
         folder = self.workspace.root / "cases" / case_id
         prior = self.workspace.read_version(folder, record["revision"])["snapshot"]
@@ -414,7 +419,7 @@ class ReviewHistory:
             return []
         try:
             previous = self.read(case_id, source_id)
-            if source_id in self.unpublished_runs(case_id):
+            if not self.published(previous, self.publication_states(case_id)):
                 return []
             current = self.read(case_id, run_id)
             old = previous["receipt"]

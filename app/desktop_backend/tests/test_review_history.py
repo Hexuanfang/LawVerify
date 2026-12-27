@@ -587,6 +587,33 @@ class HistoryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RequestError, "任务审计读取参数无效"):
                     reviews.handle(request | {"review": {"runId": run_id, "stateOnly": "true"}})
 
+    def test_partial_run_cannot_publish_complete_history_but_partial_history_can_resume(self):
+        from desktop_backend.task_audit import TaskAudit
+
+        path = self.workspace.root / "cases" / "case-1" / "task-audit-v1.sqlite"
+        for run_id, complete in (("partial", False), ("unregistered", True)):
+            audit = TaskAudit(path, run_id, "candidate")
+            audit.start("case")
+            receipt = self.receipt() | {"history_run_id": run_id, "summary": {"complete": complete}}
+            with self.workspace.lock():
+                self.history.save("case-1", "doc-1", 1, run_id, receipt, self.dependency(), {})
+            audit.finish("partial")
+
+        self.assertEqual(self.history.read("case-1", "unregistered")["status"], "COMPLETE")
+        self.assertIsNone(self.history.select("case-1", "doc-1", 1))
+        resumed = self.history.select("case-1", "doc-1", 1, include_partial=True)
+        self.assertEqual(resumed["run_id"], "partial")
+        snapshot = self.case | {"harnessReceipts": {"doc-1": {"historyRunId": "unregistered"}}}
+        self.save(1, snapshot)
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        (self.workspace.staging / "word-1.bin").write_bytes(b"PK\x03\x04fixture")
+        request = {"name": "报告.docx", "file": "word-1.bin",
+                   "guard": {"caseId": "case-1", "revision": 2, "reviews": {"unregistered": []}}}
+        with self.assertRaisesRegex(RequestError, "未完成发布"):
+            self.history.publish_word(request, downloads)
+        self.assertFalse(list(downloads.iterdir()))
+
     def test_unregistered_history_is_readable_but_not_eligible_for_reuse_or_decisions(self):
         from desktop_backend.task_audit import TaskAudit
 

@@ -13,7 +13,7 @@ import { claimDirectoryRows } from '../lib/claim-directory.js';
 async function publicationIssue(caseId,{documentId,runId}){
   try{
     const audit=await evidenceTaskAudit(caseId,runId,{stateOnly:true});
-    if(audit.runId===runId&&['completed','partial'].includes(audit.state))return null;
+    if(audit.runId===runId&&audit.state==='completed')return null;
     return {documentId,message:'核验任务未完成发布，请重新核验当前版本。'};
   }catch(error){
     // 旧案卷和升级前的历史可能没有对应的任务审计，发布时仍由后端校验原件及复核记录。

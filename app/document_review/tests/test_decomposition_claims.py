@@ -73,6 +73,27 @@ class FirstPassTests(unittest.TestCase):
         self.assertEqual(set(checks[-1]["calculation_missing_inputs"]), {"base", "rate", "period", "method"})
         self.check_integrity(plan)
 
+    def test_numbered_topic_heading_and_explicit_legal_relationship(self):
+        heading = "（二）合伙关系的履行"
+        conclusion = "上述交易充分证明双方合伙关系真实"
+        fact = "甲于5月1日买入股票"
+        plan = self.plan(heading, conclusion + "。", fact + "。", title="民事答辩状")
+        self.assertEqual([(row["statement"], row["element_type"]) for row in plan["checks"]],
+                         [(conclusion, "E-LAW"), (fact, "E-FACT")])
+        self.assertTrue(all(span["disposition"] == "STRUCTURE" for block in plan["blocks"] if block["text"] == heading
+                            for span in block["dispositions"]))
+        self.check_integrity(plan)
+
+    def test_defense_response_target_heading_preserves_original_without_new_fact_or_request(self):
+        heading = "（一）关于第一项诉讼请求：判令被告支付亏损分摊款5万元"
+        quoted = "（二）关于第二项诉讼请求“判令被告支付利息1万元”"
+        response = "答辩人不认可该项诉请"
+        plan = self.plan(heading, quoted, response + "。", title="民事答辩状")
+        self.assertFalse(any(heading in row["statement"] or "判令被告支付" in row["statement"] for row in plan["checks"]))
+        self.assertTrue(any(row["statement"] == response and row["element_type"] == "E-CROSS" for row in plan["checks"]))
+        self.assertTrue(any(row["reason"] == "NO_ANCHORED_FIRST_PASS_CANDIDATE" for row in plan["review"]["unresolved_ranges"]))
+        self.check_integrity(plan)
+
     def test_fact_domains_and_recorded_amounts_do_not_become_calculations(self):
         plan = self.plan("事实与理由",
                          "车辆交强险期限自2025年4月1日至2026年3月31日，商业险则自2025年3月1日至2026年2月28日。",
@@ -109,6 +130,24 @@ class FirstPassTests(unittest.TestCase):
         self.assertEqual(len(other["checks"]), 2)
         self.check_integrity(plan)
         self.check_integrity(other)
+
+    def test_numbered_evidence_and_purpose_in_prose(self):
+        plan = self.plan("第 2 项：借款催讨公证书。", "微信截图证明对方构成欺诈。", title="证据清单")
+        self.assertEqual([(c["element_type"], c["statement"]) for c in plan["checks"]], [
+            ("E-EVID", "第 2 项：借款催讨公证书"), ("E-EVID", "微信截图"), ("E-PURP", "对方构成欺诈")])
+        self.assertEqual(plan["checks"][-1]["stance"], "UNKNOWN")
+        self.check_integrity(plan)
+
+    def test_original_disposition_and_negative_payment_are_kept_for_review(self):
+        appeal = self.plan("原审驳回我方赔偿请求。", title="民事上诉状", stage="second_instance")
+        check, = appeal["checks"]
+        self.assertEqual(check["element_type"], "E-ERR")
+        self.assertEqual(check["speaker"], "原审")
+        self.assertTrue(any(r["source_kind"] == "PROCEDURE_SOURCE" for r in appeal["source_requirements"]))
+        self.check_integrity(appeal)
+        facts = self.plan("被告自2023年4月1日后未再付。", "被告于2023年4月11日支付利息35,000元。")
+        self.assertEqual([c["polarity"] for c in facts["checks"]], ["NEGATE", "AFFIRM"])
+        self.check_integrity(facts)
 
     def test_table_evidence_and_two_purposes(self):
         table = (paragraph("证据清单") + '<w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr>'

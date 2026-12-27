@@ -11,10 +11,23 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from parsing.adapter import cache
-from parsing.adapter.glm_ocr import write_json
+from parsing.adapter.glm_ocr import Crop, write_json
+from parsing.adapter.hybrid_regions import FULL_PAGE
 
 
 class CacheTests(TestCase):
+    def test_desktop_scan_uses_advertised_capacity_and_legacy_limit(self):
+        from io import BytesIO
+        client = cache._DocumentClient(self.root, self.digest, [], "test-credential")
+        with patch.dict(os.environ, {"LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_URL": "https://gateway.invalid"}), \
+                patch("urllib.request.build_opener") as opener:
+            for capacity, expected in ((None, 3), (2, 2), (6, 4), (True, 3)):
+                opener.return_value.open.return_value = BytesIO(json.dumps(
+                    {"maxConcurrentRequestsPerActor": capacity}).encode())
+                self.assertEqual(client.scan_workers, expected)
+            opener.return_value.open.side_effect = TimeoutError
+            self.assertEqual(client.scan_workers, 3)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"LOCAL_EVIDENCE_OCR_CACHE_DIR": str(self.root / "cache"),
@@ -73,6 +86,20 @@ class CacheTests(TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(recovered.pending, results[0].pending)
 
+    def test_concurrent_identical_chunk_uses_one_inflight_receipt(self):
+        directory = self.root / "requests"
+        directory.mkdir()
+        client = cache._DocumentClient(directory, self.digest, [], "test-credential")
+        crop = Crop(1, FULL_PAGE, b"same authorized chunk", "application/pdf", 100, 200)
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            futures = [executor.submit(client.request_document, crop, expected_pages=1,
+                                       source_sha256=self.digest, authorized=True) for _ in range(6)]
+            results = [future.result() for future in futures]
+        self.assertEqual(self.calls, [1])
+        self.assertEqual(len(client.records), 1)
+        self.assertEqual(client.reused, 5)
+        self.assertTrue(all(result == results[0] for result in results))
+
     def test_missing_credential_can_recover_and_unapproved_requests_reuse_only(self):
         with patch.dict(os.environ, {"ZAI_API_KEY": ""}):
             with self.assertRaisesRegex(ValueError, "登录"):
@@ -86,6 +113,19 @@ class CacheTests(TestCase):
         self.assertEqual(offline.regions["requests"][0]["status"], "unknown")
         self.assertEqual(offline.audit["cache_key"], restored.audit["cache_key"])
         self.assertTrue(self.parse("offline-again", cloud=False).audit["cache_hit"])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_preflight_rejection_allows_later_authorized_parse(self):
+        blocked = {"request_id": None, "status": "not_sent", "seconds": 0, "cost_usd": None}
+        with patch.object(cache.GlmOcr, "request_document", return_value=blocked):
+            initial = self.parse("blocked")
+        self.assertEqual(initial.audit["new_usage"]["sdk_attempts"], 0)
+        self.assertTrue(self.parse("offline", cloud=False).audit["cache_hit"])
+        recovered = self.parse("retry")
+        self.assertFalse(recovered.audit["cache_hit"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(recovered.regions["requests"][0]["status"], "unknown")
+        self.assertTrue(self.parse("again").audit["cache_hit"])
         self.assertEqual(len(self.calls), 1)
 
     def test_interrupted_submitted_receipt_is_not_resent(self):
@@ -103,6 +143,43 @@ class CacheTests(TestCase):
         self.assertEqual(recovered.audit["new_usage"]["sdk_attempts"], 0)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], "submitted")
+
+    def test_only_matching_refunded_gateway_receipts_can_be_retried(self):
+        from uuid import uuid4
+        from desktop_backend.task_audit import TaskAudit
+        from document_review.task_flow import bind
+
+        audit = TaskAudit(self.root / "task-audit-v1.sqlite", "retry", "candidate")
+        nonce = uuid4()
+        receipt = {"request_id": "hybrid-" + nonce.hex, "gateway_request_id": str(nonce), "status": "submitted"}
+        with patch("desktop_backend.task_cost.ocr_charges", return_value={str(nonce): "refunded"}):
+            self.assertEqual(cache._gateway_charges(), {})
+            with bind(audit.flow()):
+                charges = cache._gateway_charges()
+                self.assertEqual(cache._refunded_regions([receipt], charges), {receipt["request_id"]})
+                for change in ({"status": "success"}, {"gateway_request_id": str(uuid4())},
+                               {"request_id": "hybrid-" + uuid4().hex}):
+                    self.assertEqual(cache._refunded_regions([{**receipt, **change}], charges), set())
+
+    def test_new_parser_recovers_only_matching_paid_receipts(self):
+        from uuid import uuid4
+
+        initial = self.parse("initial")
+        old = Path(initial.audit["receipt_directory"])
+        nonce = uuid4()
+        name = "hybrid-" + nonce.hex
+        record = json.loads((old / "test-request.json").read_text("utf8"))
+        record.update(request_id=name, gateway_request_id=str(nonce), status="submitted")
+        write_json(old / (name + ".json"), record)
+        with patch.dict(os.environ, {"LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_TOKEN": "test"}), \
+                patch.object(cache, "_parser_fingerprint", return_value="new-parser"), \
+                patch.object(cache, "_gateway_charges", return_value={str(nonce): "completed"}):
+            result = self.parse("upgraded")
+            self.assertFalse(result.audit["cache_hit"])
+            self.assertEqual(result.audit["new_usage"]["sdk_attempts"], 0)
+            self.assertEqual(result.regions["requests"][0]["status"], "unknown")
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(self.parse("restart").audit["all_usage"]["request_ids"], [name])
 
     def test_changed_source_version_profile_and_missing_receipt(self):
         first = self.parse("initial")

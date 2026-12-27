@@ -32,8 +32,9 @@ def main():
                 result = parse_material(path, digest, supplement=request.get("supplement", False), cloud=request.get("cloud") is True,
                                         progress=lambda done, total, phase: write({"progress": [done, total, phase]}))
                 write({"result": result})
-            except (OSError, ValueError, TypeError, KeyError, ImportError, RuntimeError):
-                write({"error": "本机解析任务失败，请核对运行环境或原件。"})
+            except (OSError, ValueError, TypeError, KeyError, ImportError, RuntimeError) as error:
+                # 只报告异常类别，避免将原件、用户目录或运行环境信息写入案卷。
+                write({"error": f"本机解析任务失败（{type(error).__name__}），请核对运行环境或原件。"})
                 # 解析异常后退出，下一份材料使用新的进程与模型状态。
                 return
 

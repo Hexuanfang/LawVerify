@@ -38,6 +38,18 @@ def directory(path, *, create=False):
     return path
 
 
+def extended_path(path):
+    """在 Windows 上保留完整路径，供带多级摘要文件名的批次检查点使用。"""
+    if os.name != "nt":
+        return Path(path)
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def read_file(path, limit):
     before = path.lstat()
     if not stat.S_ISREG(before.st_mode) or before.st_size > limit:

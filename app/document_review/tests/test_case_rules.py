@@ -114,6 +114,12 @@ class CaseRulesTests(unittest.TestCase):
         result, = receipt["case_review"]["calculations"]
         self.assertEqual(result["status"], "CONTRADICTED")
         self.assertEqual((result["calculated"], result["asserted"], result["difference"]), ("60.00", "70.00", "-10.00"))
+        task, = [row for row in receipt["recheck"]["tasks"] if row["action"] == "REVIEW_CONFLICT"]
+        conflict, = receipt["case_review"]["professional_conflicts"]
+        self.assertEqual(conflict["skills"], ["S1", "S4"])
+        self.assertEqual((task["check_id"], task["action"]), ("check-3", "REVIEW_CONFLICT"))
+        self.assertEqual(task["anchors"][0]["quote"], "货款余额：70元")
+        self.assertEqual(receipt["case_review"]["status"], "PARTIAL")
         issue, = receipt["case_review"]["issues"]
         self.assertEqual(issue["applicability"][0]["status"], "REVIEWED_RULE_MATCH")
         fixture.profile["case_calculations"]["checks"]["calculation"]["required_check_ids"].remove("check-5")

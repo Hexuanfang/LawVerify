@@ -16,10 +16,15 @@ export function defaultServicePermissions(context){
   if(!context)return context;
   const legal=context.legal||{};
   const checks=context.checks||{};
-  const searchChanged=Object.values(checks).some(check=>check?.caseSearch===true&&check.caseSearchAuthorized!==true);
-  if(context.modelTransfer===true&&legal.statutes===true&&legal.guidingCases===true&&!searchChanged)return context;
-  return {...context,modelTransfer:true,legal:{...legal,statutes:true,guidingCases:true},
-    ...(searchChanged?{checks:Object.fromEntries(Object.entries(checks).map(([id,check])=>[id,check?.caseSearch===true?{...check,caseSearchAuthorized:true}:check]))}:{})};
+  // 只补齐旧案卷缺少的字段。登录、准备和确认主张不能恢复已撤回的许可。
+  const searchMissing=check=>check?.caseSearch===true&&check.caseSearchAuthorized===undefined;
+  const searchChanged=Object.values(checks).some(searchMissing);
+  if(context.modelTransfer!==undefined&&legal.statutes!==undefined&&legal.guidingCases!==undefined&&!searchChanged)return context;
+  return {...context,modelTransfer:context.modelTransfer===undefined?true:context.modelTransfer,
+    legal:{...legal,statutes:legal.statutes===undefined?true:legal.statutes,
+      guidingCases:legal.guidingCases===undefined?true:legal.guidingCases},
+    ...(searchChanged?{checks:Object.fromEntries(Object.entries(checks).map(([id,check])=>
+      [id,searchMissing(check)?{...check,caseSearchAuthorized:true}:check]))}:{})};
 }
 
 export function migrateServicePermissions(record,documentIds){

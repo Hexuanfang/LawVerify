@@ -1,6 +1,9 @@
 """现有主张模型回包的严格结构，语义及原文身份仍由拆解校验器核对。"""
 
 STRING = {"type": "string"}
+TARGET_DECISIONS = ("CONFIRMED", "CORRECTED", "NOT_INDEPENDENT", "UNCERTAIN")
+TARGET_REASONS = ("COMPLETE_ASSERTION", "INCOMPLETE_SCOPE", "WRONG_CATEGORY", "DUPLICATE_OCCURRENCE",
+                  "CONTEXT_ONLY", "SEMANTIC_CONFLICT", "INSUFFICIENT_SOURCE", "OTHER")
 
 
 def fields(**properties):
@@ -15,7 +18,7 @@ def choices(items):
     return {"type": "string", "enum": sorted(set(items))} if items else STRING
 
 
-def claim_schema(blocks, *, review=False):
+def claim_schema(blocks, *, review=False, target_ids=()):
     ids = choices([block["id"] for block in blocks])
     anchor = fields(id=ids, quote=STRING)
     allowed = choices([element for block in blocks for element in block["allowed_elements"]])
@@ -36,4 +39,7 @@ def claim_schema(blocks, *, review=False):
         if not rules:
             observations["maxItems"] = 0
         properties["field_observations"] = observations
+    if target_ids:
+        properties["target_reviews"] = array(fields(target_id=choices(target_ids), decision=choices(TARGET_DECISIONS),
+                                                     reason=choices(TARGET_REASONS)))
     return fields(**properties)

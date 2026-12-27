@@ -62,6 +62,30 @@ class ParallelScreeningTests(unittest.TestCase):
         self.assertEqual(selection["blocks"], blocks)
         self.assertEqual(progress, [(0,24),(12,24),(24,24)])
 
+    def test_confirmed_screening_keeps_paragraphs_from_interrupted_batch(self):
+        marker = object.__new__(QwenParagraphMarker)
+        marker.gateway = True
+        marker.allow_conservative_screening = True
+        progress = []
+        marker.progress = lambda done, total: progress.append((done, total))
+
+        def classify(batch):
+            if batch[0]["id"] == "b0":
+                return ["b0"]
+            raise ValueError("无法从本机 Qwen 模型网关读取响应") from ConnectionResetError()
+
+        marker.classify = classify
+        blocks = [{"id": f"b{n}", "text": f"合成事实 {n}", "kind": "paragraph", "limitations": [], "segments": [{}]}
+                  for n in range(24)]
+        selection = marker.mark({"blocks": blocks})
+        self.assertEqual(selection["blocks"], blocks[:1] + blocks[12:])
+        self.assertEqual(selection["paragraph_selection"]["unscreened"], 12)
+        self.assertEqual(progress, [(0, 24), (12, 24), (24, 24)])
+
+        with patch.object(marker, "classify", side_effect=ValueError("Qwen 回复须完整且唯一地标记本批段落")):
+            with self.assertRaisesRegex(ValueError, "完整且唯一"):
+                marker.mark({"blocks": blocks})
+
 
 def paragraph(text):
     return f"<w:p><w:r><w:t>{escape(text)}</w:t></w:r></w:p>"
@@ -275,6 +299,36 @@ class DocumentScreeningTests(unittest.TestCase):
                 self.assertNotIn("private-response-content", message)
                 self.assertNotIn(TOKEN, message)
                 self.assertFalse((work / "associated").exists())
+
+        def invalid_model(*_):
+            return 200, model_reply(["private-response-content"], [])
+
+        with http_responder(invalid_model) as port, patch.dict(os.environ, {
+                "LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_TOKEN": TOKEN,
+                "LAWVERIFY_CLOUD_URL": f"http://127.0.0.1:{port}"}):
+            with self.assertRaisesRegex(RequestError, "未完整标记本批待核段落") as failure:
+                python_module(sys.executable, ROOT, "document_review.desktop", "associate", self.root,
+                              "--stage", "first_instance", "--config", policy,
+                              timeout=20, cancelled=Event())
+        self.assertNotIn("private-response-content", str(failure.exception))
+        self.assertFalse((work / "associated").exists())
+
+    def test_isolated_desktop_https_marker_loads_bundled_harness(self):
+        code = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, os.getcwd())
+from document_review.paragraph_marker import QwenParagraphMarker
+marker = QwenParagraphMarker("", "")
+from evidence_harness.adapters import http
+assert marker.connection is http.PreSendHTTPSConnection
+assert Path(http.__file__).resolve().is_relative_to(Path.cwd() / "harness")
+"""
+        environment = dict(os.environ, LAWVERIFY_DESKTOP_GATEWAY="1",
+                           LAWVERIFY_CLOUD_URL="https://lawverify.zhijing.fun",
+                           LAWVERIFY_CLOUD_TOKEN=TOKEN)
+        subprocess.run([sys.executable, "-I", "-B", "-c", code], cwd=APP_ROOT,
+                       env=environment, check=True, capture_output=True, timeout=20)
 
 
     def test_invalid_model_marks_do_not_become_an_empty_result(self):

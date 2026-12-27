@@ -1,11 +1,10 @@
 import re
-from datetime import date
 
 from evidence_harness.legal.citations import parse_date
-from .statute import statute_review
 from evidence_harness.core.contracts import HarnessError, get_array, get_text, require
 from evidence_harness.core.service_contracts import fields
 from evidence_harness.verification.verified_facts import verified_fact
+from evidence_harness.runtime.skill_runtime import invoke_skill
 
 
 VERIFIED_CITATIONS = {"VERIFIED_QUOTE", "VERIFIED_PARAPHRASE"}
@@ -16,10 +15,9 @@ def _fact_date(value, *, evidence_bound):
     # 日期须先通过原文引句的核对。转换只用于时效计算，保留事实原文。
     match = CHINESE_DATE.fullmatch(value) if evidence_bound else None
     if match is not None:
-        try:
-            return date(*(int(part) for part in match.groups()))
-        except ValueError:
-            raise HarnessError("FACT_DATE_NOT_VERIFIED") from None
+        normalized = invoke_skill("F3", "field", "date", value)
+        require(normalized is not None and normalized["precision"] == "DAY", "FACT_DATE_NOT_VERIFIED")
+        value = normalized["value"]
     return parse_date(value, "FACT_DATE_NOT_VERIFIED")
 
 
@@ -45,7 +43,7 @@ def _match_window(windows, start, end, code):
 
 def apply_rule(context, rule_id, run, *, verify_citation=None, evidence_bound_dates=False):
     if verify_citation is None:
-        verify_citation = lambda value: statute_review(context, value)
+        verify_citation = lambda value: invoke_skill("S5", "citation", context, value)
     raw = (context.profile_section("applicability") or {}).get(rule_id)
     if raw is None:
         return {"status": "RULE_NOT_COVERED", "rule_id": rule_id}
@@ -68,9 +66,8 @@ def apply_rule(context, rule_id, run, *, verify_citation=None, evidence_bound_da
             if fact["status"] != "VERIFIED":
                 continue
             literal = re.compile(rf"(?<![\d-]){re.escape(fact['value'])}(?![\d-])")
-            check = checks[fact["check_id"]]
-            if not any(ref["relation"] == "SUPPORT" and literal.search(ref["quote"])
-                       for source in check["sources"] for ref in source.get("references", ())):
+            refs = invoke_skill("F5", "support", checks, [fact["check_id"]])
+            if not any(literal.search(ref["quote"]) for ref in refs):
                 facts[key] = {k: v for k, v in fact.items() if k != "value"} | {"status": "DATE_NOT_IN_EVIDENCE"}
     result = {"rule_id": rule_id, "rule_version": version, "facts": facts}
     gaps = [key for key, fact in facts.items() if fact["status"] != "VERIFIED"]

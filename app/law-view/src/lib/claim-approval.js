@@ -12,21 +12,33 @@ export function approvalIdentity(record,document,upstream){
     upstream.sourceKey,context.confirmedAt||context,plan||asList(upstream.checks).map(row=>[row.candidate_id,row.anchors,row.claim?.binding])]);
 }
 
-export function readApprovalDraft(storage,key,identity,document=null){
+export function restoreApprovalDraft(draft,identity,document=null){
   try{
-    const draft=JSON.parse(storage.getItem(key)||'null');
     if(draft?.identity===identity&&draft.entries&&typeof draft.entries==='object'&&!Array.isArray(draft.entries))return draft;
-    // 人工编辑后只迁移同一文书和方案、且未受本轮编辑影响的草稿；每项仍须匹配新绑定。
-    if(document?.claimEdits&&draft?.entries&&typeof draft.entries==='object'&&!Array.isArray(draft.entries)){
+    // 同一工作稿、材料范围和已确认方案的准备产物可以重新生成。每项仍须匹配当前原文及来源绑定。
+    if(draft?.entries&&typeof draft.entries==='object'&&!Array.isArray(draft.entries)){
       const previous=JSON.parse(draft.identity),current=JSON.parse(identity),oldRevision=previous.at(-1)?.edit_revision||0,newRevision=current.at(-1)?.edit_revision;
-      if(Number.isInteger(newRevision)&&newRevision>oldRevision&&stable(previous.slice(0,-1))===stable(current.slice(0,-1))){
-        const affected=new Set(document.claimEdits.operations.slice(oldRevision,newRevision).flatMap(op=>op.affectedCheckIds||[]));
+      if(stable(previous.slice(0,-1))===stable(current.slice(0,-1))&&!(Number.isInteger(newRevision)&&newRevision<oldRevision)){
+        const affected=new Set(Number.isInteger(newRevision)&&newRevision>oldRevision?(document?.claimEdits?.operations||[]).slice(oldRevision,newRevision).flatMap(op=>op.affectedCheckIds||[]):[]);
+        const specialties=Object.fromEntries(Object.entries(draft.specialties||{}).filter(([,value])=>
+          !affected.has(value.checkId)&&!value.requiredCheckIds?.some(id=>affected.has(id))));
+        for(const [id,value] of Object.entries(specialties)){
+          const rule=(value.parameters||value.comparison)?.ruleSpecialtyId;
+          if(rule&&!specialties[rule])delete specialties[id];
+        }
         return {identity,entries:Object.fromEntries(Object.entries(draft.entries).filter(([id])=>!affected.has(id))),lastSelected:affected.has(draft.lastSelected)?null:draft.lastSelected,
-          ...(draft.specialties?{specialties:Object.fromEntries(Object.entries(draft.specialties).filter(([,value])=>!affected.has(value.checkId)))}:{})};
+          ...(draft.specialties?{specialties}:{}),
+          ...(draft.saleBindings?{saleBindings:Object.fromEntries(Object.entries(draft.saleBindings).filter(([id])=>specialties[id]))}:{})};
       }
     }
   }catch{/* 已损坏或不匹配的本地办理草稿不参与批准。 */}
   return {identity,entries:{},lastSelected:null};
+}
+
+export function readApprovalDraft(storage,key,identity,document=null){
+  let draft;
+  try{draft=JSON.parse(storage.getItem(key)||'null');}catch{/* 损坏的本地草稿由有效的案卷记录恢复。 */}
+  return restoreApprovalDraft(draft,identity,document);
 }
 
 export function saveApprovalDraft(storage,key,identity,update,document=null){
@@ -35,42 +47,146 @@ export function saveApprovalDraft(storage,key,identity,update,document=null){
   return next;
 }
 
-export const approvalRowIdentity=row=>stable([row.candidate_id,row.claim?.binding||null,row.anchors,asList(row.sources).map(source=>[source.id,source.version])]);
+export const approvalRowIdentity=row=>stable([row.candidate_id,row.originalScope?null:row.claim?.binding||null,row.anchors,asList(row.sources).map(source=>[source.id,source.version])]);
 export function approvalEntry(draft,row){
   const entry=draft.entries[row.candidate_id];
   return entry?.binding===approvalRowIdentity(row)?entry:null;
 }
 
 export function canApproveClaim(row){
-  if(!row||row.manualOnly||row.state==='UNRESOLVED'||row.state==='VERIFIED'&&!row.fragmentId||row.claim&&!row.claim.binding)return false;
+  if(!row||row.manualOnly||!row.originalScope&&(row.state==='UNRESOLVED'||row.state==='VERIFIED'&&!row.fragmentId)||row.claim&&!row.claim.binding)return false;
   return Boolean(row.candidate_id&&text(row.statement)&&asList(row.anchors).length&&row.anchors.every(anchor=>Number.isInteger(anchor.start)&&Number.isInteger(anchor.end)&&anchor.start>=0&&anchor.end>anchor.start&&text(anchor.quote)));
 }
 
+// 只按同一原件内的同一文字范围合并显示。内部标点、金额及相隔的重复陈述继续独立办理。
+const edgePunctuation=/^[\s。！？!?；;，,、．.]+|[\s。！？!?；;，,、．.]+$/gu;
+function occurrenceIdentity(row){
+  const anchors=asList(row.sourceAnchors||row.anchors);
+  const occurrences=[];
+  for(const anchor of anchors){
+    const quote=anchor.quote;
+    if(typeof quote!=='string'||!Number.isInteger(anchor.start)||!Number.isInteger(anchor.end)||anchor.end-anchor.start!==quote.length)return null;
+    const core=quote.replace(edgePunctuation,'');
+    if(!core)return null;
+    const offset=quote.indexOf(core);
+    const origin=anchor.origin||'WORKING_DOCUMENT';
+    occurrences.push([origin,anchor.attachment_id||'',origin==='ATTACHMENT'?anchor.block_id||anchor.attachment_region_id||'':'',anchor.start+offset,anchor.start+offset+core.length,core]);
+  }
+  if(!occurrences.length)return null;
+  occurrences.sort((a,b)=>stable(a).localeCompare(stable(b)));
+  return stable([row.originalOnly===true,row.manualEditId||null,occurrences]);
+}
+
+export const approvalGroupMembers=row=>row?.members||[row].filter(Boolean);
+
+export function groupClaimRows(rows){
+  const grouped=new Map();
+  for(const row of rows){
+    const key=occurrenceIdentity(row)||`candidate:${row.candidate_id}`;
+    const group=grouped.get(key)||[];group.push(row);grouped.set(key,group);
+  }
+  return Array.from(grouped.values(),members=>{
+    if(members.length===1)return members[0];
+    const primary=members.find(row=>canApproveClaim(row)&&!row.originalScope&&row.claim)||members.find(canApproveClaim)||members[0];
+    const display=members.reduce((longest,row)=>row.statement.length>longest.statement.length?row:longest,primary);
+    const sources=Array.from(new Map(members.flatMap(row=>asList(row.sources)).map(source=>[stable([source.id,source.version]),source])).values());
+    return {...primary,statement:display.statement,anchors:display.anchors,kind:[...new Set(members.map(row=>row.kind).filter(Boolean))].join('、'),sources,members};
+  });
+}
+
+export function approvalGroupDecision(row,draft,pending=true){
+  const members=approvalGroupMembers(row).filter(canApproveClaim);
+  if(!members.length)return 'unavailable';
+  if(!pending)return 'confirmed';
+  const decisions=members.map(member=>approvalEntry(draft,member)?.decision);
+  if(decisions.some(decision=>decision!=='approved'&&decision!=='deferred'))return 'pending';
+  return decisions.includes('deferred')?'deferred':'approved';
+}
+
+export function approvalGroupTotals(rows,draft){
+  const counts={approved:0,deferred:0,unavailable:0,pending:0};
+  for(const row of rows)counts[approvalGroupDecision(row,draft)]++;
+  return {total:rows.length,eligible:rows.length-counts.unavailable,...counts};
+}
+
 export function boundCheckChoice(row,choice){
-  return {...choice,anchors:row.anchors,...(row.claim?{claimBinding:row.claim.binding}:{})};
+  return {...choice,anchors:row.anchors,...(row.claim&&!row.originalScope?{claimBinding:row.claim.binding}:{})};
+}
+
+export function approvalDecisionEntry(row,decision,choice){
+  return {binding:approvalRowIdentity(row),decision,choice:boundCheckChoice(row,{...choice,...(decision==='deferred'||row.originalScope?{approved:false}:{})})};
 }
 
 export function currentCheckChoice(row,choice){
-  return choice&&stable(choice.anchors)===stable(row.anchors)&&(!row.claim||choice.claimBinding===row.claim.binding)?choice:null;
+  return choice&&stable(choice.anchors)===stable(row.anchors)&&(!row.claim||row.originalScope||choice.claimBinding===row.claim.binding)?choice:null;
 }
 
-export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSources}){
+export function specialtyChoice(previous,choice){
+  if(!previous?.requiredSources?.length)return choice;
+  if(previous.evidenceId!==choice.evidenceId)throw new Error('主要来源已变化，请先核对必要证据组。');
+  return {...choice,requiredSources:previous.requiredSources,...(previous.purpose?{purpose:previous.purpose}:{})};
+}
+
+export function sameEvidenceGroup(a,b){
+  return text(a.purpose)===text(b.purpose)&&stable(a.requiredSources??[])===stable(b.requiredSources??[]);
+}
+
+export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSources,materials}){
   if(!canApproveClaim(row))return '该主张尚无可确认的原文与核验绑定。';
   if(!choice?.approved)return '';
   if(!currentCheckChoice(row,choice))return '当前主张原文或绑定已变化，请重新选择专项配置。';
   if(!text(choice.issue)||row.statement.length>4000)return '请填写有效的核验事项或争点。';
+  if(choice.purpose!=null&&(typeof choice.purpose!=='string'||choice.purpose.length>500))return '主要来源证明目的最多 500 字。';
   const procedures=asList(choice.procedureSourceIds);
+  const group=asList(choice.requiredSources);
+  if(choice.requiredSources!=null&&!Array.isArray(choice.requiredSources))return '请重新核对必要证据组及主要来源。';
+  if(group.length){
+    const ids=[choice.evidenceId,...group.map(item=>item?.evidenceId)];
+    if(procedures.length||group.length>10||new Set(ids).size!==ids.length||ids.some(id=>!text(id)||asList(row.sources).filter(source=>source.id===id).length!==1))
+      return '请重新核对必要证据组及主要来源。';
+    if(group.some(item=>item.purpose!=null&&(typeof item.purpose!=='string'||item.purpose.length>500)))
+      return '请核对各项证明目的，每项最多 500 字。';
+    if(materials&&ids.some(id=>{
+      const kind=materials[row.sources.find(source=>source.id===id)?.materialId]?.kind;
+      return !materialTypes.includes(kind)||kind==='未分类';
+    }))return '必要证据组中仍有材料待分类。';
+  }
   if(procedures.length){
+    if(text(choice.matter).length>160||text(choice.issue).length>500)return '对照事项最多 160 字，争点最多 500 字。';
+    if(text(caseInfo.plaintiff)===text(caseInfo.defendant))return '请分别确认原告与被告身份。';
+    if(new Set(procedures).size!==procedures.length||procedures.some(id=>procedureSources.filter(source=>source.id===id).length!==1))return '专项文书原文无法唯一定位，请重新选择。';
     if(!text(choice.matter)||!text(caseInfo.plaintiff)||!text(caseInfo.defendant)||!['原告','被告'].includes(caseInfo.side)||procedures.length>10||procedures.some(id=>!procedureSources.some(source=>source.id===id)))return '请补齐一审专项对照事项、当事人及对应原件。';
   }else{
     if(!asList(choice.kinds).length||choice.kinds.some(kind=>kind==='未分类'||!materialTypes.includes(kind)))return '请选择必要的证据类型。';
     if((choice.first||choice.last)&&(!choice.first||!choice.last||choice.first>choice.last))return '请确认完整且有效的起止日期。';
-    if(choice.evidenceId&&!asList(row.sources).some(source=>source.id===choice.evidenceId))return '所选来源已变化，请选择当前候选原件。';
+    if(choice.evidenceId&&asList(row.sources).filter(source=>source.id===choice.evidenceId).length!==1)return '所选来源已变化，请选择当前候选原件。';
+    if(choice.evidenceId&&materials){
+      const kind=materials[row.sources.find(source=>source.id===choice.evidenceId)?.materialId]?.kind;
+      if(!kind||!choice.kinds.includes(kind))return '主要来源的材料类型已变化，请重新确认。';
+    }
     if(choice.completePeriod&&(!choice.evidenceId||!choice.account||!choice.channel||!choice.first||!choice.last))return '完整期间检查需要原件、账户、渠道及起止日期。';
-    if(choice.eventKind&&(!choice.matter||!Object.values(choice.facts||{}).some(value=>text(value))))return '请填写事件事项及已核实事实。';
+    if(choice.completePeriod&&materials){
+      const material=materials[row.sources.find(source=>source.id===choice.evidenceId)?.materialId];
+      if(!material||material.account!==choice.account||material.channel!==choice.channel)return '请核对与材料一致的账户及渠道。';
+    }
+    if(choice.eventKind&&(!choice.matter||!['amount','date','identifier','currency'].some(field=>text(choice.facts?.[field]))))return '请填写事件事项及已核实事实。';
   }
   if(Object.values(choice.facts||{}).some(value=>text(value)&&!row.statement.includes(text(value))))return '已填写的事实未能在对应检查项原文中找到，请更正或清空。';
   return '';
+}
+
+export function bulkApprovalEntries(rows,draft,checkValue,validation){
+  const entries=new Map();
+  const needsReview=[];
+  const issues={};
+  for(const row of rows){
+    if(!canApproveClaim(row)||['approved','deferred'].includes(approvalEntry(draft,row)?.decision))continue;
+    const entry=approvalDecisionEntry(row,'approved',checkValue(row));
+    const issue=approvalIssue(row,entry.choice,validation);
+    if(issue){needsReview.push(row.candidate_id);issues[row.candidate_id]=issue;}
+    else entries.set(row.candidate_id,entry);
+  }
+  return {entries:Object.fromEntries(entries),approved:entries.size,needsReview,...(needsReview.length?{issues}:{})};
 }
 
 export function approvalTotals(rows,draft){
@@ -123,7 +239,13 @@ export function effectiveApprovalDraft(rows,draft,document,upstream,checkValue,c
   const auto=editedOutputs(document,upstream);
   const entries={...draft.entries};
   for(const row of rows){
-    if(!row.claim||!canApproveClaim(row)||approvalEntry(draft,row))continue;
+    if(!canApproveClaim(row)||approvalEntry(draft,row))continue;
+    if(!row.claim||row.originalScope){
+      const prior=context.originalApproval?.[row.candidate_id];
+      if(prior?.binding===approvalRowIdentity(row)&&['approved','deferred'].includes(prior.decision))
+        entries[row.candidate_id]={...prior,choice:boundCheckChoice(row,{...checkValue(row),...((prior.decision==='deferred'||row.originalScope)?{approved:false}:{})})};
+      continue;
+    }
     const prior=context.claimApproval?.[row.candidate_id];
     const inherited=prior?.binding===row.claim.binding&&['approved','deferred','confirmed'].includes(prior.decision);
     const output=auto.get(row.candidate_id),explicit=output?.binding===row.claim.binding;
@@ -137,9 +259,16 @@ export function effectiveApprovalDraft(rows,draft,document,upstream,checkValue,c
 }
 
 export function claimApprovalBindings(rows,draft){
-  return Object.fromEntries(rows.filter(row=>row.claim&&canApproveClaim(row)).flatMap(row=>{
+  return Object.fromEntries(rows.filter(row=>row.claim&&!row.originalScope&&canApproveClaim(row)).flatMap(row=>{
     const entry=approvalEntry(draft,row);
     return entry&&['approved','deferred'].includes(entry.decision)?[[row.candidate_id,{binding:row.claim.binding,decision:entry.inherited?'confirmed':entry.decision}]]:[];
+  }));
+}
+
+export function originalApprovalBindings(rows,draft){
+  return Object.fromEntries(rows.filter(row=>(!row.claim||row.originalScope)&&canApproveClaim(row)).flatMap(row=>{
+    const entry=approvalEntry(draft,row);
+    return entry&&['approved','deferred'].includes(entry.decision)?[[row.candidate_id,{binding:entry.binding,decision:entry.decision,...(row.originalScope?{anchors:row.anchors}:{})}]]:[];
   }));
 }
 

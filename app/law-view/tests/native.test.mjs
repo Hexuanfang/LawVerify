@@ -1,6 +1,77 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial} from '../src/lib/native.js';
+import {saveWord,fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable} from '../src/lib/native.js';
+
+test('Word export checks current revision and conflicting reviews after serialization',async()=>{
+  const decisions=[{decision_id:'one'}],calls=[];
+  let revision=2,history={decisions};
+  globalThis.__TAURI__={core:{invoke:async(command,args)=>{
+    if(command==='save_word'){calls.push(args);return args.fileName;}
+    const {op}=JSON.parse(args.payload);
+    return JSON.stringify({result:op==='getEvidenceReview'?history:{revision}});
+  }}};
+  const guard={caseId:'case-1',revision,decisions:new Map([['run-1',JSON.stringify(decisions)]]),hasPending:()=>false};
+  const file=change=>({arrayBuffer:async()=>{change();return new ArrayBuffer(4);}});
+  try{
+    await assert.rejects(saveWord(file(()=>{revision=3;}),'清洁版.docx',guard),/案卷在导出期间已更新/);
+    revision=2;
+    await assert.rejects(saveWord(file(()=>{history={decisions,decisionConflicts:[{}]};}),'带批注.docx',guard),/存在冲突/);
+    await assert.rejects(saveWord(file(()=>{history={decisions:[...decisions,{decision_id:'two'}]};}),'清洁版.docx',guard),/复核记录已变化/);
+    assert.deepEqual(calls,[]);
+    history={decisions};
+    await saveWord(file(()=>{}),'清洁版.docx',guard);
+    assert.deepEqual(calls,[{fileName:'清洁版.docx',buffer:[0,0,0,0],
+      guard:{caseId:'case-1',revision:2,reviews:{'run-1':decisions}}}]);
+  }finally{delete globalThis.__TAURI__;}
+});
+
+test('Windows native picker preserves selected file bytes and relative paths and skips unsupported files',async()=>{
+  const calls=[];
+  const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{platform:'Win32'}});
+  globalThis.__TAURI__={core:{invoke:async(command,input)=>{
+    calls.push([command,input]);
+    if(command==='pick_import_files')return [[[1,'起诉状.docx','文件夹/起诉状.docx',3,123],[2,'证据.pdf','文件夹/证据.pdf',2,456],[3,'空文件.txt','文件夹/空文件.txt',0,789],[4,'程序.exe','文件夹/程序.exe',5,789]],true];
+    return input.id===1?new Uint8Array([1,2,3]).buffer:[4,5];
+  }}};
+  try{
+    assert.equal(nativeImportPickerAvailable(),true);
+    const {files,rejected}=await pickImportFiles('.docx,.pdf,.txt');
+    assert.deepEqual(calls,[['pick_import_files',{documentsOnly:false}],['read_import_file',{id:1}],['read_import_file',{id:2}]]);
+    assert.deepEqual(rejected,['空文件.txt','程序.exe']);
+    assert.deepEqual(files.map(file=>[file.name,file.webkitRelativePath,file.size,file.lastModified,file.type]),[
+      ['起诉状.docx','文件夹/起诉状.docx',3,123,'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+      ['证据.pdf','文件夹/证据.pdf',2,456,'application/pdf'],
+    ]);
+    assert.deepEqual([...new Uint8Array(await files[0].arrayBuffer())],[1,2,3]);
+    assert.deepEqual([...new Uint8Array(await files[1].arrayBuffer())],[4,5]);
+    Object.defineProperty(globalThis,'navigator',{configurable:true,value:{platform:'MacIntel'}});
+    assert.equal(nativeImportPickerAvailable(),false);
+  }finally{
+    Object.defineProperty(globalThis,'navigator',originalNavigator);
+    delete globalThis.__TAURI__;
+  }
+});
+
+test('native picker handles cancellation, unexpected directories, multiple files, and changed file size',async()=>{
+  let selection=[[],false],reads=0;
+  globalThis.__TAURI__={core:{invoke:async command=>{
+    if(command==='pick_import_files')return selection;
+    reads++;return [1];
+  }}};
+  try{
+    assert.deepEqual(await pickImportFiles('.pdf'),{files:[],rejected:[]});
+    const entry=[1,'证据.pdf','',2,123];
+    selection=[[entry],true];
+    await assert.rejects(pickImportFiles('.pdf',{allowDirectory:false}),/请选择材料文件/);
+    selection=[[entry,entry],false];
+    await assert.rejects(pickImportFiles('.pdf',{multiple:false}),/请选择一份材料文件/);
+    assert.equal(reads,0);
+    selection=[[entry],false];
+    await assert.rejects(pickImportFiles('.pdf'),/所选文件已发生变化/);
+    assert.equal(reads,1);
+  }finally{delete globalThis.__TAURI__;}
+});
 
 test('pending claim confirmation prevents treating a prior receipt as current',()=>{
   const hash='a'.repeat(64);
@@ -59,6 +130,24 @@ test('legacy material display normalization does not change an unchanged persist
   assert.notDeepEqual(toSnapshot(modified).materials,[material]);
 });
 
+test('a different task identity cannot publish progress or cancel another case',async()=>{
+  const hash='d'.repeat(64),requests=[],progress=[];
+  globalThis.__TAURI__={core:{invoke:async (command,{payload})=>{
+    const request=JSON.parse(payload);
+    requests.push(request.op);
+    const identity={caseId:'case-1',revision:2,documentId:'draft',hash,kind:'review',stage:'first_instance',
+      allowOnline:false,forceFull:true,claimSelection:null,retryDecomposition:false,runId:'run-1'};
+    if(request.op==='startEvidenceReview')return JSON.stringify({result:{jobId:'job',identity}});
+    return JSON.stringify({result:{done:true,identity:{...identity,caseId:'case-2'},progress:{version:1}}});
+  }}};
+  try{
+    await assert.rejects(runReview('case-1',2,{id:'draft',file:{hash}},'first_instance',
+      {update:value=>progress.push(value)}),/案卷或输入版本不符/);
+    assert.deepEqual(progress,[]);
+    assert.deepEqual(requests,['startEvidenceReview','readEvidenceReview']);
+  }finally{delete globalThis.__TAURI__;}
+});
+
 test('native task uses current snapshot, exposes progress, and rejects mismatched receipts',async()=>{
   const hash='b'.repeat(64),requests=[],progress=[];
   let generation=0,reads=0;
@@ -77,7 +166,8 @@ test('native task uses current snapshot, exposes progress, and rejects mismatche
   }}};
   try{
     const result=await runReview('case-1',1,{id:'doc-1',file:{hash}},'first_instance',
-      {allowOnline:true,update:value=>progress.push(value)});
+      {allowOnline:true,maxPoints:12,update:value=>progress.push(value)});
+    assert.equal(requests[0].review.maxPoints,12);
     assert.equal(result.scope.snapshot_id,'app-1');
     assert.equal(requests[0].review.allowOnline,true);
     assert.equal(requests[0].review.forceFull,true);
@@ -87,6 +177,7 @@ test('native task uses current snapshot, exposes progress, and rejects mismatche
     assert.equal(progress[1].fragments[0].status,'REVIEW_REQUIRED');
     assert.deepEqual(requests.filter(row=>row.op==='readEvidenceReview').map(row=>row.review.after),[0,1,2]);
     assert.equal(requests.at(-1).op,'cancelEvidenceReview');
+    assert.ok(requests.every(row=>row.caseId==='case-1'&&row.revision===1));
     await runReview('case-1',1,{id:'doc-1',file:{hash}},'first_instance',{forceFull:false});
     assert.equal(requests.filter(row=>row.op==='startEvidenceReview').at(-1).review.forceFull,false);
     generation=1;
@@ -109,7 +200,8 @@ test('preparation tasks use separate entry point and reject stale document or re
   }}};
   try{
     assert.equal((await preparationStatus('case-1',3,doc,'first_instance',true)).ready,false);
-    const ready=await runPreparation('case-1',3,doc,'first_instance',{allowOnline:true,update:value=>progress.push(value)});
+    const ready=await runPreparation('case-1',3,doc,'first_instance',{allowOnline:true,maxPoints:0,update:value=>progress.push(value)});
+    assert.equal(requests[1].review.maxPoints,0);
     assert.equal(ready.ready,true);
     assert.equal(requests[1].review.allowOnline,true);
     assert.equal(requests[1].review.hash,hash);

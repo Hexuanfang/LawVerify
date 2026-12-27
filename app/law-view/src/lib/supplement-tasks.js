@@ -1,7 +1,7 @@
 import { claimDecisionCurrent, isReviewTarget } from './harness.js';
 import { closed } from './review.js';
 
-export const supplementStates={waiting:'待取得凭证',parsing:'待解析或补录',scope:'待纳入核验范围',recheck:'待定向重核',review:'待律师复核',location:'待重新定位',done:'已完成'};
+export const supplementStates={waiting:'待取得凭证',parsing:'待解析或补录',scope:'待纳入核验范围',recheck:'待定向重核',restore:'待恢复核验原文',review:'待律师复核',location:'待重新定位',done:'已完成'};
 const history=(event,detail)=>({event,detail,at:new Date().toISOString()});
 const materialHash=material=>material?.file?.hash||material?.sha256||material?.fileId||'';
 
@@ -15,13 +15,21 @@ export function attachmentBinding(record,task){
 export function taskLocation(record,task){
   const receipt=record.harnessReceipts?.[task.documentId];
   const items=record.items.filter(item=>item.docId===task.documentId);
-  if(!task.claimId){const item=items.find(row=>row.fragmentId===task.fragmentId&&row.text===task.text);return item?{item}:null;}
+  if(!task.claimId&&task.fragmentId){
+    const matches=items.filter(row=>row.fragmentId===task.fragmentId&&row.text===task.text);
+    return matches.length===1?{item:matches[0]}:null;
+  }
   const checks=receipt?.claimReview?.checks||[];
-  const direct=checks.find(claim=>claim.check_id===task.claimId&&claim.binding===task.claimBinding);
+  const direct=task.claimId?checks.filter(claim=>claim.check_id===task.claimId&&claim.binding===task.claimBinding):[];
+  if(direct.length>1)return null;
   const matches=checks.filter(claim=>JSON.stringify(claim.anchors||[])===JSON.stringify(task.anchors||[]));
-  const claim=direct||(matches.length===1&&task.anchors?.length?matches[0]:null);
-  const item=claim&&items.find(row=>row.fragmentId===claim.fragment_id);
-  return item?{item,claim}:null;
+  const claim=direct[0]||(matches.length===1&&task.anchors?.length?matches[0]:null);
+  if(!claim)return null;
+  const fragments=items.filter(row=>row.fragmentId===claim.fragment_id);
+  if(fragments.length!==1)return null;
+  const item=fragments[0];
+  if(!task.claimId&&!claim.anchors?.some(anchor=>anchor.quote&&item.text?.includes(anchor.quote)))return null;
+  return {item,claim};
 }
 
 function attachmentState(record,task){
@@ -32,22 +40,48 @@ function attachmentState(record,task){
   return null;
 }
 
+function supplementChecked(record,task,documentId){
+  const checked=task.checked?.[documentId];
+  return typeof checked?.runId==='string'&&/^[a-zA-Z0-9-]{1,80}$/.test(checked.runId)&&
+    JSON.stringify(checked.binding)===JSON.stringify(attachmentBinding(record,task));
+}
+
 export function pendingSupplementTasks(record,document){
   const receipt=record.harnessReceipts?.[document?.id];
   if(!receipt?.historyRunId)return [];
   return (record.supplementTasks||[]).filter(task=>task.attachments?.length&&task.affectedDocuments?.includes(document.id)&&
-    JSON.stringify(task.checked?.[document.id]?.binding)!==JSON.stringify(attachmentBinding(record,task)));
+    !supplementChecked(record,task,document.id));
 }
 
 export function supplementTaskState(record,task){
   const state=attachmentState(record,task);if(state)return state;
   if(task.affectedDocuments?.some(id=>{
     const doc=record.documents.find(row=>row.id===id),receipt=record.harnessReceipts?.[id];
-    return doc&&isReviewTarget(doc)&&(!receipt?.historyRunId||doc.phase==='awaiting'||doc.evidenceScopeStale||JSON.stringify(task.checked?.[id]?.binding)!==JSON.stringify(attachmentBinding(record,task)));
+    return doc&&isReviewTarget(doc)&&(!receipt?.historyRunId||doc.phase==='awaiting'||doc.evidenceScopeStale||!supplementChecked(record,task,id));
   }))return 'recheck';
+  if(!record.items.some(item=>item.docId===task.documentId))return 'restore';
   const location=taskLocation(record,task);if(!location)return 'location';
   const receipt=record.harnessReceipts?.[task.documentId];
   return closed(location.item)&&(!location.claim||claimDecisionCurrent(receipt,location.claim))?'done':'review';
+}
+
+export function supplementReportLines(record,documentId){
+  const runId=record.harnessReceipts?.[documentId]?.historyRunId;
+  return (record.supplementTasks||[]).filter(task=>task.documentId===documentId).map(task=>{
+    const location=taskLocation(record,task);
+    const checked=task.checked?.[documentId];
+    const current=runId&&checked?.runId===runId&&supplementChecked(record,task,documentId);
+    const names=(task.attachments||[]).map(id=>record.materials.find(row=>row.id===id)?.title||id);
+    return ['补证办理',location?.claim?.statement||location?.item.text||'原文位置待核',task.requirement,
+      names.length?'凭证 '+names.join('、'):'',current?'本轮已重核':'',supplementStates[supplementTaskState(record,task)]]
+      .filter(Boolean).join('；');
+  });
+}
+
+export function pendingReportSupplements(record){
+  const targets=new Set(record.documents.filter(isReviewTarget).map(doc=>doc.id));
+  return (record.supplementTasks||[]).filter(task=>
+    task.affectedDocuments?.some(id=>targets.has(id))&&supplementTaskState(record,task)!=='done');
 }
 
 export function registerSupplementTask(record,item,claim,{requirement,materialIds=[],newMaterials=[],taskId,relinkClaimId}){

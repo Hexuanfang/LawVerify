@@ -14,6 +14,24 @@ type RecoveryRequest = {
   entry_id: string | null
 }
 
+// 在一个数据库快照内读取终态和实际流水。只认当前组织、账号、成员和角色。
+export async function getAiCharge(id: string, actor: AuthenticatedActor) {
+  const result = await query<{ status: string; points: number; actionType: string }>(
+    `SELECT r.status, -c.change_points AS points, c.action_type AS "actionType"
+     FROM ai_gateway_requests r
+     JOIN point_ledger_entries c ON c.id::text=r.entry_id AND c.operation_key=r.consumption_key
+       AND c.organization_id=r.organization_id AND c.commercial_user_id=r.user_id
+       AND c.entry_type='consume' AND c.change_points<0
+     LEFT JOIN point_ledger_entries f ON f.related_entry_id=c.id AND f.entry_type='refund'
+     WHERE r.id=$1 AND r.organization_id=$2 AND r.user_id=$3
+       AND r.actor->>'membershipId'=$4 AND r.actor->>'role'=$5
+       AND ((r.status='succeeded' AND f.id IS NULL)
+         OR (r.status='refunded' AND f.organization_id=r.organization_id AND f.commercial_user_id=r.user_id
+           AND f.operation_key='ai-refund:' || r.id AND f.change_points=-c.change_points))`,
+    [id, actor.organizationId, actor.userId, actor.membershipId, actor.role])
+  return result.rows.length === 1 ? result.rows[0] : undefined
+}
+
 export async function beginAiRequest(id: string, actor: AuthenticatedActor, actionType: PointActionType | null) {
   if (!isDatabaseEnabled()) throw new AppError('智能分析需要持久化账务数据库。', 503, 'AI_DATABASE_REQUIRED')
   await withTransaction(async client => {

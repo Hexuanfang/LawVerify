@@ -91,6 +91,41 @@ class D6AssociationTests(unittest.TestCase):
         self.assertTrue(all(r["approval_state"] == "AWAITING_EXISTING_APPROVAL" for r in plan["dispatch_mapping"]))
         self.assertTrue(all(len(r["initial_evidence_ids"]) <= 20 for r in plan["association"]["fragment_allocations"]))
 
+    def test_loan_totals_locate_contract_by_unique_number_without_inferring_support(self):
+        number = "借款编号：L1"
+        targets = ["利息合计：1755.62元", "借款本金余额：80000元"]
+        evidence = [("借款合同.docx", "contract", number + "\n借款人：甲\n合同本金：100000.00\n年利率：12%")]
+        for numbers in ([number], [number, "借款编号：L2"]):
+            self.case("民事起诉状", ["事实与理由", *numbers, *targets], evidence,
+                      [spec(line) for line in numbers] + [spec(line, "E-CALC") for line in targets],
+                      material_scopes={"contract": {"kind": "借款合同"}})
+            plan = self.associated()
+            self.integrity(plan)
+            checks = {row["check_id"]: row["statement"] for row in plan["checks"]}
+            views = [view for query in plan["association"]["queries"] if query["text"] == number
+                     for view in query["views"] if view["view_kind"] == "CALC_INPUT"]
+            self.assertEqual({checks[view["check_id"]] for view in views}, set(targets) if len(numbers) == 1 else set())
+
+    def test_appeal_deadline_receipt_is_bound_only_to_the_correct_appellant_and_case(self):
+        number = "（2025）沪0101民初100号"
+        fields = [f"原审案号：{number}", "上诉人：甲", "上诉期限：2025-06-03", "裁判类型：民事判决书", "送达日期：2025-05-16"]
+        receipt = f"案号：{number}\n受送达人：甲\n送达文书：民事判决书\n送达方式：直接送达\n签收状态：已签收\n送达日期：2025-05-16"
+        evidence = [("回证.docx", "receipt", receipt), ("他人.docx", "other", receipt.replace("甲", "乙")),
+                    ("他案.docx", "other-case", receipt.replace("100号", "101号"))]
+        self.case("民事上诉状", fields, evidence, stage="second_instance",
+                  material_scopes={key: {"kind": "送达回证"} for _, key, _ in evidence})
+        plan = self.associated()
+        self.integrity(plan)
+        self.assertEqual([row["statement"] for row in plan["checks"]], fields)
+        self.assertEqual([row["element_type"] for row in plan["checks"]], ["E-FACT", "E-SUBJ", "E-CALC", "E-FACT", "E-FACT"])
+        catalog = {row["evidence_id"]: row for row in plan["association"]["candidate_catalog"]}
+        self.assertEqual({row["document_id"] for row in catalog.values()}, {"receipt"})
+        self.assertFalse(plan["association"]["initial_evidence_ids"])
+        mappings = {row["check_id"]: row for row in plan["dispatch_mapping"]}
+        for row in plan["checks"]:
+            ids = mappings[row["check_id"]]["procedure_candidate_ids"]
+            self.assertEqual(len(ids), int(row["statement"] in (fields[1], fields[4])))
+
     def test_dc03_separate_agreement_and_delivery_queries(self):
         quotes = ["双方签订借款合同约定本金50万元", "原告随后实际转账交付50万元"]
         self.case("民事起诉状", ["事实与理由", "，".join(quotes)+"。"],
@@ -275,6 +310,16 @@ class D6AssociationTests(unittest.TestCase):
         self.assertFalse(any(by_id[eid]["document_id"] == "other" for eid in source["allocated_ids"]))
         self.assertTrue(any(len(cluster["candidate_ids"]) == 2 and all(by_id[eid]["document_id"] == "bank" for eid in cluster["candidate_ids"]) for cluster in association["clusters"]))
 
+    def test_numbered_payment_records_are_ranked_by_complete_event(self):
+        text = "甲公司于2025年7月5日支付编号AB-19的货款人民币7893元。"
+        check = {"statement": text, "polarity": "AFFIRM", "fields": []}
+        source = {"source_hint": [], "expected_material_kinds": []}
+        def features(value):
+            return candidate_features(check, {"text": value, "path": "scan.pdf"}, source)
+        self.assertEqual(features(text.replace("7893", "7 893")), (4, 2, False, False))
+        self.assertEqual(features(text.replace("7893", "8 900")), (4, 1, True, False))
+        self.assertTrue(features(text.replace("AB-19", "AB-20"))[-1])
+
     def test_equivalent_money_and_date_formats_are_not_counterevidence(self):
         check = {"statement": "甲于2025年4月8日转账100.00元，流水号为TX-01", "polarity": "AFFIRM",
                  "fields": [{"name": "amount", "raw": "100.00元", "value": amount_value("100.00元")}]}
@@ -299,6 +344,17 @@ class D6AssociationTests(unittest.TestCase):
                      for row in plan["relations"] if row["relation_type"] == "CONFLICTS_WITH"}
         self.assertNotIn(frozenset(quotes[:2]), conflicts)
         self.assertIn(frozenset((quotes[0], quotes[2])), conflicts)
+
+    def test_evidence_amount_matching_respects_explicit_hkd_currency(self):
+        check = {"statement":"甲转账100港元，流水号为TX-01", "polarity":"AFFIRM", "fields":[
+            {"name":"amount","raw":"100港元","value":amount_value("100港元"),"currency":"HKD"}]}
+        source = {"source_hint":[],"expected_material_kinds":[]}
+        same = candidate_features(check,{"text":"甲转账港币100.00元，流水号为TX-01"},source)
+        different = candidate_features(check,{"text":"甲转账人民币100元，流水号为TX-01"},source)
+        self.assertEqual(same[1],1)
+        self.assertFalse(same[2])
+        self.assertEqual(different[1],0)
+        self.assertTrue(different[2])
 
     def test_contract_and_order_identity_distinguish_same_amount_and_different_field(self):
         source = {"source_hint": [], "expected_material_kinds": []}

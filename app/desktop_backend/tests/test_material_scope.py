@@ -10,7 +10,7 @@ from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
 from desktop_backend import preparation
-from desktop_backend.review import ReviewProgress, page_filters, review_inputs
+from desktop_backend.review import ReviewProgress, page_filters, review_inputs, stage_review
 from desktop_backend.workspace import Workspace
 from retrieval.doclingrag.build import build_index
 from retrieval.doclingrag.evidence_v2 import Cell, Record
@@ -32,6 +32,86 @@ def docx(lines, comment=b""):
 
 
 class ScopeTests(unittest.TestCase):
+    def test_word_table_formatted_runs_are_indexed_once_per_cell(self):
+        from docx import Document
+        from document_review.desktop_parse import parse_material
+
+        source = self.root / "input-1.docx"
+        document = Document()
+        document.add_heading("银行流水", level=1)
+        table = document.add_table(rows=2, cols=1)
+        table.cell(0, 0).text = "交易明细"
+        paragraph = table.cell(1, 0).paragraphs[0]
+        paragraph.add_run("支付编号")
+        paragraph.add_run("TX-8201").bold = True
+        paragraph.add_run("的货款人民币8201元。")
+        document.add_paragraph("TX-8201")
+        document.save(source)
+        result = parse_material(source, sha256(source.read_bytes()).hexdigest(), cloud=False)
+        self.assertEqual([row["text"] for row in result["segments"]],
+                         ["银行流水", "交易明细", paragraph.text, "TX-8201"])
+        self.assertIn("表内第 2 行", result["segments"][2]["label"])
+
+    def test_sale_word_record_keeps_original_paragraphs_and_sources_separate(self):
+        from document_review.desktop import desktop_sources
+        folder = self.root / "materials"
+        folder.mkdir()
+        header = ["买卖合同编号：S2", "买方：甲", "币种：CNY"]
+        documents = {"合同.docx": header + ["账期起日：2025-01-01", "已到期货款：100.00"],
+                     "流水.docx": header + ["分配明细：", "P1|支付货款|2025-02-01|40.00"],
+                     "其他.docx": ["买卖合同编号：S2", "其他说明"]}
+        manifest = {"documents": []}
+        for name, lines in documents.items():
+            data = docx(lines)
+            (folder / name).write_bytes(data)
+            manifest["documents"].append({"path": name, "sha256": sha256(data).hexdigest()})
+        rows = desktop_sources(self.root, manifest, {}, False)
+        for name in ("合同.docx", "流水.docx"):
+            (record, _), = rows[name]
+            self.assertEqual(record.text, "\n".join(documents[name]))
+            self.assertEqual(record.position, "#/texts/0 至 #/texts/4")
+        self.assertEqual(len(rows["其他.docx"]), 2)
+
+    def test_loan_word_records_preserve_rate_and_transaction_lines(self):
+        from document_review.desktop import desktop_sources
+        folder = self.root / "materials"
+        folder.mkdir()
+        header = ["借款编号：L1", "借款人：甲", "币种：CNY"]
+        records = {"借款合同.docx": ["借款合同", *header, "合同本金：100000.00", "年利率：12%"],
+                   "放款及还款流水.docx": [*header, "覆盖起日：2025-01-01", "覆盖截止日：2025-03-01",
+                                       "流水明细：", "D1|放款|2025-01-01|100000.00", "P1|归还本金|2025-02-01|20000.00"]}
+        mixed = records["借款合同.docx"] + ["借款编号：L2", "合同本金：200.00"]
+        manifest = {"documents": []}
+        for name, lines in {**records, "混合.docx": mixed}.items():
+            data = docx(lines)
+            (folder / name).write_bytes(data)
+            manifest["documents"].append({"path": name, "sha256": sha256(data).hexdigest()})
+        rows = desktop_sources(self.root, manifest, {}, False)
+        for name, lines in records.items():
+            (record, _), = rows[name]
+            self.assertEqual(record.text, "\n".join(lines))
+            self.assertEqual(record.position, f"#/texts/0 至 #/texts/{len(lines)-1}")
+        self.assertEqual(len(rows["混合.docx"]), len(mixed))
+
+    def test_plain_word_index_uses_verified_original_and_preserves_citation(self):
+        from document_review.desktop import desktop_sources
+
+        source = self.root / "materials" / "流水.docx"
+        source.parent.mkdir()
+        text = "甲公司于2025年7月1日支付编号TX-7101的货款人民币7301元。"
+        source.write_bytes(docx([text]))
+        entry = {"path": source.name, "sha256": sha256(source.read_bytes()).hexdigest()}
+        manifest = {"documents": [entry]}
+        rows = desktop_sources(self.root, manifest, {}, False)
+        self.assertEqual(rows[source.name], [(Evidence(source.name, "#/texts/0", (), text), Record("document", ""))])
+        self.assertFalse(desktop_sources(self.root, manifest, {source.name: []}, False))
+        source.write_bytes(docx(["替换后的内容"]))
+        with self.assertRaises(ValueError):
+            desktop_sources(self.root, manifest, {}, False)
+        source.write_bytes(docx(["民事起诉状", text]))
+        entry["sha256"] = sha256(source.read_bytes()).hexdigest()
+        self.assertFalse(desktop_sources(self.root, manifest, {}, False))
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         staging = self.root / "staging"
@@ -187,6 +267,25 @@ class ScopeTests(unittest.TestCase):
                                 before.execute("SELECT index_generation FROM index_scope").fetchone()[0])
             self.assertEqual(before.execute("SELECT count(*) FROM evidence").fetchone()[0], 3)
 
+    def test_parallel_staging_preserves_duplicate_names_and_propagates_blob_errors(self):
+        for i in range(6):
+            self.material(f"receipt-{i}", "回单.docx", docx([f"交易编号{i}"]))
+        self.save()
+        review = {"documentId": None, "hash": None}
+        stage = self.root / "stage"
+        stage.mkdir()
+        manifest, _ = stage_review(self.workspace, stage, "case", self.revision, review, Event())
+        self.assertEqual(len(manifest["documents"]), 6)
+        for source in manifest["documents"]:
+            data = (stage / "materials" / source["path"]).read_bytes()
+            self.assertEqual(sha256(data).hexdigest(), source["sha256"])
+        broken = self.root / "broken"
+        broken.mkdir()
+        with patch.object(self.workspace, "blob", side_effect=ValueError("invalid blob content")):
+            with self.assertRaisesRegex(ValueError, "invalid blob content"):
+                stage_review(self.workspace, broken, "case", self.revision, review, Event())
+        self.assertFalse((broken / "manifest.json").exists())
+
     def test_preparation_updates_existing_case_without_reparsing(self):
         from document_review.desktop import prepare_document, prepare_index
         from retrieval.doclingrag.http_search import search_document_index
@@ -225,7 +324,8 @@ class ScopeTests(unittest.TestCase):
             self.snapshot["documents"] = [{"id": "draft", "file": draft, "items": []}]
             self.save()
 
-            with patch("retrieval.doclingrag.parsing.engine.make_converter", side_effect=AssertionError("unexpected reparse")):
+            with (patch("retrieval.doclingrag.parsing.engine.make_converter", side_effect=AssertionError("unexpected reparse")),
+                  patch("retrieval.doclingrag.parsing.engine.make_word_converter", side_effect=AssertionError("unexpected reparse"))):
                 clean = preparation.prepare(self.workspace, request(draft), job())
                 self.assertEqual(clean["index"]["files"], 1)
                 self.assertEqual(clean["indexGeneration"], old["indexGeneration"])

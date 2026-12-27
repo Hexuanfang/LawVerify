@@ -106,6 +106,80 @@ class ReviewedTests(unittest.TestCase):
             request, authority or self.authority,
         )
 
+    def test_loan_target_contract_inputs_require_the_approved_unique_contract(self):
+        from importlib import import_module
+
+        module = import_module("evidence_harness.skills.harness-verify-evidence.scripts.reviewed")
+        req = _Requirement("amount", "借款复算 · L1", ("借款合同",), evidence_id="contract", matter="L1")
+        text = "借款编号：L1\n借款人：甲\n币种：CNY\n合同本金：100000.00\n年利率：12%"
+        for kind, quote, expected in (("loan_balance", "借款本金余额：80000元", ["合同本金：100000.00"]),
+                                      ("loan_interest", "利息合计：1755.62元", ["合同本金：100000.00", "年利率：12%"])):
+            row = {"quote": quote, "statement": quote}
+            source = self.make_evidence("contract", text)
+            result = module.loan_contract_inputs(kind, row, req, {"contract": source})
+            self.assertEqual([ref["quote"] for ref in result["references"]], expected)
+            self.assertIsNone(module.loan_contract_inputs(kind, row, replace(req, matter="L2"), {"contract": source}))
+            self.assertIsNone(module.loan_contract_inputs(kind, row, req, {"contract": source, "other": self.other}))
+            self.assertIsNone(module.loan_contract_inputs(kind, row, req, {"contract": replace(source, text=text + "\n合同本金：100.00")}))
+            self.assertIsNone(module.loan_contract_inputs(kind, {**row, "statement": quote + "待核"}, req, {"contract": source}))
+
+    def test_sale_due_context_requires_unique_exact_authorized_amount(self):
+        text = "已到期货款：100.00"
+        header = "买卖合同编号：S2\n买方：甲\n币种：CNY\n"
+        requirement = _Requirement("due", "货款余额复算 · S2", ("买卖合同",), evidence_id="contract", matter="S2")
+        check = _Check("due", text, (_Anchor(0, len(text), text),), (requirement,))
+        for content, relation, coverage, expected in [
+                (header + text, "CONTEXT", "FULL", "SUPPORTED"),
+                (header + text + "\n" + text, "CONTEXT", "FULL", "INDETERMINATE"),
+                (header.replace("S2", "S3") + text, "CONTEXT", "FULL", "INDETERMINATE"),
+                (header + text + "0", "CONTEXT", "FULL", "INDETERMINATE"),
+                (header + text, "OPPOSE", "FULL", "CONTRADICTED"),
+                (header + text, "CONTEXT", "PARTIAL", "INDETERMINATE")]:
+            with self.subTest(content=content, relation=relation, coverage=coverage):
+                source = self.make_evidence("contract", content)
+                material = _MaterialScope(source.document, "买卖合同", "甲", "S2", "", "")
+                authority = replace(self.authority, text=text, materials={"contract": material})
+                catalog = Catalog(self.ref.case_id, {source.document.path: source.document}, {"contract": source})
+                context = {**excerpt(source, relation), "end": len(header), "quote": content[:len(header)]}
+                model = Model(lambda _: (coverage, [context]))
+                result = self.run_internal((check,), model, Retrieval(), authority=authority,
+                                           settings=replace(self.settings, catalog=catalog))
+                evidence = result["checks"][0]["sources"][0]
+                self.assertEqual(evidence["verdict"], expected)
+                if expected == "SUPPORTED":
+                    ref = evidence["references"][-1]
+                    self.assertEqual((ref["relation"], ref["quote"], ref["start"]), ("SUPPORT", text, len(header)))
+
+    def test_debt_acknowledgment_does_not_prove_fraud(self):
+        text = "微信截图证明对方构成欺诈。"
+        source = self.make_evidence("chat", "钱我认，再宽限两个月。")
+        material = replace(self.authority.materials["loan"], document=source.document, kind="聊天记录")
+        authority = replace(self.authority, text=text, materials={**self.authority.materials, "chat": material})
+        catalog = self.settings.catalog
+        settings = replace(self.settings, catalog=replace(catalog,
+            by_path={**catalog.by_path, source.document.path: source.document}, initial={**catalog.initial, "chat": source}))
+        requirement = _Requirement("chat", "核对证明目的", ("聊天记录",), evidence_id="chat")
+        check = _Check("purpose", text, (_Anchor(0, len(text), text),), (requirement,))
+        model = Model(lambda _: ("FULL", [excerpt(source, "SUPPORT")]))
+        result = self.run_internal((check,), model, Retrieval(), initial=("chat",), authority=authority, settings=settings)
+        row, = result["checks"]
+        self.assertFalse(row["all_necessary_supported"])
+        assessed, = row["sources"]
+        self.assertEqual(assessed["verdict"], "INDETERMINATE")
+        ref, = assessed["references"]
+        self.assertEqual((ref["relation"], ref["quote"]), ("CONTEXT", source.text))
+        self.assertEqual(ref["purpose_check"]["code"], "A4")
+        self.assertEqual(ref["purpose_check"]["verdict"], "fail")
+        self.assertIn("证明目的", ref["purpose_check"]["advice"])
+        self.assertIn(ref["purpose_check"]["advice"], assessed["reason"])
+
+        # 事实核对不应继承另一项证明目的的越界判定。
+        factual = replace(check, statement="对方承认欠款。")
+        ordinary = self.run_internal((factual,), model, Retrieval(), initial=("chat",),
+                                     authority=authority, settings=settings)
+        ordinary_ref, = ordinary["checks"][0]["sources"][0]["references"]
+        self.assertNotIn("purpose_check", ordinary_ref)
+
     def test_agreement_evidence_does_not_support_delivery(self):
         def choose(claim):
             allowed = claim["allowed_evidence_ids"]
@@ -124,6 +198,16 @@ class ReviewedTests(unittest.TestCase):
         self.assertTrue(second["all_necessary_supported"])
         self.assertEqual([(r["evidence_id"], r["relation"]) for r in second["sources"][0]["references"]],
                          [("bank", "SUPPORT"), ("loan", "CONTEXT")])
+
+    def test_independent_semantic_scopes_isolate_payload_and_invalid_response(self):
+        model = Model(lambda _: ("FULL", [excerpt(self.loan, "SUPPORT")]))
+        checks = (self.check(self.agreement, quote=FIRST, check_id="agreement-check"),
+                  self.check(replace(self.payment, evidence_id="bank", document_id="bank", document_version="v1")))
+        first, second = self.run_internal(checks, model, Retrieval(), initial=("loan", "bank"))["checks"]
+        self.assertEqual([[item["evidence_id"] for item in payload["evidence"]] for _, payload in model.calls],
+                         [["loan"], ["bank"]])
+        self.assertTrue(first["all_necessary_supported"])
+        self.assertFalse(second["all_necessary_supported"])
 
     def test_known_material_is_used_without_fuzzy_search(self):
         req = replace(self.payment, evidence_id="bank", document_id="bank", document_version="v1")

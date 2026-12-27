@@ -7,6 +7,7 @@ from evidence_harness.core.contracts import get_array, get_text, require
 from evidence_harness.legal.legal_egress import identity_text
 from .dependencies import check_dependencies
 from evidence_harness.core.service_contracts import fields
+from evidence_harness.runtime.skill_runtime import invoke_skill
 from evidence_harness.verification.verified_facts import verified_fact
 
 
@@ -43,9 +44,8 @@ def anchor(context, value):
 
 def support_for(run, facts):
     ids = {fact.get("check_id") for fact in facts.values() if fact["status"] == "VERIFIED"}
-    return [ref for check in run["checks"] if check["check_id"] in ids
-            for source in check["sources"] if source["assessment_complete"]
-            for ref in source["references"] if ref["relation"] in {"SUPPORT", "OPPOSE"}]
+    checks = {row["check_id"]: row for row in run["checks"] if row["check_id"] in ids}
+    return invoke_skill("F5", "support", checks, list(checks), include_opposition=True)
 
 
 def check_element(context, value, run, rule_ready):

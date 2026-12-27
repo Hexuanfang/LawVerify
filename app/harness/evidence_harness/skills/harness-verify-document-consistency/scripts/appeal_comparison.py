@@ -1,10 +1,10 @@
 import re
 
 from evidence_harness.core.calculation_inputs import field_value
-from evidence_harness.legal.citations import JUDGMENT_SECTIONS
+from evidence_harness.runtime.skill_runtime import invoke_skill
 from evidence_harness.core.contracts import HarnessError, get_array, get_text, require
 from evidence_harness.legal.legal_egress import identity_text
-from evidence_harness.verification.procedure_review import (
+from .procedure import (
     APPEAL_CORRECTIONS, APPEAL_JUDGMENTS, APPEAL_PRIVATE_KINDS, PROFILE_ERROR, finding, report, source_reference,
 )
 from evidence_harness.core.service_contracts import fields
@@ -35,11 +35,13 @@ def disposition_items(authority, evidence, decision, case_number, *, correction=
     if item is not None:
         label = "原审案号" if correction else "案号"
         require(identity_text(field_value(item.text, label)) == case_number, "ORIGINAL_CASE_MISMATCH")
-        matches = list((SUPPLEMENT if correction else JUDGMENT_SECTIONS).finditer(item.text))
-        for index, start in enumerate(matches):
-            if correction or start.lastgroup == "disposition":
-                stop = matches[index + 1].start() if index + 1 < len(matches) else len(item.text)
-                sections.append((start.end(), stop))
+        if correction:
+            matches = list(SUPPLEMENT.finditer(item.text))
+            sections = [(head.end(), matches[i + 1].start() if i + 1 < len(matches) else len(item.text))
+                        for i, head in enumerate(matches)]
+        else:
+            sections = [(start, stop) for kind, _, start, stop in invoke_skill("F2", "sections", item.text)
+                        if kind == "disposition"]
     output = {}
     for raw in get_array(decision["items"], PROFILE_ERROR, 30):
         entry = fields(raw, PROFILE_ERROR, ("id", "matter", "quote", "values"))

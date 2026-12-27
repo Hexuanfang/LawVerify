@@ -1,23 +1,37 @@
+from importlib import import_module
 from collections import Counter
 from itertools import groupby
 import re
-from unicodedata import category, normalize
+from unicodedata import category
 
 from evidence_harness.core.contracts import (
     MAX_CLAIMS, MAX_EVIDENCE, HarnessError, exact_span, get_array, get_object, get_text, require,
 )
 from evidence_harness.runtime.model_execution import RunContext
+from evidence_harness.runtime.skill_runtime import invoke_skill
+from evidence_harness.core.calculation_inputs import field_anchor, field_value
 
-from .evidence_rules import (apply_payment_scope, check_cited_opposition, check_cited_support, factual_exclusion,
+from .evidence_rules import (check_cited_opposition, check_cited_support, check_fraud_support, factual_exclusion,
                              missing_materials, quantitative_coverage, source_words)
-from .evidence_scope import affected_claims, payment_in, sentence_text
-from .supplement_search import MAX_ROUNDS, SupplementSearch, fresh_queries, mark_search, queries_for, unresolved_claim
+statement_evidence = import_module("...harness-source-projection.scripts.source_scope", __package__).statement_evidence
+_scope = import_module("...harness-event-identification.scripts.evidence_scope", __package__)
+payment_in, sentence_text = _scope.payment_in, _scope.sentence_text
+from .payment_proof import verify_amount
+_search = import_module("evidence_harness.skills.harness-evidence-retrieval.scripts.supplement_search")
+MAX_ROUNDS = _search.MAX_ROUNDS
+SupplementSearch = _search.SupplementSearch
+fresh_queries = _search.fresh_queries
+mark_search = _search.mark_search
+queries_for = _search.queries_for
+unresolved_claim = _search.unresolved_claim
 
 
 SEARCH_OK = {"OK_WITH_NEW", "OK_NO_NEW"}
 V2_SEARCH_QUERY_LIMIT = 512
 SECTION_PREFIX = re.compile(r"\s*(?:[（(][一二三四五六七八九十百0-9]+[）)]|[一二三四五六七八九十百0-9]+[、.．])\s*")
 DISCOURSE_CUES = {"答辩人认为", "原告认为", "被告认为", "申请人认为", "被申请人认为", "需要特别强调的是"}
+SOURCE_INTRO = re.compile(r"\s*(?:但|而)?(?:聊天记录|证据|材料|书面记录)(?:显示|表明|载明)[，,:：]\s*")
+ATTRIBUTED_GAP = re.compile(r"^(?:原告|被告|答辩人|被答辩人|申请人|被申请人|上诉人|被上诉人)(?:主张|认为|称)[“「][^”」\n]+[”」]")
 FACT_GAP = re.compile(r"(?:实际|持仓|买入|卖出|交易|签订|约定|亏损|盈亏|盈利分配|付款|转账|交付|收到|承担|提供资金)")
 QUOTE_OMISSION = re.compile(r"\.{3,}|…+")
 
@@ -81,7 +95,7 @@ def split_fragment(fragment, result, citation_spans=()):
             # 不能定位的候选不能建立事实或覆盖。已有真实主张保留，缺失原文进入覆盖补核。
             rejected_claim = True
             continue
-        normalized = " ".join(normalize("NFC", statement).split()).removesuffix("。").rstrip()
+        normalized = invoke_skill("F3", "statement", statement)
         key = (anchor["start"], anchor["end"], normalized)
         assessment = item.get("assessment")
         if key in assessments:
@@ -127,7 +141,7 @@ def split_fragment(fragment, result, citation_spans=()):
         positions = list(indices)
         start, end = positions[0], positions[-1] + 1
         quote = fragment[start:end]
-        substantive = "".join(char for char in quote if not char.isspace() and not category(char).startswith("P"))
+        substantive = invoke_skill("F2", "substance", quote)
         if not substantive:
             continue
         span = {"start": start, "end": end, "quote": quote}
@@ -139,7 +153,9 @@ def split_fragment(fragment, result, citation_spans=()):
             excluded.append({**span, "reason": "引出作者意见的表述，具体主张仍逐项核验。"})
         elif substantive == "应当严格按照" and end in covered:
             excluded.append({**span, "reason": "法律论证的规范性连接语，后续原文已定位。"})
-        elif substantive in {"中", "的"} and start - 1 in covered and end in covered:
+        elif end in claim_positions and SOURCE_INTRO.fullmatch(quote):
+            excluded.append({**span, "reason": "引出后续事实的来源提示，具体内容由相邻主张核验。"})
+        elif substantive in {"中", "的", "且"} and start - 1 in covered and end in covered:
             # 两个已定位的实质主张之间的结构助词不构成独立待证事实。
             excluded.append({**span, "reason": "相邻已定位原文之间的结构助词。"})
         else:
@@ -168,7 +184,29 @@ def references_for(item, by_id):
     return references
 
 
-def read_assessment(item, by_id, prior, *, claim=None):
+def sale_due_reference(claim, requirement, sources, references):
+    """模型已确认全量支持、仅引到合同上下文时，回切同一份已批准合同的唯一金额行。"""
+    if (not requirement or not requirement.necessary or not requirement.evidence_id
+            or requirement.kinds != ("买卖合同",) or not requirement.matter
+            or requirement.purpose != "货款余额复算 · " + requirement.matter
+            or len(sources) != 1 or not references or any(ref["relation"] != "CONTEXT" for ref in references)):
+        return None
+    source = next(iter(sources.values()))
+    if source.evidence_id != requirement.evidence_id or source.evidence_id != references[0]["evidence_id"]:
+        return None
+    text = claim["statement"]
+    if (text != claim["quote"] or not re.fullmatch(r"已到期货款[：:][0-9]{1,16}(?:\.[0-9]{1,2})?", text)
+            or field_value(source.text, "买卖合同编号") != requirement.matter
+            or field_value(source.text, "币种") != "CNY" or not field_value(source.text, "买方")):
+        return None
+    anchor = field_anchor(source.text, "已到期货款")
+    if not anchor or anchor["quote"] != text or source.text.count(text) != 1:
+        return None
+    return {**references[0], **{key: anchor[key] for key in ("start", "end", "quote")},
+            "relation": "SUPPORT", "reason": "已在同一合同原文中逐字核对唯一到期货款金额行。"}
+
+
+def read_assessment(item, by_id, prior, *, claim=None, scoped=False, requirement=None):
     code = "INVALID_ASSESSMENT"
     reviewed = get_array(item.get("reviewed_evidence_ids"), code, len(by_id))
     require(len(reviewed) == len(by_id) and {
@@ -180,10 +218,16 @@ def read_assessment(item, by_id, prior, *, claim=None):
     missing = [get_text(value, code, 500) for value in get_array(item.get("missing"), code, 20)]
     reason = get_text(item.get("reason"), code)
     if claim is not None:
+        references, coverage, missing, reason = check_fraud_support(claim["statement"], references, coverage, missing, reason)
+    if claim is not None and not scoped:
         # 批量回包使用临时别名；已回切引证和原文护栏统一使用材料的真实证据 ID。
         evidence = {source.evidence_id: source for source in by_id.values()}
         references, coverage, missing, reason = check_cited_support(claim, references, coverage, missing, reason, evidence)
         references, coverage, missing, reason = check_cited_opposition(claim, references, coverage, missing, reason, evidence)
+    if scoped and claim is not None and coverage == "FULL" and not missing:
+        direct = sale_due_reference(claim, requirement, by_id, references)
+        if direct is not None:
+            references.append(direct)
     support = any(ref["relation"] == "SUPPORT" for ref in references)
     oppose = any(ref["relation"] == "OPPOSE" for ref in references)
     if coverage in {"FULL", "PARTIAL"} and not support:
@@ -277,6 +321,7 @@ class _Run(RunContext):
     def __init__(self, verifier, value, procedure=None, *, citation_spans=()):
         super().__init__(verifier, procedure)
         self.value = value
+        self.payment_proofs = getattr(verifier, "payment_proofs", {})
         self.citation_spans = citation_spans
         self.issues = []
         self.claims = []
@@ -294,7 +339,6 @@ class _Run(RunContext):
         self.reassess_source_keys = set()
 
     def private_evidence(self, item):
-        from evidence_harness.verification.procedure_review import statement_evidence
 
         return item.document.document_id in self.private_documents or statement_evidence(self.authority, item)
 
@@ -372,7 +416,8 @@ class _Run(RunContext):
     def apply_assessments(self, response, by_id, stage, *, claims=None, scopes=None, resolve=None,
                           scoped_reassessment=False):
         claims = self.claims if claims is None else claims
-        original_evidence = {item.evidence_id: item for item in by_id.values()} if self.procedure is not None else None
+        audit_sources = {item.evidence_id: item for item in by_id.values()}
+        original_evidence = audit_sources if self.procedure is not None else None
         try:
             limit = MAX_CLAIMS if scoped_reassessment else len(claims)
             assessments = get_array(response.get("assessments"), "INVALID_ASSESSMENTS", limit)
@@ -403,22 +448,29 @@ class _Run(RunContext):
                 row = rows[key] if resolve is None else resolve(rows[key])
                 prior = claim["references"]
                 # 专项来源要求另有已确认的字段、账户和完整期间约束；普通主张仅以实际引文核对。
-                validation_claim = None
+                validation_claim = claim
                 if scopes is None:
-                    validation_claim = claim
                     # 独占原文区间中被模型释义省略的金额、日期等仍属于待核主张。
                     # 多条独立事实共享原文时，各自按拆出的 statement 核对。
                     if not any(other is not claim and other["start"] < claim["end"] and other["end"] > claim["start"]
                                for other in self.claims):
                         validation_claim = {**claim, "statement": claim["statement"] + "\n" + claim["quote"]}
-                assessment = read_assessment(row, allowed, () if self.preserve_prior else prior, claim=validation_claim)
+                assessment = read_assessment(row, allowed, () if self.preserve_prior else prior,
+                                             claim=validation_claim, scoped=scopes is not None,
+                                             requirement=getattr(self, "requirements", {}).get(key) if scopes is not None else None)
                 if original_evidence is not None:
-                    assessment = apply_payment_scope(self.fragment, claim, assessment, original_evidence)
+                    assessment = invoke_skill("F6", "scope", self.fragment, claim, assessment, original_evidence)
+                    if scopes is None:
+                        assessment = verify_amount(self, claim, assessment, original_evidence)
                 if self.preserve_prior:
                     if scopes is None:
                         assessment = retain_prior_assessment(prior, assessment, original_evidence)
                     else:
                         preserve_references(prior, assessment["references"])
+                for ref in assessment["references"]:
+                    source = audit_sources.get(ref["evidence_id"])
+                    require(source is not None and source.evidence_id == ref["evidence_id"], "INVALID_EVIDENCE_REFERENCE")
+                    invoke_skill("F9", "quote", source.text, {"spans": [ref]})
                 claim.update(assessment)
             except HarnessError as error:
                 self.issue(error.code, stage, claim)
@@ -444,7 +496,7 @@ class _Run(RunContext):
             else:
                 initial = {item.source_key() for item in evidence}
                 added = [item for item in merged if item.source_key() not in initial]
-                claims = affected_claims(self.fragment, self.claims, added, self.authority)
+                claims = invoke_skill("F4", "affected", self.fragment, self.claims, added, self.authority)
             if claims:
                 self.assess(merged, "reassess", claims=claims)
         self.complete_search(failed)
@@ -505,7 +557,7 @@ class _Run(RunContext):
             mark_search(claim, discovered, errors)
         added = [item for key, item in merged.items() if key not in initial]
         if added and (len(self.claims) <= 2 or any(payment_in(sentence_text(claim["quote"])) is not None for claim in self.claims)):
-            affected = affected_claims(self.fragment, self.claims, added, self.authority)
+            affected = invoke_skill("F4", "affected", self.fragment, self.claims, added, self.authority)
         else:
             affected = [claim for claim in self.claims if claim["claim_id"] in originating
                         or any(self.related_new_evidence(claim, item) for item in added)]
@@ -544,7 +596,9 @@ class _Run(RunContext):
                 continue
             query = " ".join(dict.fromkeys([claim["quote"], claim["statement"], *claim["missing"]]))[:1200]
             try:
-                hits = self.call(lambda budget: self.retrieval.search(query, budget), self.settings.retrieval.timeout)
+                hits, error = invoke_skill("F5", "supplement", self, query)
+                if error:
+                    raise HarnessError(error)
                 has_new = False
                 for hit in hits:
                     if self.private_evidence(hit):
@@ -629,7 +683,9 @@ class _Run(RunContext):
                 if not any(left < span["end"] and right > start for left, right in self.citation_spans):
                     span = {**span, "start": start, "quote": self.fragment[start:span["end"]]}
                     quote = span["quote"]
-            if (len(self.claims) >= MAX_CLAIMS or not (FACT_GAP.search(quote) or factual_exclusion(quote))
+            if (len(self.claims) >= MAX_CLAIMS or not (FACT_GAP.search(quote) or factual_exclusion(quote)
+                    or ATTRIBUTED_GAP.match(quote) or (span["start"] == 0 and re.match(SECTION_PREFIX, quote)
+                                                       and quote.rstrip().endswith(("：", ":"))))
                     or any(start < span["end"] and end > span["start"] for start, end in self.redactions)):
                 remaining.append(original)
                 continue

@@ -13,8 +13,25 @@ export function updateTask(rows,identity,patch){
   return {...rows,[key]:{...rows[key],...patch,identity,key,updatedAt:new Date().toISOString()}};
 }
 
-export function reusableJob(task,revision,document,online){
+export function preparationFailure(active,issue){
+  const message=issue?.message||String(issue);
+  return {
+    task:{state:active?'failed':'paused',message},
+    preparation:{state:active?'error':'paused',
+      error:active?message:'已保存的材料和准备产物会在继续时复用。',cancellable:false}
+  };
+}
+
+function currentTaskInput(task,revision,document,online){
   const identity=task?.identity;
   const hash=document?.workingFile?.hash||document?.workingFileId||document?.file?.hash||null;
-  return task?.jobId&&['restoring','running'].includes(task.state)&&identity?.runId&&identity.revision===revision&&identity.hash===hash&&identity.allowOnline===online?task:null;
+  return identity?.runId&&identity.revision===revision&&identity.documentId===(document?.id||null)&&identity.hash===hash&&identity.allowOnline===online;
+}
+
+export function reusableJob(task,revision,document,online){
+  return task?.jobId&&['restoring','running'].includes(task.state)&&currentTaskInput(task,revision,document,online)?task:null;
+}
+
+export function resumableReviewTask(task,revision,document,online){
+  return task?.identity?.kind==='review'&&['restoring','running','paused','failed','partial'].includes(task.state)&&currentTaskInput(task,revision,document,online)?task:null;
 }

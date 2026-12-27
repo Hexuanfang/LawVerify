@@ -1,12 +1,17 @@
+from importlib import import_module
 from dataclasses import dataclass, field, replace
 import json
 import re
 
 from evidence_harness.core.contracts import Evidence, HarnessError, get_array, get_object, get_text, require
-from .supplement_search import MAX_ROUNDS
 from evidence_harness.legal.legal_references import Reference
 from .facts import _Run
 from .direct_payment_recovery import recover_exact_payment
+from .payment_proof import local_payment
+
+
+_search = import_module("evidence_harness.skills.harness-evidence-retrieval.scripts.supplement_search")
+MAX_ROUNDS = _search.MAX_ROUNDS
 
 
 MAX_EVIDENCE_SPANS = 32
@@ -316,6 +321,20 @@ def verify_batch_evidence(coordinator, items):
             item.run.issue("MODEL_TRANSFER_NOT_ALLOWED", "split")
         return
 
+    remaining = []
+    for item in items:
+        run = item.run
+        if run.payment_proofs and not run.citation_spans and not run.redactions and not run.issues:
+            result = local_payment(run, item.fragment, {source.evidence_id: source for source in item.evidence})
+            if result:
+                run.initialize_claims(item.fragment, {"claims": [{"quote": item.fragment, "statement": item.fragment}],
+                                                      "excluded_spans": [], "overflow": False})
+                run.claims[0].update(result)
+                continue
+        remaining.append(item)
+    if not remaining:
+        return
+    items = remaining
     rows, error = model_results(coordinator, items, initial=True)
     apply_initial(items, rows, error)
     # 保留已经确认的反证，避免首轮重做拆解时替换这些主张。

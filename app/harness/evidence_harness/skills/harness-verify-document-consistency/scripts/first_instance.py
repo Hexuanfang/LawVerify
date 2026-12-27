@@ -3,7 +3,7 @@ import re
 from evidence_harness.core.calculation_inputs import field_value
 from evidence_harness.core.contracts import HarnessError, get_array, get_text, require
 from evidence_harness.legal.legal_egress import identity_text
-from evidence_harness.verification.procedure_review import PROFILE_ERROR, finding, report, source_reference, procedure_source
+from .procedure import PROFILE_ERROR, finding, report, source_reference, procedure_source
 from evidence_harness.core.service_contracts import fields
 
 
@@ -59,13 +59,17 @@ def check_filing(authority, evidence, key, anchor, value):
         return finding(key, anchor, "INDETERMINATE", "ROLE_ACTION_UNCONFIRMED", actor=actor, role=role)
     required = {"COMPLAINT": {"transaction"}, "DEFENSE": {"original_claim"},
                 "COUNTERCLAIM": {"original_claim", "counterclaim_filing"}}[filing]
-    refs, fulfilled, seen = [], set(), set()
+    refs, fulfilled, seen, missing_required = [], set(), set(), {}
     for raw in get_array(entry["sources"], PROFILE_ERROR, 20):
         row = fields(raw, PROFILE_ERROR, ("purpose", "source"), ("matter", "necessary"))
         purpose = get_text(row["purpose"], PROFILE_ERROR, 80)
         require(purpose in SOURCE_KINDS and type(row.get("necessary", False)) is bool, PROFILE_ERROR)
         if row.get("necessary"):
             required.add(purpose)
+            source = fields(row["source"], PROFILE_ERROR, ("evidence_id", "quote"))
+            source_id = get_text(source["evidence_id"], PROFILE_ERROR, 160)
+            if source_id in authority.procedure_sources:
+                missing_required[source_id] = purpose
         try:
             ref = source_reference(authority, evidence, row["source"], SOURCE_KINDS[purpose])
         except HarnessError as error:
@@ -77,7 +81,13 @@ def check_filing(authority, evidence, key, anchor, value):
         if purpose in {"transaction", "payment", "counterclaim_filing"}:
             _, scope = procedure_source(authority, evidence, ref["evidence_id"])
             expected = get_text(row.get("matter", matter), PROFILE_ERROR, 160)
-            if identity_text(scope.matter) != identity_text(expected) or identity_text(expected) != identity_text(matter):
+            if identity_text(expected) != identity_text(matter):
+                continue
+            if (purpose == "counterclaim_filing" and not scope.matter
+                    and ref["evidence_id"] in authority.procedure_sources):
+                if identity_text(matter) not in identity_text(ref["quote"]):
+                    continue
+            elif identity_text(scope.matter) != identity_text(expected):
                 continue
         if purpose in {"original_claim", "original_defense"} and not all(
                 identity_text(name) in identity_text(ref["quote"]) for name in (actor, opponent)):
@@ -85,14 +95,16 @@ def check_filing(authority, evidence, key, anchor, value):
         if purpose == "counterclaim_filing":
             item, _ = procedure_source(authority, evidence, ref["evidence_id"])
             document = item.text
-            if identify({"quote": ref["quote"]}, actor, role, opponent, document) != filing:
+            lines = [line for line in ref["quote"].splitlines() if identify({"quote": line}, actor, role, opponent, document) == filing]
+            if len(lines) != 1 or identity_text(matter) not in identity_text(lines[0]):
                 continue
         fulfilled.add(purpose)
+        missing_required.pop(ref["evidence_id"], None)
         signature = (ref["evidence_id"], ref["start"], ref["end"])
         if signature not in seen:
             refs.append(ref)
             seen.add(signature)
-    missing = sorted(required - fulfilled)
+    missing = sorted((required - fulfilled) | set(missing_required.values()))
     code = ("COUNTERCLAIM_MATERIAL_MISSING" if filing == "COUNTERCLAIM" else "FILING_MATERIAL_MISSING") if missing else filing
     return finding(key, anchor, "INDETERMINATE" if missing else "SUPPORTED", code, references=refs,
                    filing_type=filing, actor=actor, role=role, opponent=opponent, matter=matter, missing_sources=missing)

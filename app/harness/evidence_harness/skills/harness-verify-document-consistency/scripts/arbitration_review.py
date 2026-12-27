@@ -1,10 +1,10 @@
 from evidence_harness.core.contracts import HarnessError, get_array, get_object, get_text, require
 from evidence_harness.legal.legal_egress import identity_text
-from evidence_harness.verification.procedure_review import (
+from .procedure import (
     ARBITRATION_AGREEMENTS, PROFILE_ERROR, finding, grounded, report, source_reference,
 )
 from evidence_harness.core.service_contracts import fields
-from evidence_harness.runtime.skill_runtime import skill_handler
+from evidence_harness.runtime.skill_runtime import invoke_skill
 
 
 OUTSIDE = {"AWARD_REVIEW", "LABOR", "FOREIGN"}
@@ -76,10 +76,10 @@ def review_arbitration(authority, evidence, profile, anchors):
             if kind in {"claim", "counterclaim"}:
                 row = compare_agreement(authority, evidence, profile, key, anchor, raw)
             elif kind == "period":
-                row = skill_handler("harness-recalculate-deadline", "arbitration")(
+                row = invoke_skill("S3", "arbitration",
                     authority, evidence, profile, key, anchor, raw)
             elif kind == "objection":
-                row = skill_handler("harness-recalculate-deadline", "objection")(authority, evidence, key, anchor, raw)
+                row = invoke_skill("S3", "objection", authority, evidence, key, anchor, raw)
             else:
                 require(kind == "outside", PROFILE_ERROR)
                 boundary = get_text(fields(raw, PROFILE_ERROR, ("kind", "scope"))["scope"], PROFILE_ERROR, 30)

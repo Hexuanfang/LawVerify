@@ -1,10 +1,12 @@
-from threading import Lock
+from importlib import import_module
 from uuid import uuid4
 
 from evidence_harness.core.contracts import HarnessError, require
+from .skill_runtime import invoke_skill
 
 
-MODEL_CALL_MAX_SECONDS = 30
+_semantic = import_module("evidence_harness.skills.harness-semantic-assessment.scripts.actions")
+MODEL_CALL_MAX_SECONDS, SEMANTIC_ACTIONS = _semantic.MODEL_CALL_MAX_SECONDS, _semantic.SEMANTIC_ACTIONS
 
 
 class RunContext:
@@ -49,48 +51,10 @@ class RunContext:
         return round((self.clock() - started) * 1000)
 
     def model_call(self, stage, payload, *, phase=None, fragment_id=None, retry=True):
-        if self.procedure is not None:
-            payload = {**payload, "procedure": self.procedure}
-        if self.case_context:
-            payload = {**payload, "case_context": self.case_context}
-        operation = lambda budget: self.model.call(stage, payload, budget)
-        timeout = min(self.settings.model.timeout, MODEL_CALL_MAX_SECONDS)
-        if self.progress is None:
-            return self.call(operation, timeout, model=True, retry=retry)
-        phase = phase or {"split": "model_split", "batch_reassess": "model_reassess"}.get(stage, "model_initial")
-        if getattr(self.progress, "include_model_output", False) and hasattr(self.model, "call_stream"):
-            def operation(budget):
-                return self.stream_model(stage, payload, budget, phase, fragment_id)
-        self.emit(phase, "started", fragment_id=fragment_id, fragment_count=len(payload["items"]) if "items" in payload else 1)
-        started = self.clock()
-        state = "failed"
-        try:
-            result = self.call(operation, timeout, model=True, retry=retry)
-            state = "completed"
-            return result
-        finally:
-            self.emit(phase, state, fragment_id=fragment_id, duration_ms=self.duration_ms(started))
+        # F7 仅允许已登记的候选生成与复核任务。补检和复判沿用原有轮次、请求上限及截止时间。
+        require(stage in SEMANTIC_ACTIONS and isinstance(payload, dict), "INVALID_MODEL_TASK")
+        require(self.settings.allow_model_transfer, "MODEL_TRANSFER_NOT_ALLOWED")
+        return invoke_skill("F7", "evaluate", self, stage, payload, phase, fragment_id, retry)
 
-    def stream_model(self, stage, payload, budget, phase, fragment_id):
-        call_id, offset, active = uuid4().hex, 0, True
-        lock = Lock()
-        metrics = {"fragment_id": fragment_id, "call_id": call_id, "model_stage": phase, "model_id": self.settings.model_id}
-        self.emit("model_output", "started", **metrics, offset=offset)
-
-        def output(text):
-            nonlocal offset
-            with lock:
-                if active:
-                    self.emit("model_output", "streaming", **metrics, offset=offset, text=text)
-                    offset += len(text)
-
-        state = "failed"
-        try:
-            result = self.model.call_stream(stage, payload, budget, output)
-            state = "completed"
-            return result
-        finally:
-            # HTTP 后台线程可能在调用超时后才返回，终态之后不再发布该次输出。
-            with lock:
-                active = False
-                self.emit("model_output", state, **metrics, offset=offset)
+    _model_call = _semantic.evaluate
+    stream_model = _semantic.stream_model

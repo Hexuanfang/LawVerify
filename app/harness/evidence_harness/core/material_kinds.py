@@ -11,6 +11,9 @@ PARTY_STATEMENT_KINDS = {
     "证据清单", "证据目录",
 }
 
+# 机构规则仅作为专项来源加载，不能进入普通事实证据目录。
+PROCEDURE_SOURCE_KINDS = PARTY_STATEMENT_KINDS | {"机构仲裁规则"}
+
 
 def statement_path(path):
     name = unicodedata.normalize("NFKC", path.replace("\\", "/").rsplit("/", 1)[-1])

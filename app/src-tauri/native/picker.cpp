@@ -75,7 +75,9 @@ HRESULT openDialog(HWND owner, BOOL documentsOnly, PathReceiver receive, void* c
     if (FAILED(hr)) return hr;
     hr = dialog->SetOptions(options | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
     if (FAILED(hr)) return hr;
-    hr = dialog->SetTitle(L"选择文件或目录");
+    hr = dialog->SetTitle(L"选择文件或文件夹");
+    if (FAILED(hr)) return hr;
+    hr = dialog->SetOkButtonLabel(L"选择");
     if (FAILED(hr)) return hr;
     if (documentsOnly) {
         const COMDLG_FILTERSPEC filters[] = {
@@ -89,7 +91,7 @@ HRESULT openDialog(HWND owner, BOOL documentsOnly, PathReceiver receive, void* c
     ComPtr<IFileDialogCustomize> controls;
     hr = dialog.As(&controls);
     if (FAILED(hr)) return hr;
-    hr = controls->AddPushButton(SelectDirectory, L"选择此目录");
+    hr = controls->AddPushButton(SelectDirectory, L"选择此文件夹");
     if (FAILED(hr)) return hr;
 
     DWORD cookie = 0;

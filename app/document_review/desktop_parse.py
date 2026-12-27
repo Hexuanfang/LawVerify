@@ -23,6 +23,9 @@ MAX_PAGES = 500
 
 @lru_cache(maxsize=4)
 def structured_converter(format_name):
+    if format_name == "DOCX":
+        from retrieval.doclingrag.parsing.engine import make_word_converter
+        return make_word_converter()
     from docling.datamodel.base_models import InputFormat
     from retrieval.doclingrag.parsing.engine import make_converter
 
@@ -50,6 +53,24 @@ def segment(sequence, text, locator, **fields):
             "text": text, "locator": locator, **fields}
 
 
+def plain_word_body(source, digest):
+    """只接收正文段落能完整表达的 DOCX，其他版式交给原生格式管线。"""
+    from .docx import FILE_LIMIT, read_document
+    if source.stat().st_size > FILE_LIMIT:
+        return None
+    report = read_document(source, include_structure=True)
+    if report["sha256"] != digest:
+        raise ValueError("DOCX 原件已变化。")
+    if (not report["blocks"] or report["limitations"] or
+            any(row.get("element") != "sectPr" for row in report["structure_inventory"]) or
+            any(len(row["segments"]) != 1 or "cell" in row["segments"][0] or
+                row["kind"] == "heading" or "list" in row for row in report["blocks"])):
+        return None
+    rows = [segment(n, row["text"], {"paragraph": row["segments"][0]["body_index"]},
+                    label=f"#/texts/{n-1}") for n, row in enumerate(report["blocks"], 1)]
+    return artifact(rows, digest)
+
+
 def parse_material(source, digest, *, supplement=False, progress=None, cloud=True):
     size = source.stat().st_size
     if not 0 < size <= MAX_FILE_BYTES:
@@ -58,6 +79,13 @@ def parse_material(source, digest, *, supplement=False, progress=None, cloud=Tru
     verify_digest(source, digest)
     if progress is not None:
         progress(0, 0, "local")
+    if suffix == ".docx":
+        parsed = plain_word_body(source, digest)
+        if parsed is not None:
+            verify_digest(source, digest)
+            if progress is not None:
+                progress(0, 0, "finalize")
+            return parsed
     if suffix in TEXT_FORMATS:
         rows = []
         with source.open(encoding="utf-8-sig") as stream:
@@ -89,6 +117,8 @@ def parse_material(source, digest, *, supplement=False, progress=None, cloud=Tru
 
     def convert():
         converter = structured_converter(format_name)
+        if format_name == "DOCX":
+            return converter(source, max_file_size=MAX_FILE_BYTES, max_zip_expanded_size=MAX_FILE_BYTES)
         conversion = converter.convert(
             source, raises_on_error=False, max_file_size=MAX_FILE_BYTES, max_num_pages=MAX_PAGES,
             max_zip_expanded_size=MAX_FILE_BYTES, progress_callback=conversion_progress if progress is not None else None,

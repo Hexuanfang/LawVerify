@@ -25,6 +25,7 @@
 - [S1-B MCP 业务失败退款专项正式上线验收报告](design/S1-B-MCP业务失败退款专项正式上线验收报告.md)
 - [律师工作流产品优化方案（解析迁移后修订版）](design/律师工作流产品优化方案.md)
 - [P2 律师操作效率、核验追溯与报告质量实施方案](design/P2律师操作效率与核验追溯及报告质量实施方案.md)
+- [LawVerify 桌面工作台后端能力补充计划](design/LawVerify-桌面工作台后端能力补充计划.md)
 - [LawVerify 全流程交互原型](design/LawVerify-全流程交互原型.html)
 - [LawVerify 最终交互原型与现有代码差异及分阶段实施方案（评审稿）](design/LawVerify-原型差异与分阶段实施方案.md)
 - [LawVerify 阶段 0 与阶段 1 实施及验收](design/LawVerify-阶段0与1实施验收.md)

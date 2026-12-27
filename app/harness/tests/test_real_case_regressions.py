@@ -754,6 +754,27 @@ class RealCaseRegressionTests(unittest.TestCase):
         self.assertEqual([row["quote"] for row in excluded], ["中"])
         self.assertEqual(unprocessed, [])
 
+    def test_source_intro_and_conjunction_require_adjacent_claims(self):
+        fragment = "聊天记录显示，已付首款；且已退尾款。"
+        split = {"claims": [{"quote": value, "statement": value} for value in ("已付首款", "已退尾款")],
+                 "excluded_spans": [], "overflow": False}
+        _, _, excluded, unprocessed, _ = facts.split_fragment(fragment, split)
+        self.assertEqual([row["quote"] for row in excluded], ["聊天记录显示，", "；且"])
+        self.assertEqual(unprocessed, [])
+        split["claims"].pop()
+        self.assertTrue(facts.split_fragment(fragment, split)[3])
+
+    def test_current_case_header_only_uses_confirmed_local_number(self):
+        from evidence_harness.legal.legal_references import plan_reference, references_in
+
+        number = "(2025)京0101民初8号"
+        context = SimpleNamespace(profile={"current_case_number": number})
+        fragment = "案号：" + number
+        reference, = references_in(fragment)
+        result = plan_reference(reference, context, None, self.fail, fragment, {})
+        self.assertEqual(result["source_status"], "REVIEW_PROFILE_LOCATED")
+        self.assertEqual(result["source_type"], "CURRENT_CASE_METADATA")
+
     def test_ocr_formatted_original_numeric_anchors_remain_real_evidence(self):
         text = "2024/05/ 27- 2 026/ 05/ 21\n累计盈亏○ 盈亏率 清仓次数 持仓天数\n- 78, 50 9. 27\n- 76. 53% 1次 466天"
         claim = "2024年5月27日至2026年5月21日持仓466天，亏损78,509.27元。"

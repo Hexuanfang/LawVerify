@@ -5,6 +5,7 @@ from evidence_harness.core.calculation_inputs import DECIMAL_TEXT, anchored_refe
 from evidence_harness.legal.citations import parse_date
 from evidence_harness.core.contracts import HarnessError, get_text, require
 from evidence_harness.core.service_contracts import fields
+from evidence_harness.runtime.skill_runtime import invoke_skill
 
 
 INTEREST = re.compile(r"[ \t]*利息合计[ \t]*[：:][ \t]*(?:(?P<amount>[0-9]{1,16}(?:\.[0-9]{1,2})?)[ \t]*元|待复算|待核验)[ \t]*。?[ \t]*")
@@ -55,15 +56,9 @@ def read_ledger(ledger, ends_on, principal):
     headers = list(LEDGER_HEADER.finditer(text))
     require(len(headers) == 1, "缺少可回查的放款及逐笔本金还款明细。")
     header = headers[0]
-    draws, repayments, seen = [], [], set()
-    for line in text[header.end():].splitlines():
-        if not line.strip():
-            continue
-        columns = [column.strip() for column in line.split("|")]
-        require(len(columns) == 4 and columns[0] and columns[0] not in seen,
-                "请核对流水交易编号和明细，去除重复或无法识别的交易。")
-        key, usage, day_text, amount_text = columns
-        seen.add(key)
+    draws, repayments = [], []
+    error = "请核对流水交易编号和明细，去除重复或无法识别的交易。"
+    for _, usage, day_text, amount_text in invoke_skill("F4", "transactions", text[header.end():].splitlines(), error, error):
         require(usage in {"放款", "归还本金"}, "请确认还款中实际冲减本金的金额及对应交易日。")
         day = parse_date(day_text, "请补充有效的放款或归还本金日期。")
         amount = checked_amount(amount_text, "请补充有效的人民币放款或归还本金金额。", currency_amount=True)

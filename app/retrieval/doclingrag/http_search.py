@@ -59,7 +59,7 @@ def _document_results(db, scope, matches):
     ]}
 
 
-def create_server(index, token, port, *, models=None):
+def create_server(index, token, port, *, models=None, preload=False):
     if not token.isascii() or not 24 <= len(token) <= 512 or any(not 33 <= ord(ch) <= 126 for ch in token):
         raise ValueError("LOCAL_SEARCH_TOKEN 须为至少 24 字符的可见 ASCII 令牌。")
     authorization = f"Bearer {token}".encode("ascii")
@@ -72,6 +72,13 @@ def create_server(index, token, port, *, models=None):
         from .neural import bundled_models
 
         models = bundled_models(direct_query=True) if structured else bundled_models()
+    if preload:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            loading = [pool.submit(model.load) for model in models.values() if model is not None]
+            for job in loading:
+                job.result()
 
     class SearchHandler(BaseHTTPRequestHandler):
         timeout = 8

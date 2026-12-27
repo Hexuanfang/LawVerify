@@ -56,6 +56,7 @@ class IndependentPreparationTests(unittest.TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         baseline = DelayedMarker(specifications)
         candidate = DelayedMarker(specifications)
+        candidate.claim_preparation_parallelism = 3
         for label, marker in (("baseline", baseline), ("candidate", candidate)):
             folder = root / label
             folder.mkdir()
@@ -69,7 +70,7 @@ class IndependentPreparationTests(unittest.TestCase):
             actual = prepare_independent_claims(structure, candidate, progress=lambda *event: progress.append(event))
         self.assertEqual(actual, expected)
         self.assertEqual(sorted(map(repr, candidate.events)), sorted(map(repr, baseline.events)))
-        self.assertEqual(candidate.peak, 2)
+        self.assertEqual(candidate.peak, 3)
         self.assertEqual(set(candidate.starts[:2]), {"extract_claims", "review_claims"})
         stages = [event[0] for event in progress]
         first_review = stages.index("decomposition_review")

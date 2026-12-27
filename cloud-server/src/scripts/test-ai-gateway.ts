@@ -70,6 +70,7 @@ globalThis.fetch = async (input, init) => {
     assert.match(body.file, /^data:(?:image\/png|application\/pdf);base64,/)
     assert.equal(body.return_crop_images, false)
     assert.equal(body.need_layout_visualization, false)
+    if (chatGate) await chatGate
     const count = body.file.startsWith('data:application/pdf;') ? 2 : 1
     return Response.json({ layout_details: Array.from({length:count},()=>[]), data_info: { num_pages: count, pages: Array.from({length:count},()=>({})) } })
   }
@@ -173,6 +174,8 @@ try {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-ai-request-id': id, 'Content-Type': 'application/json', ...extra },
       body: JSON.stringify(payload),
     })
+  const charge = (id: string, token = session.token) => originalFetch(
+    `http://127.0.0.1:${port}/api/ai/requests/${id}/charge`, { headers: { Authorization: `Bearer ${token}` } })
   const chat = { messages: [{ role: 'user', content: 'test' }] }
   assert.equal((await request('chat/completions', chat, '')).status, 401)
   const beforeRejected = upstreamCalls
@@ -212,6 +215,16 @@ try {
   assert.match(await ok.text(), /ok/)
   const previous = upstreamCalls
   assert.equal((await request('chat/completions', chat, session.token, id)).status, 409)
+  const other = await registerAccount({
+    email: `other-${randomUUID()}@test.invalid`, password: 'test-password-123',
+    ownerName: '另一律师', organizationName: '另一机构',
+  })
+  assert.equal((await charge(id, other.token)).status, 404)
+  assert.equal((await charge(id, '')).status, 401)
+  assert.equal((await charge(randomUUID())).status, 404)
+  const paid = await charge(id)
+  assert.equal(paid.status, 200)
+  assert.deepEqual(await paid.json(), { requestId: id, status: 'succeeded', actionType: 'evidence_summary', points: 2 })
   assert.equal(upstreamCalls, previous, 'duplicate request must not invoke provider')
   const stream = await request('chat/completions', { ...chat, stream: true })
   assert.match(await stream.text(), /\[DONE\]/)
@@ -498,6 +511,7 @@ try {
     const response = await request('mcp/pkulaw', mcpPayload, session.token, pendingMcp)
     assert.equal(response.status, 200)
     assert.equal(await state(pendingMcp), 'refund_pending')
+    assert.equal((await charge(pendingMcp)).status, 404)
     assert.deepEqual((await billingFor([pendingMcp])).map(e => e.change_points), [-5])
     assert.equal(await currentBalance(), beforePendingMcp - 5)
     assert.equal((await request('mcp/pkulaw', mcpPayload, session.token, pendingMcp)).status, 409)
@@ -507,6 +521,9 @@ try {
   }
   await Promise.all([reconcileAiRequests(), reconcileAiRequests(), reconcileAiRequests()])
   assert.equal(await state(pendingMcp), 'refunded')
+  assert.deepEqual(await (await charge(pendingMcp)).json(),
+    { requestId: pendingMcp, status: 'refunded', actionType: 'case_reference', points: 5 })
+  console.log('PASS: actor-scoped charge lookup, unknown, pending, succeeded and refunded')
   assert.deepEqual((await billingFor([pendingMcp])).map(e => e.change_points).sort(), [-5, 5])
   assert.equal(await currentBalance(), beforePendingMcp)
   mcpReply = undefined
@@ -538,17 +555,27 @@ try {
   let releaseChat!: () => void
   chatGate = new Promise(resolve => { releaseChat = resolve })
   const beforeParallel = upstreamCalls
-  const parallelIds = Array.from({ length: 3 }, () => randomUUID())
-  const concurrent = parallelIds.map(id => request('chat/completions', chat, session.token, id))
+  const parallelIds = Array.from({ length: 6 }, () => randomUUID())
+  const concurrent = parallelIds.map((id, index) => index < 4
+    ? request('ocr/document-parsing', documentRequest, session.token, id)
+    : request('chat/completions', chat, session.token, id))
+  const overLimitId = randomUUID()
   try {
-    for (let i = 0; i < 200 && upstreamCalls < beforeParallel + 3; i++) await new Promise(resolve => setTimeout(resolve, 10))
-    assert.equal(upstreamCalls - beforeParallel, 3)
-    assert.equal((await request('chat/completions', chat)).status, 429)
-    assert.equal(upstreamCalls - beforeParallel, 3)
+    for (let i = 0; i < 200 && upstreamCalls < beforeParallel + 6; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(upstreamCalls - beforeParallel, 6)
+    const limited = await request('ocr/document-parsing', documentRequest, session.token, overLimitId)
+    assert.equal(limited.status, 429)
+    assert.equal((await limited.json() as { error: { code: string } }).error.code, 'AI_CONCURRENCY_LIMIT')
+    assert.equal(upstreamCalls - beforeParallel, 6)
   } finally { releaseChat(); chatGate = undefined }
-  assert.deepEqual((await Promise.all(concurrent)).map(res => res.status), [200, 200, 200])
-  assert.equal((await billingFor(parallelIds)).length, 3)
-  console.log('PASS: A19 gateway concurrency limit and A24 failed success persistence')
+  assert.deepEqual((await Promise.all(concurrent)).map(res => res.status), Array(6).fill(200))
+  assert.deepEqual((await billingFor(parallelIds)).map(row => row.change_points), Array(6).fill(-2))
+  assert.deepEqual(await billingFor([overLimitId]), [])
+  assert.equal(await state(overLimitId), undefined)
+  for (const id of parallelIds) assert.equal(await state(id), 'succeeded')
+  assert.equal((await request('ocr/document-parsing', documentRequest, session.token, overLimitId)).status, 200)
+  assert.equal(await state(overLimitId), 'succeeded')
+  console.log('PASS: A19 six shared slots, seventh rejected before billing, released slot accepted and A24 failed success persistence')
 
   // 请求已进入供应商后客户端断连，供应商迟到结果只触发恢复。
   chatGate = new Promise(resolve => { releaseChat = resolve })

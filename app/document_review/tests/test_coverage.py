@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from document_review.association import associate, fragment_blocks, get_json, put_json, source_catalog
+from document_review.coverage import coverage_report
 from document_review.docx import read_document
 from document_review.review import finish
 from document_review.run_local import verify
@@ -40,6 +41,14 @@ class CoverageTests(unittest.TestCase):
     def link(self):
         associate(self.work, self.document, SkippingMarker(), {"track": "litigation", "stage": "first_instance"}, models={})
         return get_json(self.work / "associated" / "coverage-inventory.json")
+
+    def test_only_standalone_filing_closing_metadata_is_structural(self):
+        from document_review.coverage import confirmed_skip
+        for text in ("此致：甲市人民法院", "具状人：乙", "2025年3月2日"):
+            self.assertTrue(confirmed_skip({"text": text, "kind": "metadata", "limitations": []}))
+            self.assertFalse(confirmed_skip({"text": text, "kind": "fact", "limitations": []}))
+        for text in ("2025年2月30日", "具状人：乙，仍欠货款60元", "此致：甲市人民法院，请求判令支付货款"):
+            self.assertFalse(confirmed_skip({"text": text, "kind": "metadata", "limitations": []}))
 
     def test_p0_b01_b02_b03_repeated_title_table_and_unreadable_parts(self):
         heading = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
@@ -85,6 +94,29 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(rows["b3"]["status"], "CHECKED")
         self.assertEqual(rows["b4"]["status"], "NEEDS_REVIEW")
         self.assertEqual(rows["b8"]["status"], "UNSUPPORTED")
+
+    def test_pending_checks_only_block_their_fragments_and_keep_order(self):
+        text = "甲，乙。"
+        inventory = {
+            "units": [{"fragment_ids": ["a", "b"], "snapshot_anchor": {"start": 0, "end": 4},
+                       "confirmed_skip": False}],
+            "fragments": {"a": {"start": 0, "end": 2}, "b": {"start": 2, "end": 4}},
+            "limitations": [],
+        }
+        results = {key: {"conclusion": {"status": "ALL_CHECKED_SUPPORTED"},
+                         "evidence": {"claims": [{"start": 0, "end": 1, "quote": char, "assessment_complete": True}]}}
+                   for key, char in (("a", "甲"), ("b", "乙"))}
+        pending = [{"fragment_id": None, "status": "INVALID"}, {"fragment_id": "b", "status": "NOT_EXECUTED"}]
+        report = coverage_report(inventory, text, results, {"checks": pending})
+        self.assertEqual(report["units"][0]["status"], "PARTIAL")
+        self.assertEqual(report["limitations"], pending)
+        pending[1]["status"] = "EXECUTED"
+        report = coverage_report(inventory, text, results, {"checks": pending})
+        self.assertEqual(report["units"][0]["status"], "CHECKED")
+        self.assertEqual(report["status"], "PARTIAL")
+        self.assertEqual(report["limitations"], pending[:1])
+        results["b"]["evidence"]["claims"][0].update(start=1, end=2, quote="。")
+        self.assertEqual(coverage_report(inventory, text, results, None)["units"][0]["status"], "PARTIAL")
 
     def test_p0_b01_long_table_row_mapping(self):
         cell1, cell2 = "甲" * 3900, "乙" * 800
@@ -132,9 +164,11 @@ class CoverageTests(unittest.TestCase):
             return {"schema_version": 2, "snapshot": payload["snapshot"], "run_id": "done",
                     "items": [{"fragment_id": row["fragment_id"], "conclusion": {"status": "REVIEW_REQUIRED"}}
                               for row in payload["items"]]}
+        committed = []
         with self.assertRaisesRegex(RuntimeError, "process interruption"):
-            finish(self.work, 8766, TOKEN, 5, transport=transport, document_timeout=10)
+            finish(self.work, 8766, TOKEN, 5, transport=transport, document_timeout=10, on_checkpoint=committed.append)
         checkpoint = get_json(self.work / ".verification-partial.json")
+        self.assertEqual(committed, [checkpoint])
         self.assertFalse(checkpoint["summary"]["complete"])
         self.assertEqual(checkpoint["summary"]["counts"], {"REVIEW_REQUIRED": 4, "INCOMPLETE": 1})
         self.assertEqual(checkpoint["items"][-1]["result"]["error"], "DOCUMENT_REVIEW_INTERRUPTED")

@@ -194,6 +194,22 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(model.calls, [])
         self.assertEqual(retrieval.queries, [])
 
+    def test_desktop_service_shares_transport_contract_without_documentation(self):
+        settings = replace(self.settings, allow_model_transfer=False)
+        verifier = Verification(settings, Model(), Retrieval())
+        with listen(verifier, self.authority, self.token, desktop=True) as port:
+            self.assertEqual(call(port, "GET", "/healthz"), (200, {"status": "ok"}))
+            for path in ("/docs", "/openapi.json", "/healthz/", "/healthz?query=1", "/%68ealthz"):
+                self.assertEqual(call(port, "GET", path), (404, {"error": "NOT_FOUND"}))
+            self.assertEqual(call(port, "PUT", VERIFY_PATH), (405, {"error": "METHOD_NOT_ALLOWED"}))
+            self.assertEqual(call(port, "POST", VERIFY_PATH, payload=self.payload),
+                             (401, {"error": "UNAUTHORIZED"}))
+            self.assertEqual(call(port, "POST", VERIFY_PATH, token=self.token, raw=b"{"),
+                             (400, {"error": "INVALID_JSON"}))
+            status, result = call(port, "POST", VERIFY_PATH, token=self.token, payload=self.payload)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["evidence"]["issues"][0]["code"], "MODEL_TRANSFER_NOT_ALLOWED")
+
     def test_transport_statuses(self):
         with listen(Verification(self.settings, Model(), Retrieval()), self.authority, self.token) as port:
             self.assertEqual(call(port, "GET", "/healthz"), (200, {"status": "ok"}))
@@ -310,6 +326,25 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(result["schema_version"], 2)
                 self.assertEqual(result["conclusion"]["status"], "INCOMPLETE")
                 self.assertEqual(result["evidence"]["issues"][0]["code"], "MODEL_TRANSFER_NOT_ALLOWED")
+
+    def test_isolated_arbitration_rule_is_available_only_as_procedure_source(self):
+        value = fixture("case.snapshot.example.json")
+        source = {"evidence_id": "rule", "document_id": "isolated", "document_version": "1",
+                  "path": "procedure/rule", "kind": "机构仲裁规则", "text": "合成规则",
+                  "locator": {"location": {"position": "第1页", "pages": [1]}}}
+        value["procedure_sources"] = [source]
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "snapshot.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            authority = load_authority(path, self.settings.catalog)
+            self.assertEqual(authority.procedure_sources["rule"].evidence.text, "合成规则")
+            self.assertNotIn("rule", self.settings.catalog.initial)
+            self.assertNotIn("isolated", authority.materials)
+            doc = next(iter(self.settings.catalog.by_path.values()))
+            source.update(document_id=doc.document_id, document_version=doc.document_version, path=doc.path)
+            path.write_text(json.dumps(value), encoding="utf-8")
+            with self.assertRaisesRegex(HarnessError, "CATALOG_SCOPE_MISMATCH"):
+                load_authority(path, self.settings.catalog)
 
     def test_startup_refuses_snapshot_material_version_mismatch(self):
         value = fixture("case.snapshot.example.json")

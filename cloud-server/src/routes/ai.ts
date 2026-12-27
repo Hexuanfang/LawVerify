@@ -6,7 +6,7 @@ import { config } from '../config.js'
 import { AppError } from '../core/app-error.js'
 import { authenticate, requirePermission } from '../middleware/authenticate.js'
 import type { AuthenticatedActor } from '../commercial/types.js'
-import { beginAiRequest, completeAiRequest, failAiRequest, touchAiRequest } from '../ai-request-store.js'
+import { getAiCharge, beginAiRequest, completeAiRequest, failAiRequest, touchAiRequest } from '../ai-request-store.js'
 import { requestChatProvider } from '../integrations/chat-provider.js'
 import { inspectMcpResult, readMcpBody } from '../integrations/mcp-result.js'
 
@@ -17,6 +17,7 @@ class McpBusinessFailure extends Error {
 }
 
 const pending = new Map<string, number>()
+const maxConcurrentRequestsPerActor = 6
 const mcpSessions = new Map<string, string[]>()
 const pkulawCaseEndpoint = 'https://apim-gateway.pkulaw.com/mcp-case-search-service'
 const pkulawStatuteEndpoint = 'https://apim-gateway.pkulaw.com/mcp-law-search-service'
@@ -86,7 +87,7 @@ export async function billedAiRequest<T>(
 ) {
   requestId = requestId.toLowerCase()
   const key = `${actor.organizationId}:${actor.userId}`
-  if ((pending.get(key) ?? 0) >= 3) throw new AppError('当前分析任务较多，请稍后再试。', 429, 'AI_CONCURRENCY_LIMIT')
+  if ((pending.get(key) ?? 0) >= maxConcurrentRequestsPerActor) throw new AppError('当前分析任务较多，请稍后再试。', 429, 'AI_CONCURRENCY_LIMIT')
   pending.set(key, (pending.get(key) ?? 0) + 1)
   let started = false
   let committed = false
@@ -136,11 +137,21 @@ aiRouter.use((request, _response, next) => {
   next()
 })
 aiRouter.get('/status', (_request, response) => response.json({
+  maxConcurrentRequestsPerActor,
   chat: Boolean(config.LLM_BASE_URL && config.LLM_API_KEY && config.LLM_MODEL),
   embedding: Boolean(config.EMBEDDING_BASE_URL && config.EMBEDDING_API_KEY && config.EMBEDDING_MODEL),
   ocr: Boolean(config.GLM_OCR_API_KEY),
   cases: { yuandian: Boolean(config.YUANDIAN_API_KEY), wk: Boolean(config.WK_API_KEY), pkulaw: Boolean(config.PKULAW_API_KEY) },
 }))
+
+// 只读对账，拒绝返回其他账号的请求信息或供应商响应。
+aiRouter.get('/requests/:requestId/charge', async (request, response) => {
+  const requestId = z.string().uuid().parse(request.params.requestId).toLowerCase()
+  const charge = await getAiCharge(requestId, request.actor!)
+  response.set('Cache-Control', 'no-store')
+  if (!charge) throw new AppError('未找到可确认的请求账务。', 404, 'AI_CHARGE_UNAVAILABLE')
+  response.json({ requestId, ...charge })
+})
 
 aiRouter.get('/assistant/capabilities', (_request, response) => response.json({
   models: chatModels().map(id => ({ id, label: id })),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyMaterialDraft,materialStatus} from '../src/lib/material-scope.js';
+import {applyMaterialDraft,materialBlocksPlan,materialProgress,materialStatus} from '../src/lib/material-scope.js';
 import {defaultServicePermissions,migrateServicePermissions,sessionAllowsOnline} from '../src/lib/service-permissions.js';
 import {previewRegion} from '../src/lib/material-location.js';
 import {parseImportedMaterial} from '../src/lib/files.js';
@@ -24,6 +24,17 @@ test('locked original cannot be included; a changed similarity match requires ge
   assert.equal(applyMaterialDraft(updated.record,{near:{evidenceScope:'include'}},[match]).record,updated.record);
 });
 
+test('historical parsing without text remains visible but cannot satisfy the material gate',()=>{
+  const historical={status:'ready',parseRevision:1,regions:[]};
+  const current={...historical,regions:[{text:'付款原文'}]};
+  assert.deepEqual(materialProgress([historical,current,{status:'queued',parseRevision:0}]),{available:1,missing:1});
+  assert.equal(materialStatus(historical).label,'原文待恢复');
+  assert.equal(materialBlocksPlan(historical),true);
+  assert.equal(materialBlocksPlan({...historical,evidenceScope:'exclude'}),false);
+  assert.equal(materialBlocksPlan(current),false);
+  assert.deepEqual(materialProgress([current]),{available:1,missing:0});
+});
+
 test('only actual recognized content is complete and pending regions retain real preview anchors',()=>{
   assert.equal(materialStatus({status:'queued',parseRevision:0}).label,'待解析');
   assert.equal(materialStatus({status:'error',parseRevision:1}).label,'解析失败');
@@ -35,13 +46,18 @@ test('only actual recognized content is complete and pending regions retain real
   assert.equal(previewRegion(material,1,{unparsedRegionId:'gap'}),null);
 });
 
-test('default permissions preserve existing approval bindings, legal scope and unrelated documents',()=>{
+test('automatic preparation preserves explicit denials and only fills missing permissions',()=>{
   const context={confirmed:true,sourceKey:'source',modelTransfer:false,legal:{statutes:false,guidingCases:false,externalCases:['selected']},checks:{a:{approved:true,claimBinding:'binding',caseSearch:true,caseSearchAuthorized:false},b:{caseSearch:false,caseSearchAuthorized:false}}};
   const record={documents:[{id:'a',reviewContext:context},{id:'b',reviewContext:context}]};
-  const next=migrateServicePermissions(record,['a']);const updated=next.documents[0].reviewContext;
-  assert.equal(updated.modelTransfer,true);assert.equal(updated.legal.statutes,true);assert.equal(updated.legal.guidingCases,true);assert.deepEqual(updated.legal.externalCases,['selected']);
+  assert.equal(migrateServicePermissions(record,['a']),record);
+  assert.equal(defaultServicePermissions(context),context);
+  const legacy={...context,modelTransfer:undefined,legal:{...context.legal,statutes:undefined},
+    checks:{...context.checks,a:{...context.checks.a,caseSearchAuthorized:undefined}}};
+  const mixed={documents:[{id:'a',reviewContext:legacy},record.documents[1]]};
+  const next=migrateServicePermissions(mixed,['a']);const updated=next.documents[0].reviewContext;
+  assert.equal(updated.modelTransfer,true);assert.equal(updated.legal.statutes,true);assert.equal(updated.legal.guidingCases,false);assert.deepEqual(updated.legal.externalCases,['selected']);
   assert.equal(updated.checks.a.caseSearchAuthorized,true);assert.equal(updated.checks.a.claimBinding,'binding');assert.equal(updated.checks.a.approved,true);assert.equal(updated.checks.b.caseSearchAuthorized,false);
-  assert.equal(next.documents[1],record.documents[1]);assert.equal(record.documents[0].reviewContext,context);
+  assert.equal(next.documents[1],record.documents[1]);assert.equal(mixed.documents[0].reviewContext,legacy);
   assert.equal(defaultServicePermissions(updated),updated);assert.equal(migrateServicePermissions(next,['a']),next);
 });
 

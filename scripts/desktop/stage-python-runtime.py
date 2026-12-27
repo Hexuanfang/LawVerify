@@ -3,9 +3,10 @@
 import argparse
 from collections import defaultdict
 from importlib.metadata import distributions
-from importlib.util import source_from_cache
+from importlib.util import cache_from_source, source_from_cache
 import os
 from pathlib import Path
+import py_compile
 import re
 import shutil
 
@@ -94,13 +95,35 @@ def stage(source, destination, *, replace_docling=False):
     )
 
 
+def precompile_parsing_dependencies(runtime):
+    # 桌面后端以 -B 启动。仅在新暂存目录生成解析热路径的缓存，保留分发包源码。
+    site = runtime / "Lib/site-packages"
+    for package in ("pandas", "numpy", "docling_core", "pydantic", "pydantic_settings"):
+        for source in sorted((site / package).rglob("*.py")):
+            if {"tests", "test", "__pycache__"}.intersection(source.parts):
+                continue
+            if not source.resolve().is_relative_to(site.resolve()):
+                raise ValueError(f"Dependency outside staged runtime: {source}")
+            cache = cache_from_source(str(source))
+            if os.name == "nt" and not cache.startswith("\\\\?\\"):
+                # py_compile 还会在目标路径后追加临时文件名。
+                cache = "\\\\?\\UNC\\" + cache[2:] if cache.startswith("\\\\") else "\\\\?\\" + cache
+            py_compile.compile(
+                str(source), cfile=cache, dfile=source.relative_to(runtime).as_posix(), doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--docling-source", type=Path)
+    parser.add_argument("--precompile-parsing", action="store_true")
     args = parser.parse_args()
     stage(args.source, args.destination, replace_docling=args.docling_source is not None)
+    if args.precompile_parsing:
+        precompile_parsing_dependencies(args.destination.resolve())
     if args.docling_source is not None:
         shutil.copytree(
             args.docling_source,

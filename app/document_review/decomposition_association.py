@@ -7,6 +7,7 @@ from collections import defaultdict
 from copy import deepcopy
 from pathlib import PurePosixPath
 
+from harness.evidence_harness.core.payment_records import payment_record
 from retrieval.doclingrag.index import open_index
 from retrieval.doclingrag.provenance import index_scope
 
@@ -219,6 +220,49 @@ def indexed_procedure_sources(index, scope, documents, authority, own_cases):
     return result
 
 
+def deadline_candidates(plan, released, indexed, kinds, excluded_pages):
+    """送达回证只作为上诉期限的指定候选，不进入普通召回或其他主张。"""
+    from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+
+    def field(text, label):
+        value = invoke_skill("F1", "field", text, label)
+        return value["value"] if value else ""
+
+    result = {}
+    for region in plan["regions"]:
+        if region.get("subtype") != "appeal" or region.get("stage") != "second_instance":
+            continue
+        checks = [row for row in released.values() if row["region_id"] == region["region_id"]
+                  and row["polarity"] == "AFFIRM" and row["modality"] == "ASSERTED"]
+        targets = [row for row in checks if row["element_type"] == "E-CALC" and row["statement"].startswith("上诉期限")]
+        if len(targets) != 1:
+            continue
+        text = "\n".join(row["statement"] for row in checks)
+        number = field(text, "原审案号") or field(text, "一审案号")
+        party = field(text, "上诉人")
+        if not number or not party:
+            continue
+        for row in indexed:
+            did = row["document_id"]
+            kind = kinds.get(did)
+            pages = candidate_location(row)["pages"]
+            if excluded_pages[did] and (not pages or excluded_pages[did].intersection(pages)):
+                continue
+            if compact(field(row["text"], "案号")) != compact(number):
+                continue
+            if kind in {"送达回证", "民事送达回证"} and field(row["text"], "受送达人") == party:
+                labels = ("上诉人", "送达日期")
+            elif kind in {"民事判决书", "民事裁定书"}:
+                labels = ("原审案号", "一审案号", "裁判类型", "上诉期限")
+            else:
+                continue
+            for check in checks:
+                if any(field(check["statement"], name) for name in labels):
+                    result.setdefault(check["check_id"], []).append({**row, "kind": kind,
+                                                                     "source_channel": "AUTHORIZED_INDEX_PROCEDURE"})
+    return result
+
+
 def confirmed_source_map(plan, review_plan, upstream):
     """沿用旧批准检查的指定证据，只有当前原文锚点完全对应时才进入新候选。"""
     if not upstream or not review_plan:
@@ -305,6 +349,12 @@ def execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pa
         check, = block["checks"]
         if check["status"] == "no_results" or check["status"] == "candidates" and legacy_top_k >= QUERY_LIMIT:
             legacy[block["text"]] = block["citations"]["evidence"][:QUERY_LIMIT]
+    # 仅复用原段完整单笔交易视角。编号、条件、其他段落及缺口仍按独立查询执行。
+    normalized = {text.rstrip("。."): rows for text, rows in legacy.items() if payment_record(text)}
+    for query in queries.values():
+        text = query["text"]
+        if text not in legacy and payment_record(text) and text.rstrip("。.") in normalized:
+            legacy[text] = normalized[text.rstrip("。.")]
     needed = [row["text"] for row in queries.values() if row["text"] not in legacy]
     try:
         found = retrieve(needed) if needed else {}
@@ -379,7 +429,8 @@ def associate_claims(plan, index, scope, documents, blocks, authority, legacy_in
             result.update(reason="NO_RELEASED_CHECKS", source_results=list(requirements.values()))
             return seal_association(plan, result, [])
         banned, excluded_pages = ordinary_guard(index, scope, documents, plan["input_identity"], authority, own_cases)
-        catalog = execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pages, retrieval.get("legacy_top_k", QUERY_LIMIT))
+        catalog = execute_queries(queries, blocks, retrieve, index, scope, banned, excluded_pages,
+                                  retrieval.get("legacy_top_k", QUERY_LIMIT))
         material_kinds = {row["document_id"]: row.get("kind", "未分类") for row in authority["materials"]}
         for item in catalog.values():
             item["material_kind"] = material_kinds.get(item["document_id"], "未分类")
@@ -388,8 +439,18 @@ def associate_claims(plan, index, scope, documents, blocks, authority, legacy_in
         wanted.update(row["evidence_id"] for row in legacy_initial if row["document_id"] in (own_cases or {}))
         wanted.update(eid for ids in confirmed.values() for eid in ids)
         specified = indexed_evidence(index, scope, documents, wanted, CATALOG_LIMIT)
-        procedural_index = indexed_procedure_sources(index, scope, documents, authority, own_cases) if any(
+        has_deadline = any(row["statement"].startswith("上诉期限") and row["element_type"] == "E-CALC"
+                           for row in released.values())
+        procedural_index = indexed_procedure_sources(index, scope, documents, authority, own_cases) if has_deadline or any(
             r["source_kind"] == "PROCEDURE_SOURCE" and r["check_id"] in released for r in plan["source_requirements"]) else []
+        if has_deadline:
+            deadlines = deadline_candidates(plan, released, procedural_index, material_kinds, excluded_pages)
+            for mapping in mappings:
+                candidates = deadlines.get(mapping["check_id"], [])[:QUERY_LIMIT]
+                if candidates:
+                    mapping["deadline_source_ids"] = [item["evidence_id"] for item in candidates]
+                    mapping["procedure_candidate_ids"].extend(mapping["deadline_source_ids"])
+                    catalog.update({item["evidence_id"]: item for item in candidates})
         sources = {row["requirement_id"]: row for row in plan["source_requirements"]}
         for rid, row in requirements.items():
             if row["check_id"] not in released:
@@ -636,8 +697,11 @@ def validate_association_binding(plan, scope):
         if not set(mapping["initial_evidence_ids"]) <= set(initial):
             raise ValueError("D6 调度候选含越界证据。")
         mapped_sources = [results[rid] for rid in mapping["requirement_ids"]]
+        deadline_ids = set(mapping.get("deadline_source_ids", []))
+        if any(eid not in catalog or catalog[eid]["source_channel"] != "AUTHORIZED_INDEX_PROCEDURE" for eid in deadline_ids):
+            raise ValueError("上诉期限来源未绑定当前专项原件。")
         if (set(mapping["initial_evidence_ids"]) != {eid for row in mapped_sources for eid in row["allocated_ids"]} or
-                set(mapping["procedure_candidate_ids"]) != {eid for row in mapped_sources if row["source_kind"] == "PROCEDURE_SOURCE" for eid in row["candidate_ids"]}):
+                set(mapping["procedure_candidate_ids"]) != deadline_ids | {eid for row in mapped_sources if row["source_kind"] == "PROCEDURE_SOURCE" for eid in row["candidate_ids"]}):
             raise ValueError("D6 主张映射与来源分配不一致。")
     mapping_lookup = {row["check_id"]: row for row in mappings}
     for query in value["queries"]:
@@ -692,10 +756,18 @@ def verify_association_sources(plan, scope, index, authority):
         scoped_procedural = [row for row in ordinary if row["source_channel"] == "AUTHORIZED_INDEX_PROCEDURE"]
         if scoped_procedural:
             own_cases = identity["retrieval"].get("own_cases", {})
-            procedure_ids = {row["evidence_id"] for row in indexed_procedure_sources(index, scope, documents, authority, own_cases)}
+            indexed = indexed_procedure_sources(index, scope, documents, authority, own_cases)
+            procedure_ids = {row["evidence_id"] for row in indexed}
             kinds = {m["document_id"]: m["kind"] for m in authority["materials"]}
             if any(row["evidence_id"] not in procedure_ids or row["kind"] != kinds.get(row["document_id"]) for row in scoped_procedural):
                 raise ValueError("D6 缓存索引专项来源不在当前确认范围。")
+            if any(mapping.get("deadline_source_ids") for mapping in plan["dispatch_mapping"]):
+                released = {row["check_id"]: row for row in plan["checks"] if row["state"] == "VERIFIED"}
+                deadlines = deadline_candidates(plan, released, indexed, kinds, excluded_pages)
+                for mapping in plan["dispatch_mapping"]:
+                    expected = [item["evidence_id"] for item in deadlines.get(mapping["check_id"], [])[:QUERY_LIMIT]]
+                    if expected != mapping.get("deadline_source_ids", []):
+                        raise ValueError("上诉期限专项来源与当前上诉人或案号不符。")
     actual = {row["evidence_id"]: row for row in authority.get("procedure_sources", [])}
     for row in value["candidate_catalog"]:
         if row["source_channel"] == "PROCEDURE_AUTHORITY" and actual.get(row["evidence_id"]) != {key: item for key, item in row.items() if key != "source_channel"}:

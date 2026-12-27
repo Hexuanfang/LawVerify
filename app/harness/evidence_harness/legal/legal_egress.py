@@ -1,12 +1,12 @@
 from dataclasses import dataclass
-from unicodedata import normalize
 
 from evidence_harness.core.contracts import get_array, get_text, require
 from evidence_harness.core.service_contracts import fields
 
 
 def identity_text(value):
-    return "".join(normalize("NFKC", value).split())
+    from ..runtime.skill_runtime import invoke_skill
+    return invoke_skill("F3", "identity", value)
 
 
 @dataclass(frozen=True)

@@ -210,6 +210,89 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(result["source"]["locator"], "第十二条第二款")
         self.assertEqual(result["citation"]["status"], "VERIFIED_QUOTE")
 
+    def test_managed_cold_laws_overlap_and_same_law_keeps_order(self):
+        source = LegalMCP(get_key=local_token)
+        fixture = fixtures.ServiceTests()
+        fixture.setUp()
+        context = ReviewServices(fixture.authority, fixture.settings.catalog,
+                                 {"legal_egress": {"statutes": True, "guiding_cases": False, "external_case_numbers": []}},
+                                 source, CaseLegalResults())
+        barrier = Barrier(2, timeout=3)
+        calls = []
+
+        def lookup(scope, operation, args, *, timeout):
+            calls.append(args[:2])
+            if args[1] == "第一条":
+                barrier.wait()
+            return [{"provider": "yuandian", "status": "NOT_FOUND"}], []
+
+        fragment = "《甲条例》第一条、第二条。《乙条例》第一条。"
+        procedure = {"track": "litigation", "stage": "first_instance"}
+        with source.document_sources(), patch.object(source, "lookup", side_effect=lookup):
+            with schedule_references([(fragment, references_in(fragment))], context, monotonic,
+                                     monotonic() + 10, None, procedure) as checks:
+                result = checks[0]()
+        self.assertEqual(len(result["items"]), 3)
+        self.assertCountEqual(calls[:2], [("甲条例", "第一条"), ("乙条例", "第一条")])
+        self.assertEqual(calls[2], ("甲条例", "第二条"))
+
+    def test_f8_denies_revoked_egress_before_cache_or_dispatch(self):
+        from evidence_harness.runtime.skill_runtime import invoke_skill, skill_run
+        from evidence_harness.legal.legal_references import resolve_citation_source
+
+        source = LegalMCP(get_key=local_token)
+        cache = CaseLegalResults()
+        fixture = fixtures.ServiceTests()
+        fixture.setUp()
+        profile = {"legal_egress": {"statutes": True}}
+        granted = ReviewServices(fixture.authority, fixture.settings.catalog, profile, source, cache)
+        denied = ReviewServices(fixture.authority, fixture.settings.catalog, {}, source, cache)
+        args = ("合成条例", "第一条", None, None)
+        result = ([{"provider": "yuandian", "status": "LOCATED"}],
+                  [{"locator": "第一条", "version": "v1", "source_id": "fixture",
+                    "authority_verified": True, "text": "合成条文"}])
+
+        @skill_run
+        def check():
+            with patch.object(source, "lookup", return_value=result) as lookup:
+                for _ in range(2):
+                    self.assertEqual(invoke_skill("F8", "resolve", granted, "statute", args, 1), result)
+                self.assertEqual(lookup.call_count, 1)
+                for query in (args, ("合成条例", "第二条", None, None)):
+                    with self.assertRaisesRegex(HarnessError, "MCP_EGRESS_NOT_AUTHORIZED"):
+                        invoke_skill("F8", "resolve", denied, "statute", query, 1)
+                task = Future()
+                task.set_result(result)
+                with self.assertRaisesRegex(HarnessError, "MCP_EGRESS_NOT_AUTHORIZED"):
+                    resolve_citation_source(denied, "statute", args, task)
+                self.assertEqual(lookup.call_count, 1)
+
+        check()
+
+    def test_f8_requires_approved_issue_queries_and_annotated_case_version(self):
+        from evidence_harness.runtime.skill_runtime import invoke_skill
+        source = LegalMCP(get_key=local_token)
+        fixture = fixtures.ServiceTests()
+        fixture.setUp()
+        number = "(2022)样例2号"
+        annotation = {"court": "样例法院", "version": "v1"}
+        profile = {"legal_egress": {"issue_case_search": ["issue"]},
+                   "comparisons": {"issue": {"public_queries": {"supporting": "合成公开检索"}}},
+                   "case_annotations": {number: {"issues": {"issue": annotation}}}}
+        context = ReviewServices(fixture.authority, fixture.settings.catalog, profile, source, CaseLegalResults())
+        case = (number, "样例法院", "v1", "reasoning")
+        with patch.object(source, "lookup", return_value=([], [])) as lookup:
+            invoke_skill("F8", "resolve", context, "search_cases", ("合成公开检索",), 10, issue_id="issue")
+            invoke_skill("F8", "resolve", context, "case", case, 10, issue_id="issue")
+            for operation, args, issue in (("search_cases", ("未批准检索",), "issue"),
+                                           ("search_cases", ("合成公开检索",), "other"),
+                                           ("case", case, None),
+                                           ("case", case[:2] + ("v2", "reasoning"), "issue"),
+                                           ("case_from_pkulaw_candidate", case, "other")):
+                with self.assertRaisesRegex(HarnessError, "MCP_EGRESS_NOT_AUTHORIZED"):
+                    invoke_skill("F8", "resolve", context, operation, args, 10, issue_id=issue)
+            self.assertEqual(lookup.call_count, 2)
+
     def test_same_authorized_document_reuses_exact_located_statute_after_provider_failure(self):
         fixture = fixtures.ServiceTests()
         fixture.setUp()

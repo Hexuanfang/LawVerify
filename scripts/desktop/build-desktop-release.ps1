@@ -47,7 +47,7 @@ if ($EvidenceSource) {
     $resources = @('parsing/docling-cpu/LICENSE')
     & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'stage-python-runtime.py') `
         (Join-Path $app 'parsing/docling-cpu/runtime') (Join-Path $destination.FullName 'parsing/docling-cpu/runtime') `
-        --docling-source (Join-Path $app 'parsing/docling-cpu/docling')
+        --docling-source (Join-Path $app 'parsing/docling-cpu/docling') --precompile-parsing
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($Thin) {
         & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'stage-model-assets.py') $app (Join-Path $repo 'deploy/models') (Join-Path $destination.FullName 'desktop_backend/model-assets.json')

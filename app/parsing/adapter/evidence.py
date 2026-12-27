@@ -5,6 +5,7 @@ from pathlib import Path
 
 from docling_core.types.doc import (
     DoclingDocument,
+    GroupItem,
     SectionHeaderItem,
     TableItem,
     TextItem,
@@ -136,6 +137,27 @@ def _table_evidence(
                 yield evidence, Record(key, context, "table", tuple(bindings))
 
 
+def word_table_runs(doc, table):
+    """Docling 将带格式的单元格同时保存在行文本和子节点中。仅排除原文完全相同的副本。"""
+    for cell in table.data.table_cells:
+        ref = getattr(cell, "ref", None)
+        if not ref:
+            continue
+        pending = [ref.resolve(doc)]
+        runs = []
+        while pending:
+            node = pending.pop()
+            if isinstance(node, GroupItem):
+                pending.extend(child.resolve(doc) for child in reversed(node.children))
+            elif type(node) is TextItem and not node.children:
+                runs.append(node)
+            else:
+                break
+        else:
+            if "".join(run.text for run in runs) == cell.text:
+                yield from (run.self_ref for run in runs)
+
+
 def extract_evidence(
     doc: DoclingDocument,
     source: str,
@@ -145,6 +167,7 @@ def extract_evidence(
     structured: bool = False,
 ):
     headings = {}
+    table_runs = set()
     for item, _ in doc.iterate_items(traverse_pictures=True):
         if isinstance(item, TitleItem):
             headings = {0: (item.text, item.self_ref)}
@@ -156,10 +179,14 @@ def extract_evidence(
 
         context = "\n".join(heading for heading, _ in headings.values())
         if isinstance(item, TableItem):
+            if kind == ".docx":
+                table_runs.update(word_table_runs(doc, item))
             yield from _table_evidence(
                 doc, item, source, kind, context, page_lines, structured=structured
             )
         elif isinstance(item, TextItem):
+            if item.self_ref in table_runs:
+                continue
             position, pages = _position(doc, item, kind)
             record_key = "/".join(ref for _, ref in headings.values()) or "document"
             if kind in _VISUAL and item.meta is not None:

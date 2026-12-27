@@ -533,7 +533,15 @@ class LegalMCP:
                     except RequestError:
                         raise HarnessError("MCP_NOT_CONFIGURED") from None
                     try:
-                        return exchange(url, headers, payload, limit)
+                        if payload.get("method") != "tools/call":
+                            return exchange(url, headers, payload, limit)
+                        from evidence_harness.runtime.plugins import metered
+                        with metered("case_reference", headers["X-Ai-Request-Id"]):
+                            return exchange(url, headers, payload, limit)
+                    except ValueError as error:
+                        failure = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
+                        failure.before_send = getattr(error, "before_send", False)
+                        raise failure from error
                     except HarnessError as error:
                         if error.code in {"MCP_TIMEOUT", "MCP_UNAVAILABLE"}:
                             raise HarnessError("MCP_GATEWAY_STATUS_UNKNOWN") from None
@@ -555,6 +563,10 @@ class LegalMCP:
         self._case_locks = {}
         self._case_details = OrderedDict()
         self._statute_locks_guard = Lock()
+
+    @property
+    def has_document_sessions(self):
+        return self._document_connections is not None
 
     @contextmanager
     def document_sources(self, path=None, *, legacy_path=None, refresh=False):

@@ -11,10 +11,11 @@ use std::path::Path;
 use tauri::Manager;
 
 #[tauri::command]
-pub fn save_word(
+pub async fn save_word(
     app: tauri::AppHandle,
     file_name: String,
     buffer: Vec<u8>,
+    guard: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let file_name = file_name.trim();
     let stem = file_name
@@ -28,6 +29,13 @@ pub fn save_word(
 
     if !buffer.starts_with(b"PK\x03\x04") || buffer.len() > 100 * 1024 * 1024 {
         return Err("导出文件无效或超过 100 MB".into());
+    }
+
+    if let Some(guard) = guard {
+        let name = file_name.to_owned();
+        return tauri::async_runtime::spawn_blocking(move || {
+            docling::publish_checked_word(app, name, buffer, guard)
+        }).await.map_err(|_| "本机导出任务中断。")?;
     }
 
     let directory = app.path().download_dir().map_err(|error| error.to_string())?;

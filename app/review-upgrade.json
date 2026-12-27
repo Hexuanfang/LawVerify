@@ -1,0 +1,24 @@
+{
+  "desktop_backend/review.py": {
+    "prior": "84f85a9a57653c426084df7ee467ade510cdd22f35120e2653851c820a955d61",
+    "current": "bee29833f3fdbec09b6cfa86b128bad9280ab7e5dabdc3fee185cfe890fd1e12"
+  },
+  "harness/evidence_harness/skills/harness-independent-audit/scripts/claim_results.py": {
+    "prior": "3d056a2caff9595e7f20b0ab09352143611b9feb4c0408523006b6fde1b76ac7",
+    "previous": "3d056a2caff9595e7f20b0ab09352143611b9feb4c0408523006b6fde1b76ac7",
+    "current": "99e0687840c365c77e3f7afaf225ccec35f6f36e46de3e681c5fe161d6480988"
+  },
+  "document_review/desktop.py": {
+    "prior": "4ab4db8e12ba2fb9b6fcb949e2a8ccc5fa0cf7b25e5f95e6f37c8f92c66fff9d",
+    "current": "aa63aeab41ee2bfa77ee07db13bb85f566f2c6fa925de56b1765ed7eac25782b"
+  },
+  "document_review/incremental.py": {
+    "prior": "b3e77282c6b6f40c804a2e6be34a94256a288da9673a2d876950bdc7e4c9b54a",
+    "current": "5d7f1985f44ce8f326cddb7cf52ddd48599c907afa50680fe8af1ba8db43326f"
+  },
+  "document_review/run_local.py": {
+    "prior": "887727b152ce78df31025cd58ba2cbddc96bbd11489508fc32af3143a266117c",
+    "previous": "6e0abdab07e8f07db1c086883a88b0b428aea1324a8be475fb2016950e225bfa",
+    "current": "64f395768da95f7034299c5f70730a540eaa694e6158ff40f4f56b1f773cc67b"
+  }
+}

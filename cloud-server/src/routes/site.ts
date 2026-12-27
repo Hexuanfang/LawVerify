@@ -1,4 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express'
+import { dirname } from 'node:path'
 
 import { config } from '../config.js'
 import { cocreateApplicationSchema, submitCocreateApplication } from '../cocreate-service.js'
@@ -94,7 +95,9 @@ async function downloadRelease(request: Request, response: Response, next: NextF
   if (immutable && (request.params.sha256 !== sha256 || request.params.fileName !== asset.fileName)) {
     throw new AppError('安装包已更新，请从下载中心获取最新版本。', 404, 'RELEASE_NOT_FOUND')
   }
-  response.download(asset.filePath, asset.fileName, {
+  // Resolve the allowlisted installer within its own directory, even in an isolated build under .work.
+  response.download(asset.fileName, asset.fileName, {
+    root: dirname(asset.filePath),
     headers: {
       'Cache-Control': immutable
         ? 'public, max-age=31536000, immutable, no-transform'

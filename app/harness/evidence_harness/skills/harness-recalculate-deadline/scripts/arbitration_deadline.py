@@ -38,7 +38,8 @@ def calculate_period(authority, evidence, profile, key, anchor, entry):
     reference = source_reference(authority, evidence, rule["source"], ARBITRATION_RULES)
     if reference is None:
         return finding(key, anchor, "INDETERMINATE", "INSTITUTION_RULE_SOURCE_MISSING", references=[notice])
-    original = evidence[reference["evidence_id"]].text
+    isolated = authority.procedure_sources.get(reference["evidence_id"])
+    original = isolated.evidence.text if isolated else evidence[reference["evidence_id"]].text
     version = get_text(rule["version"], PROFILE_ERROR, 100)
     days = bounded_int(rule["days"], PROFILE_ERROR, 1, 365)
     clause = reference["quote"]

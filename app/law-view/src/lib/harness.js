@@ -1,3 +1,6 @@
+import { authorizationOnly } from './review.js';
+import {calculationLabels} from './sale-balance.js';
+
 // 只消费本地 document_review 回执，保留实际核验范围、证据原文与服务端限制。
 const stateLabel={COMPLETE:'已执行',REVIEW_REQUIRED:'需复核',INCOMPLETE:'未完成',INVALID_INPUT:'输入无效',INVALID:'无效',PARTIAL:'部分完成',NOT_REQUESTED:'未执行专项',NOT_CONFIGURED:'未配置',SOURCE_LINKED:'已定位',SUPPORTED:'支持',CONTRADICTED:'存在矛盾'};
 const label=value=>businessLabel(value,'未返回');
@@ -14,6 +17,11 @@ const businessLabels={...stateLabel,...executionLabels,
   VERIFIED:'已复核',UNRESOLVED:'待复核',UNAVAILABLE:'暂不可用',MISSING_EVIDENCE:'缺少证据',PENDING:'待核验',UNKNOWN:'待确认',NOT_SUPPORTED:'依据不足',BOUND:'已确认',NOT_APPLICABLE:'不适用',ALL_CHECKED_SUPPORTED:'系统核验支持',NO_VERIFIABLE_CONTENT:'无可核验事项',
   PLAINTIFF:'原告',DEFENDANT:'被告',APPLICANT:'申请人',RESPONDENT:'被申请人',APPELLANT:'上诉人',APPELLEE:'被上诉人',OTHER:'其他',
   DEPENDENCY_NOT_RESOLVED:'关联主张尚未核实。',REQUIRED_SOURCE_OR_DEPENDENCY_UNRESOLVED:'必要依据或关联主张尚未核实。',
+  NO_ANCHORED_FIRST_PASS_CANDIDATE:'首次拆解未生成可定位的主张。',
+  D5_CHECK_NOT_RELEASED:'独立复核尚未放行本项核验。',
+  INDEPENDENT_REVIEW_OR_DEPENDENCY_UNRESOLVED:'独立复核或必要依据仍待核实。',
+  MODEL_UNRESOLVED:'模型未完成该段拆解。',
+  UNCONFIRMED_MODEL_CANDIDATE_RETAINED_AS_ORIGINAL:'候选主张尚未确认，已保留原文。',
   RATE_LIMITED:'法源服务暂时受限，请稍后重试。',VERSION_CONFLICT:'案卷版本已变化，请重新打开已保存的最新版本。',
   amount:'金额',date:'日期',subject:'主体',counterparty:'相对方',identifier:'交易或合同编号',currency:'币种',matter:'事实事项',case_number:'案号',rate:'利率',
   SUPPORTS:'支持关系',CONTRADICTS:'存在矛盾',CONFLICTS_WITH:'存在矛盾',DEPENDS_ON:'事实或法律前提',QUALIFIES:'条件关系',DUPLICATE:'重复主张',SAME_EVENT:'同一事件',
@@ -72,7 +80,60 @@ export function fieldReviewCurrent(receipt,field){
     decision.runId===receipt.historyRunId&&decision.decisionId&&decision.reason?.trim());
 }
 
+// 仅当未执行主张的引文与唯一原文段落相符时，才合并带句末标点的拆解记录。
+function unresolvedRanges(receipt,items){
+  const ranges=new Map();
+  const fragments=new Map();
+  for(const item of items){
+    const id=item.fragmentId;
+    fragments.set(id,fragments.has(id)?null:item);
+  }
+  for(const claim of array(receipt?.claimReview?.checks)){
+    const [anchor]=array(claim.anchors);
+    if(claim.dispatch_state!=='NOT_EXECUTED'||claim.anchors?.length!==1||
+        anchor?.origin!=='WORKING_DOCUMENT'||!anchor.block_id||typeof anchor.quote!=='string'||!anchor.quote||
+        (claim.fragment_id&&claim.fragment_id!==anchor.block_id)||
+        !Number.isInteger(anchor.start)||anchor.start<0||anchor.end!==anchor.start+anchor.quote.length)continue;
+    const item=fragments.get(anchor.block_id);
+    const text=item?.text;
+    if(typeof text!=='string'||(text!==anchor.quote&&text.replace(/[。！？.!?]$/u,'')!==anchor.quote))continue;
+    const key=anchor.block_id;
+    ranges.set(key,ranges.has(key)?null:{claim,anchor,item,end:anchor.start+text.length});
+  }
+  return ranges;
+}
+
+// 原始回执、缺项和导出校验保持独立，分组仅用于显示。
+export function reviewDiagnosticGroups(receipt,items=[]){
+  const groups=new Map();
+  const ranges=unresolvedRanges(receipt,items);
+  for(const [index,row] of array(receipt?.claimReview?.diagnostics).entries()){
+    const [anchor]=array(row.anchor_refs);
+    const anchored=['DECOMPOSITION_UNRESOLVED','CLAIM_NOT_EXECUTED'].includes(row.kind) && row.anchor_refs?.length===1 &&
+      anchor?.origin==='WORKING_DOCUMENT' && anchor.block_id && Number.isInteger(anchor.start) &&
+      Number.isInteger(anchor.end) && anchor.start>=0 && anchor.end>anchor.start;
+    const range=anchored&&ranges.get(anchor.block_id);
+    const linked=range && anchor.start===range.anchor.start && (anchor.end===range.anchor.end||anchor.end===range.end) &&
+      (!row.check_id||row.check_id===range.claim.check_id) &&
+      (!anchor.quote||anchor.quote===(anchor.end===range.anchor.end?range.anchor.quote:range.item.text));
+    const key=linked?JSON.stringify(['unexecuted',range.claim.check_id]):
+      anchored&&row.kind==='DECOMPOSITION_UNRESOLVED'?JSON.stringify([anchor.block_id,anchor.start,anchor.end,row.check_id]):index;
+    if(!groups.has(key))groups.set(key,{row,anchor:anchored?anchor:null,reasons:new Set(),quotes:new Set(),
+      ...(linked?{claim:range.claim,item:range.item}:{})});
+    const group=groups.get(key);
+    if(row.reason)group.reasons.add(row.reason);
+    if(anchored&&anchor.quote)group.quotes.add(anchor.quote);
+  }
+  return [...groups.values()];
+}
+
+function unresolvedSpecialties(receipt){
+  return array(receipt?.caseReview?.professional_conflicts).length>0||array(receipt?.caseReview?.conflicts).length>0||
+    array(receipt?.specialtyConfiguration).some(item=>!['BOUND','NOT_REQUESTED'].includes(item.state));
+}
+
 export function claimSourcesReady(receipt){
+  if(unresolvedSpecialties(receipt))return false;
   const review=receipt?.claimReview;
   if(!review||!Array.isArray(review.checks)||!review.checks.every(claim=>claim.status==='SUPPORTED'))return false;
   const diagnostics=array(review.diagnostics);
@@ -92,7 +153,7 @@ export function claimReviewReady(record,documentId){
   const receipt=record.harnessReceipts?.[documentId],review=receipt?.claimReview;
   const ledger=record.documents?.find(doc=>doc.id===documentId)?.claimEdits;
   if(ledger&&(review?.binding?.edit_revision!==ledger.revision||review.binding?.edit_digest!==ledger.digest))return false;
-  if(!sourceCoverageReady(receipt))return false;
+  if(!sourceCoverageReady(receipt)||unresolvedSpecialties(receipt))return false;
   if(!review)return true;
   return review.schema_version===1&&claimSourcesReady(receipt)&&review.binding?.document_version===receipt.document?.sha256&&
     review.binding?.index_generation===receipt.scope?.index_generation&&Array.isArray(review.checks)&&
@@ -205,7 +266,17 @@ export function reviewReceiptMessage(receipt,{resuming=false}={}){
   const reused=array(receipt.reuse?.reused_fragment_ids).length;
   const rerun=receipt.reuse?.rerun_fragment_ids;
   const selection=receipt.reuse?.claimSelection;
-  const scopeMessage=selection?`指定 ${selection.requested_check_ids.length} 项主张，实际收到 ${array(selection.executed_fragment_ids).length} 个重核片段回执，${array(selection.pending_fragment_ids).length} 个未返回。`:'';
+  let scopeMessage='';
+  if(selection){
+    const supplements=array(selection.supplement_task_ids).length;
+    if(supplements)scopeMessage+=`关联 ${supplements} 项补证待办。`;
+    if(selection.full_scope_required){
+      scopeMessage+=`重核范围为全文 ${selection.required_fragment_ids.length} 个片段。`;
+    }else if(selection.requested_check_ids.length){
+      scopeMessage+=`指定 ${selection.requested_check_ids.length} 项主张。`;
+    }
+    scopeMessage+=`实际收到 ${array(selection.executed_fragment_ids).length} 个重核片段回执，${array(selection.pending_fragment_ids).length} 个未返回。`;
+  }
   const reuseMessage=scopeMessage+(reused?`已复用 ${reused} 项。`:resuming?'本轮未复用历史片段。':'')+
     (resuming&&Array.isArray(rerun)?`本轮${receipt.summary?.complete?'':'需'}重核 ${rerun.length} 项。`:'');
   const conflicts=array(receipt.case_review?.conflicts).length;
@@ -227,6 +298,39 @@ function identifyMaterial(record,reference){
   return named.length===1?named[0].id:null;
 }
 
+export function referencePage(ref){
+  const source=ref.verification?.source||ref;
+  const locator=source.locator||ref.locator||{};
+  const value=Number(locator.page||locator.page_start||locator.pages?.[0]||locator.location?.pages?.[0]||source.page);
+  return Number.isInteger(value)&&value>0?value:null;
+}
+
+// 余额片段初核只看到本段凭证。仅在完整回执确认同一原文、检查项和计算结果后，
+// 用全案复算解释本段的缺证提示，保留原始片段回执以便追溯。
+export function resolvedSaleCalculation(receipt,item){
+  const result=item?.harnessResult;
+  const probes=array(result?.evidence?.claims);
+  if(result?.conclusion?.status!=='REVIEW_REQUIRED'||probes.length!==1||
+    probes[0].verdict!=='INDETERMINATE'||
+    probes[0].assessment_complete!==true||probes[0].quote!==item.text)return null;
+  const checks=array(receipt?.claimReview?.checks).filter(row=>row.fragment_id===item.fragmentId);
+  if(checks.length!==1)return null;
+  const check=checks[0];
+  if(check.status!=='SUPPORTED'||check.element_type!=='E-CALC'||check.statement!==item.text||
+    array(check.source_results).some(source=>source.required&&source.status!=='SUPPORTED'))return null;
+  const calculations=array(receipt.caseReview?.calculations).filter(row=>['sale_balance','loan_balance','loan_interest'].includes(row.kind)&&
+    calculationLabels[row.kind]===probes[0].statement&&row.target_check_id===check.check_id);
+  if(calculations.length!==1)return null;
+  const calculation=calculations[0];
+  const {start,end,quote}=calculation.anchor||{};
+  if(calculation.status!=='SUPPORTED'||quote!==item.text||!calculation.reason||
+    !array(check.anchors).some(anchor=>anchor.start===start&&anchor.end===end&&anchor.quote===quote)||
+    !array(check.result_refs).some(ref=>ref.kind==='CASE_REVIEW'&&ref.result_id===calculation.calculation_id&&ref.fragment_id===item.fragmentId)||
+    !array(receipt.specialtyConfiguration).some(row=>row.kind===calculation.kind&&row.id===calculation.calculation_id&&row.checkId===check.check_id&&row.state==='BOUND')||
+    !array(calculation.references).length||!array(result.review?.checks).some(row=>row.check_id===check.check_id&&row.all_necessary_supported===true))return null;
+  return calculation;
+}
+
 function sourcesFor(result,record,candidates=[]){
   const refs=[],seen=new Set();
   function add(ref,kind,reason){
@@ -236,11 +340,11 @@ function sourcesFor(result,record,candidates=[]){
     const quote=source.quote||source.text||ref.quote||'';
     const title=ref.identity?.name||ref.identity?.public_case_label||source.title||source.path||source.document_id||ref.title||'未匹配材料';
     const material=identifyMaterial(record,source)||identifyMaterial(record,ref);
-    const page=Number(locator.page||locator.page_start||locator.pages?.[0]||location.pages?.[0]||source.page||1);
+    const page=referencePage(ref);
     const position=location.position||(typeof locator.location==='string'?locator.location:null)||locator.text||source.location||ref.identity?.provision||'回执出处';
     const key=JSON.stringify([kind,material||title,page,position,quote]);
     if(seen.has(key))return;seen.add(key);
-    refs.push({id:ref.citation_id||`${kind}-${refs.length+1}`,kind,material,title,page:Number.isFinite(page)&&page>0?page:1,position:String(position),quote:String(quote),reason:[reason||ref.reason,!quote&&ref.anchor?.quote?'文书所引内容：'+ref.anchor.quote:''].filter(Boolean).join(' · '),risk:ref.relation?ref.relation!=='SUPPORT':ref.status==='CANDIDATE_ONLY'||kind!=='evidence'&&ref.status!=='SOURCE_LINKED',source:ref});
+    refs.push({id:ref.citation_id||`${kind}-${refs.length+1}`,kind,material,title,page,position:String(position),quote:String(quote),reason:[reason||ref.reason,!quote&&ref.anchor?.quote?'文书所引内容：'+ref.anchor.quote:''].filter(Boolean).join(' · '),risk:ref.relation?ref.relation!=='SUPPORT':ref.status==='CANDIDATE_ONLY'||kind!=='evidence'&&ref.status!=='SOURCE_LINKED',source:ref});
   }
   for(const claim of array(result.evidence?.claims))for(const ref of array(claim.references))add(ref,'evidence',claim.reason);
   for(const check of array(result.review?.checks))for(const source of array(check.sources))for(const ref of array(source.references))add(ref,'evidence',source.reason||check.reason||source.verdict);
@@ -249,10 +353,14 @@ function sourcesFor(result,record,candidates=[]){
   return refs;
 }
 
-function coverageFor(item,caseReview){
+function coverageFor(item,caseReview,singleFragment=false){
   const result=item.harnessResult||{},coverage=result.review?.coverage||{},claims=array(result.evidence?.claims),explicit=array(result.legal_references?.items);
   const facts=coverage.facts?.status||result.evidence?.summary?.status||result.evidence?.run_status;
-  const conflicts=array(caseReview?.conflicts),calculations=array(caseReview?.calculations);
+  const conflicts=array(caseReview?.conflicts);
+  const ids=new Set(array(result.review?.checks).map(row=>row.check_id));
+  // 旧回执只有单段、单项计算时，可以沿用原有的文书级覆盖摘要。
+  const calculations=array(caseReview?.calculations).filter(row=>ids.has(row.target_check_id)||
+    singleFragment&&!row.target_check_id&&caseReview.calculations.length===1);
   const procedural=result.review?.first_instance||result.review?.appeal_comparison||result.review?.arbitration;
   return [
     ['事实与证据',label(facts),`${claims.length} 项事实核对`],
@@ -278,7 +386,8 @@ export function summarizeCoverage(items){
 export function restoreCoverage(record){
   if(!record.harnessCoverage?.length||!record.items.some(item=>item.harnessResult?.evidence?.summary?.status==='ALL_SUPPORTED'))return record;
   const items=record.items.map(item=>item.harnessResult?.evidence?.summary?.status==='ALL_SUPPORTED'
-    ?{...item,coverage:coverageFor(item,record.harnessReceipts?.[item.docId]?.caseReview)}:item);
+    ?{...item,coverage:coverageFor(item,record.harnessReceipts?.[item.docId]?.caseReview,
+      record.items.filter(row=>row.docId===item.docId).length===1)}:item);
   return {...record,items,harnessCoverage:summarizeCoverage(items)};
 }
 
@@ -286,7 +395,7 @@ function relatedCaseFindings(report,checkIds,fragmentId){
   const matches=ids=>array(ids).some(id=>checkIds.has(id));
   const events=array(report?.events).filter(row=>matches(row.check_ids));
   const eventIds=new Set(events.map(row=>row.event_id));
-  const conflicts=array(report?.conflicts).filter(row=>matches(row.check_ids)||eventIds.has(row.event_id)||
+  const conflicts=[...array(report?.conflicts),...array(report?.professional_conflicts)].filter(row=>matches(row.check_ids)||eventIds.has(row.event_id)||
     array(row.event_ids).some(id=>eventIds.has(id)));
   const calculations=array(report?.calculations).filter(row=>checkIds.has(row.target_check_id)||matches(row.check_ids));
   const issues=array(report?.issues).filter(row=>matches(row.check_ids));
@@ -329,8 +438,11 @@ export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inh
     const itemId=`${documentId}:${fragment}`;
     const previous=record.items.find(item=>item.id===itemId&&item.text===text);
     const reviewNumber=nextReviewNumber!=null?(previous?.reviewNumber||nextReviewNumber++):undefined;
-    const item={id:itemId,fragmentId:fragment,docId:documentId,title:claims[0]?.statement||`第 ${index+1} 项核验`,section:position?.heading||'文书核验项',text,originalText:previous?.originalText||text,status:incomplete?'missing':'review',refs:sourcesFor(result,record,array(receipt.initial_candidates?.[fragment])),reason:reasons.join('；')||(incomplete?'智能深度核验未完成，请确认缺口。':label(result.conclusion.status)),harnessResult:result,locator:position,...(reviewNumber?{reviewNumber}:{}),...(previous?.note?{note:previous.note}:{})};
+    const status=incomplete&&!authorizationOnly(result)?'missing':'review';
+    const item={id:itemId,fragmentId:fragment,docId:documentId,title:claims[0]?.statement||`第 ${index+1} 项核验`,section:position?.heading||'文书核验项',text,originalText:previous?.originalText||text,status,refs:sourcesFor(result,record,array(receipt.initial_candidates?.[fragment])),reason:reasons.join('；')||(incomplete?'智能深度核验未完成，请确认缺口。':label(result.conclusion.status)),harnessResult:result,locator:position,...(reviewNumber?{reviewNumber}:{}),...(previous?.note?{note:previous.note}:{})};
     const reuseReason=receipt.reuse?.reasons?.[fragment];
+    const resolved=resolvedSaleCalculation({claimReview,caseReview:receipt.case_review,specialtyConfiguration:receipt.specialty_configuration},item);
+    if(resolved)item.reason=resolved.reason;
     const refIdentity=ref=>[ref.id,ref.kind,ref.material,ref.title,ref.page,ref.position,ref.quote,ref.risk];
     const historical=previous?.harnessResult?.run_id&&previous.harnessResult.run_id===result.run_id&&
       receipt.reuse?.source_run_id===record.harnessReceipts?.[documentId]?.historyRunId;
@@ -340,7 +452,7 @@ export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inh
       unchangedCaseFindings(record.harnessReceipts?.[documentId]?.caseReview,receipt.case_review,result,fragment);
     if(closedReuse&&!resumed)item.reason='本轮关联依据或全案核验结果已变化，请重新确认。';
     const updated=resumed?{...previous,...item,status:previous.status,reason:previous.reason||item.reason}:item;
-    return {...updated,coverage:coverageFor(updated,receipt.case_review)};
+    return {...updated,coverage:coverageFor(updated,receipt.case_review,receipt.items.length===1)};
   });
   const allItems=record.items.filter(item=>item.docId!==documentId).concat(rows);
   const coverage=summarizeCoverage(allItems);

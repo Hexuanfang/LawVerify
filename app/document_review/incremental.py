@@ -382,7 +382,33 @@ def plan_reuse(work, authority, settings, profile, dependencies, anchors, previo
                     "rerun_fragment_ids": [key for key in entries if key not in reused], "reasons": reasons}
 
 
-def plan_resume(work, authority, settings, dependencies, connections, previous, *, incomplete_only=False):
+def completed_structured_references(result, ids, profile, authority, span, evidence):
+    """仅在输入完全一致的未完成项重试中复验已执行的批准检查，保留原判定和缺口。"""
+    review = result["review"]
+    checks = review["checks"]
+    if (not ids or [row["check_id"] for row in checks] != ids
+            or review["status"] not in {"COMPLETE", "REVIEW_REQUIRED"}
+            or profile["direction_review"]["snapshot"] != asdict(authority.snapshot)
+            or any(review.get(name) for name in PROCEDURAL)):
+        raise ValueError("UNVERIFIED_STRUCTURED_RESULT")
+    definitions = profile["direction_review"]["checks"]
+    refs = []
+    for check in checks:
+        key = check["check_id"]
+        definition = definitions[key]
+        expected = requested_check(asdict(authority.snapshot), key, definition)
+        if any(not req.evidence_id for req in expected.requirements):
+            raise ValueError("OPEN_SOURCE_DEPENDENCY")
+        verified = validate_check(authority, evidence, check, expected, definition["issue_id"], span)
+        if verified != check or any(not row["assessment_complete"] or row.get("error") or not row["references"]
+                                    for row in verified["sources"]):
+            raise ValueError("HISTORICAL_SOURCE_REVALIDATION_FAILED")
+        refs.extend(ref for row in verified["sources"] for ref in row["references"])
+    return refs
+
+
+def plan_resume(work, authority, settings, dependencies, connections, previous, *, incomplete_only=False,
+                profile=None, anchors=None):
     """同一执行输入的可信片段复用；开放事实不能跨索引或授权配置复用。"""
     entries = dependencies["fragments"]
     reasons = dict.fromkeys(entries, "PARTIAL_INPUT_CHANGED")
@@ -422,7 +448,7 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                 evidence = result["evidence"]
                 legal = result["legal_references"]
                 if (row["text"] != block["text"] or row["position"] != block["segments"][0]
-                        or result["fragment_id"] != key or entries[key]["check_ids"] or result.get("review") is not None
+                        or result["fragment_id"] != key
                         or result["conclusion"]["status"] not in {"ALL_CHECKED_SUPPORTED", "REVIEW_REQUIRED", "NO_VERIFIABLE_CONTENT"}
                         or evidence["run_status"] != "COMPLETE" or evidence["summary"]["incomplete"] != 0
                         or evidence.get("unprocessed_spans") or legal["status"] != "COMPLETE"
@@ -435,6 +461,11 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                         for item in legal["items"]):
                     continue
                 refs = []
+                if entries[key]["check_ids"] or result.get("review") is not None:
+                    if not (incomplete_only and profile and anchors and not legal["items"]):
+                        continue
+                    refs.extend(completed_structured_references(result, entries[key]["check_ids"], profile, authority,
+                                                                anchors[key], settings.catalog.initial))
                 for claim in evidence["claims"]:
                     exact_span(row["text"], claim, "INVALID_CLAIM_ANCHOR")
                     if claim["assessment_complete"] is not True:

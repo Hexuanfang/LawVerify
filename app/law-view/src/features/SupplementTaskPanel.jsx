@@ -8,7 +8,9 @@ import { nativeImportPickerAvailable, pickImportFiles } from '../lib/native.js';
 const materialAccept='.pdf,.doc,.docx,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff,.xlsx,.xls';
 
 export function SupplementTaskPanel({record,item,claim,task,onCancel,onCommit,onContinue,busy}){
-  const [requirement,setRequirement]=useState(task?.requirement||(claim?.status==='MISSING_EVIDENCE'?'补充能证明该主张的原始凭证':reviewDisplayMessage(claim?.reason||item.reason||'')));
+  const calculation=record.harnessReceipts?.[item.docId]?.caseReview?.calculations?.find(row=>
+    row.target_check_id&&row.target_check_id===claim?.check_id&&row.status==='INDETERMINATE');
+  const [requirement,setRequirement]=useState(task?.requirement||calculation?.reason||(claim?.status==='MISSING_EVIDENCE'?'补充能证明该主张的原始凭证':reviewDisplayMessage(claim?.reason||item.reason||'')));
   const [selected,setSelected]=useState([]),[files,setFiles]=useState([]),[saving,setSaving]=useState(false),[error,setError]=useState(''),[relinkClaimId,setRelinkClaimId]=useState('');
   const [picking,setPicking]=useState(false);
   const attached=task?.attachments||[];

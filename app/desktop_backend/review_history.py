@@ -306,6 +306,20 @@ class ReviewHistory:
     def require_export_approval(record, receipt, rows):
         """依据落盘的复核记录核对主张与缺项，防止以空意见列表通过导出。"""
         original = record["receipt"]
+        for key, source in (("caseReview", "case_review"), ("specialtyConfiguration", "specialty_configuration"),
+                            ("reuse", "reuse"), ("reviewPlan", "review_plan")):
+            expected = original.get(source)
+            if key == "specialtyConfiguration":
+                expected = expected or []
+            if key == "reuse" and not (expected or {}).get("claimSelection"):
+                expected = None
+            if key == "reviewPlan" and key not in receipt:
+                continue
+            if public_history_receipt(receipt.get(key, [] if key == "specialtyConfiguration" else None)) != expected:
+                raise RequestError("核验报告的专项结果或重核范围已变化，请重新核验后导出。")
+        if any(row.get("state") not in ("BOUND", "NOT_REQUESTED")
+               for row in original.get("specialty_configuration", [])):
+            raise RequestError("专项核验仍有待确认事项，请完成后再导出。")
         if record["status"] != "COMPLETE" or original["summary"]["complete"] is not True:
             raise RequestError("核验尚未完成，请完成核验后再导出。")
         audit = original.get("recheck")
@@ -344,6 +358,38 @@ class ReviewHistory:
                     or cached.get("runId") != record["run_id"] or cached.get("decision") != "NOT_APPLICABLE"
                     or cached.get("reason") != decision["reason"]):
                 raise RequestError("缺项复核记录已变化或尚未完成。")
+
+    def require_supplements_complete(self, snapshot, document_ids, revision):
+        from .claim_operations import supplement_checked
+
+        materials = {row["id"]: row for row in snapshot["materials"]}
+        records = {}
+        states = None
+        for task in snapshot.get("supplementTasks", []):
+            affected = document_ids.intersection(task["affectedDocuments"])
+            if not affected:
+                continue
+            attached = [materials[key] for key in task["attachments"]]
+            if not attached or any(row.get("evidenceScope") == "exclude" or row.get("status") not in ("ready", "error")
+                                   or not any(region.get("text", "").strip() for region in row.get("regions", []))
+                                   for row in attached):
+                raise RequestError("补证材料尚待取得、解析或纳入范围，请完成后再导出。")
+            for key in affected:
+                if not supplement_checked(snapshot, task, key):
+                    raise RequestError("补证材料尚待定向重核，请完成后再导出。")
+                checked = task["checked"][key]
+                run_id = checked["runId"]
+                if states is None:
+                    states = self.publication_states(snapshot["id"])
+                if run_id not in records:
+                    records[run_id] = self.read(snapshot["id"], run_id)
+                record = records[run_id]
+                selection = (record.get("reuse") or {}).get("claimSelection")
+                if (record["document_id"] != key or record["revision"] > revision
+                        or record["status"] != "COMPLETE" or not self.published(record, states)
+                        or not set(task["attachments"]).issubset(record["materials"])
+                        or (selection and selection.get("supplement_bindings", {}).get(task["id"]) != checked["binding"])):
+                    raise RequestError("补证重核回执与文书或材料不符，请重新核验后导出。")
 
     def publish_word(self, request, downloads):
         """将最后一次案卷和审阅核对与文件发布放在同一工作区锁内。"""
@@ -391,6 +437,7 @@ class ReviewHistory:
                     self.verify_review_files(file["hash"], snapshot["materials"], checked_files)
             if not snapshot["documents"] or required.keys() != reviews.keys():
                 raise RequestError("导出核验范围已变化，请重新确认。")
+            self.require_supplements_complete(snapshot, set(required.values()), revision)
             for run_id, doc_id in required.items():
                 history = self.read(case_id, run_id)
                 rows = self.decisions(case_id, run_id)

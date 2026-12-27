@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from document_review.association import get_json
+from document_review.association import get_json, put_json
 from document_review.coverage import validate_anchors
 from document_review.run_local import prepare, verify
 from document_review.incremental import fragment_dependencies, plan_resume
@@ -124,3 +124,21 @@ class ResumeTests(unittest.TestCase):
                                   dependency_output=work / "managed-repeat-dependencies.json")
         repeated = get_json(output)
         self.assertEqual(set(repeated["reuse"]["reused_fragment_ids"]), {"b1", "b2", "b5"})
+
+        # 本地重审必须全部复用。即使只有一处引文失效，也不能转成在线重核。
+        put_json(work.parent / "retry-incomplete.json", {"runId": completed["run_id"], "auditOnly": True})
+        with patch("document_review.run_local.search_server", side_effect=AssertionError("unexpected search")):
+            with self.assertRaisesRegex(ValueError, "已停止本地重审"):
+                verify(work, None, 5, work / "local-audit.json", bind_desktop_policy=True, previous=completed)
+            for row in completed["receipt"]["items"]:
+                if row["fragment_id"] in ("b3", "b4"):
+                    row["result"] = copy.deepcopy(results["b1"])
+                    row["result"]["fragment_id"] = row["fragment_id"]
+                    claim = row["result"]["evidence"]["claims"][0]
+                    claim.update(quote=row["text"], end=len(row["text"]))
+            completed["receipt_sha256"] = fingerprint(completed["receipt"])
+            _, output, _ = verify(work, None, 5, work / "local-audit.json", bind_desktop_policy=True, previous=completed)
+            local = get_json(output)
+            self.assertTrue(local["reuse"]["audit_only"])
+            self.assertEqual(local["reuse"]["rerun_fragment_ids"], [])
+            self.assertEqual(local["batches"], [])

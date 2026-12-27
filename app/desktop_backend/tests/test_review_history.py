@@ -31,6 +31,59 @@ class HistoryTests(unittest.TestCase):
     def save(self, revision, snapshot):
         return self.workspace.handle({"op": "saveDocumentProjection", "caseId": "case-1", "revision": revision, "snapshot": snapshot})
 
+    def test_export_rejects_unchecked_supplements_and_changed_specialty_projection(self):
+        from desktop_backend.claim_operations import pending_supplements, supplement_binding
+
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        material = self.case["materials"][0] | {"status": "ready", "parseRevision": 1, "regions": [{"text": "凭证"}]}
+        task = {"id": "task", "documentId": "doc-1", "affectedDocuments": ["doc-1"], "attachments": ["material-1"],
+                "requirement": "补齐凭证", "anchors": [], "history": [], "checked": {}}
+        case = self.case | {"materials": [material], "supplementTasks": [task]}
+        self.save(1, case)
+        receipt = self.receipt(2) | {"case_review": {"calculations": [{"id": "loan", "status": "SUPPORTED"}]},
+                                   "specialty_configuration": [{"id": "loan", "state": "BOUND"}]}
+        with self.workspace.lock():
+            sources = {"material-1": {"sha256": self.sha, "document_version": "1"}}
+            self.history.save("case-1", "doc-1", 2, "run-1", receipt, self.dependency(), sources)
+            self.history.save("case-1", "doc-1", 2, "run-other", receipt, self.dependency(), {})
+            self.history.save("case-1", "doc-1", 2, "run-partial",
+                              receipt | {"summary": {"complete": False}}, self.dependency(), sources)
+        projected = {"historyRunId": "run-1", "caseReview": receipt["case_review"],
+                     "specialtyConfiguration": receipt["specialty_configuration"]}
+        snapshot = case | {"harnessReceipts": {"doc-1": projected}}
+        self.save(2, snapshot)
+        request = {"name": "报告.docx", "file": "word-1.bin",
+                   "guard": {"caseId": "case-1", "revision": 3, "reviews": {"run-1": []}}}
+        (self.workspace.staging / request["file"]).write_bytes(b"PK\x03\x04fixture")
+        with self.assertRaisesRegex(RequestError, "补证材料尚待定向重核"):
+            self.history.publish_word(request, downloads)
+        task["checked"]["doc-1"] = {"binding": supplement_binding(snapshot, task)}
+        self.assertEqual(pending_supplements(snapshot, case["documents"][0], projected), [task])
+        for run_id, reason in (("missing", "历史不存在"), ("run-other", "补证重核回执"),
+                               ("run-partial", "补证重核回执")):
+            with self.subTest(run_id=run_id):
+                task["checked"]["doc-1"] = {"binding": supplement_binding(snapshot, task), "runId": run_id}
+                request["guard"]["revision"] = self.save(request["guard"]["revision"], snapshot)
+                with self.assertRaisesRegex(RequestError, reason):
+                    self.history.publish_word(request, downloads)
+                self.assertFalse(list(downloads.iterdir()))
+        task["checked"]["doc-1"] = {"binding": supplement_binding(snapshot, task), "runId": "run-1"}
+        snapshot["harnessReceipts"]["doc-1"] = projected | {"caseReview": {"calculations": []}}
+        request["guard"]["revision"] = self.save(request["guard"]["revision"], snapshot)
+        with self.assertRaisesRegex(RequestError, "专项结果"):
+            self.history.publish_word(request, downloads)
+        self.assertFalse(list(downloads.iterdir()))
+        snapshot["harnessReceipts"]["doc-1"] = projected
+        revision = request["guard"]["revision"]
+        self.history.save("case-1", "doc-1", revision, "run-2",
+                          self.receipt(revision) | {"case_review": receipt["case_review"],
+                                                    "specialty_configuration": receipt["specialty_configuration"]},
+                          self.dependency(), sources)
+        snapshot["harnessReceipts"]["doc-1"] = projected | {"historyRunId": "run-2"}
+        request["guard"].update(revision=self.save(revision, snapshot), reviews={"run-2": []})
+        self.assertTrue(Path(self.history.publish_word(request, downloads)).is_file())
+
     def test_export_blocks_stale_or_incomplete_guard_and_serializes_publication(self):
         from desktop_backend.review_history import publish
         downloads = self.root / "downloads"

@@ -327,6 +327,25 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(result["conclusion"]["status"], "INCOMPLETE")
                 self.assertEqual(result["evidence"]["issues"][0]["code"], "MODEL_TRANSFER_NOT_ALLOWED")
 
+    def test_isolated_arbitration_rule_is_available_only_as_procedure_source(self):
+        value = fixture("case.snapshot.example.json")
+        source = {"evidence_id": "rule", "document_id": "isolated", "document_version": "1",
+                  "path": "procedure/rule", "kind": "机构仲裁规则", "text": "合成规则",
+                  "locator": {"location": {"position": "第1页", "pages": [1]}}}
+        value["procedure_sources"] = [source]
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "snapshot.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            authority = load_authority(path, self.settings.catalog)
+            self.assertEqual(authority.procedure_sources["rule"].evidence.text, "合成规则")
+            self.assertNotIn("rule", self.settings.catalog.initial)
+            self.assertNotIn("isolated", authority.materials)
+            doc = next(iter(self.settings.catalog.by_path.values()))
+            source.update(document_id=doc.document_id, document_version=doc.document_version, path=doc.path)
+            path.write_text(json.dumps(value), encoding="utf-8")
+            with self.assertRaisesRegex(HarnessError, "CATALOG_SCOPE_MISMATCH"):
+                load_authority(path, self.settings.catalog)
+
     def test_startup_refuses_snapshot_material_version_mismatch(self):
         value = fixture("case.snapshot.example.json")
         value["materials"][0]["document_version"] = "stale"

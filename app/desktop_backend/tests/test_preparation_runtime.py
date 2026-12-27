@@ -155,6 +155,50 @@ sys.stdout.buffer.write(models["encoder"].encode([text]).tobytes())
                               timeout=2, cancelled=Event())
         self.assertNotIn("private-response-content", str(failure.exception))
 
+    def test_index_reports_missing_visual_cache_without_exposing_other_errors(self):
+        from desktop_backend.association_errors import VISUAL_CACHE_MISS
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        worker = """
+import os
+import sys
+from unittest.mock import patch
+sys.path.insert(0, os.getcwd())
+from document_review import desktop
+sys.argv = sys.argv[1:]
+with patch.object(desktop, "prepare_index", side_effect=ValueError(sys.argv.pop())):
+    desktop.run_command()
+"""
+        with patch("desktop_backend.runtime.ENTRY", worker):
+            for detail, expected in (
+                    ("没有可复用的解析结果，请授权整份材料进行在线解析。", VISUAL_CACHE_MISS),
+                    ("private-source-detail", "本机建库失败（ValueError），请核对运行环境或原件。")):
+                with self.subTest(detail=detail), self.assertRaises(RequestError) as failure:
+                    python_module(sys.executable, Path(__file__).resolve().parents[2], "document_review.desktop",
+                                  "index", folder, detail, timeout=10, cancelled=Event())
+                self.assertEqual(str(failure.exception), expected)
+
+    def test_finish_reports_unconfirmed_batch_without_exposing_details(self):
+        from desktop_backend.association_errors import UNCONFIRMED_REQUEST
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        worker = """
+import os
+import sys
+from unittest.mock import patch
+sys.path.insert(0, os.getcwd())
+from document_review import desktop
+from document_review.claim_batches import PriorBatchUnresolved
+sys.argv = sys.argv[1:]
+with patch.object(desktop, "finish", side_effect=PriorBatchUnresolved("MODEL_REQUEST_UNCONFIRMED")):
+    desktop.run_command()
+"""
+        with patch("desktop_backend.runtime.ENTRY", worker):
+            with self.assertRaises(RequestError) as failure:
+                python_module(sys.executable, Path(__file__).resolve().parents[2], "document_review.desktop", "finish", folder,
+                              timeout=10, cancelled=Event())
+        self.assertEqual(str(failure.exception), UNCONFIRMED_REQUEST)
+
     def test_inactive_association_is_recoverable(self):
         from desktop_backend.runtime import AssociationInterrupted
 

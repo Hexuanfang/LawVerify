@@ -42,6 +42,14 @@ class CoverageTests(unittest.TestCase):
         associate(self.work, self.document, SkippingMarker(), {"track": "litigation", "stage": "first_instance"}, models={})
         return get_json(self.work / "associated" / "coverage-inventory.json")
 
+    def test_only_standalone_filing_closing_metadata_is_structural(self):
+        from document_review.coverage import confirmed_skip
+        for text in ("此致：甲市人民法院", "具状人：乙", "2025年3月2日"):
+            self.assertTrue(confirmed_skip({"text": text, "kind": "metadata", "limitations": []}))
+            self.assertFalse(confirmed_skip({"text": text, "kind": "fact", "limitations": []}))
+        for text in ("2025年2月30日", "具状人：乙，仍欠货款60元", "此致：甲市人民法院，请求判令支付货款"):
+            self.assertFalse(confirmed_skip({"text": text, "kind": "metadata", "limitations": []}))
+
     def test_p0_b01_b02_b03_repeated_title_table_and_unreadable_parts(self):
         heading = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
                    '<w:r><w:t>诉请支付800元</w:t></w:r></w:p>')

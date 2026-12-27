@@ -12,7 +12,7 @@ from .decomposition_normalization import FACT_CONTEXT_REASON, anchor_key, amount
 from .statement_patterns import IDENTIFIER
 
 
-QUERY_RULE_VERSION = "claim-query-v1.3"
+QUERY_RULE_VERSION = "claim-query-v1.4"
 ALLOCATION_RULE_VERSION = "claim-allocation-v1.5"
 FRAGMENT_LIMIT = 4000
 INITIAL_LIMIT = 20
@@ -91,6 +91,15 @@ def related_context(plan, check, released):
         for relation in plan["relations"]:
             if relation["relation_type"] == "CALC_INPUT" and relation["target_check_id"] == check["check_id"] and relation["source_check_id"] in released:
                 related.append(("CALC_INPUT", released[relation["source_check_id"]]))
+        # 结果金额通常不会出现在合同里。只用同区同一陈述人唯一的借款编号检索原件，
+        # 作为候选线索，专项批准和复算仍须独立验证合同、流水及借款人。
+        if re.fullmatch(r"(?:借款本金余额|利息合计)\s*[:：]\s*\d{1,16}(?:\.\d{1,2})?\s*元", check["statement"]):
+            numbers = [row for row in released.values()
+                       if row["element_type"] == "E-FACT" and row["region_id"] == check["region_id"]
+                       and row["speaker"] == check["speaker"] and row["polarity"] == "AFFIRM"
+                       and row["modality"] == "ASSERTED" and row["statement"].startswith(("借款编号：", "借款编号:"))]
+            if len(numbers) == 1 and ("CALC_INPUT", numbers[0]) not in related:
+                related.append(("CALC_INPUT", numbers[0]))
     for group in plan["groups"]:
         if group["group_id"] not in check["group_ids"]:
             continue

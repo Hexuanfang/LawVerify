@@ -87,8 +87,9 @@ def fragment_inputs(verifier, authority, review, procedure, data, run, coordinat
         if has_unchecked_text(fragment, run.citation_spans, references):
             run.issue("UNPROCESSED_FRAGMENT", "split")
             run.unprocessed = [{"start": 0, "end": len(fragment), "quote": fragment}]
-    if structured is not None and structured.procedural:
+    if structured is not None and structured.private_numbers:
         references = [item for item in references if item.identity.get("case_number") not in structured.private_numbers]
+    if structured is not None and structured.procedural:
         run.private_documents |= structured.runner.private_documents
         evidence = [item for item in evidence if not run.private_evidence(item)]
         procedural_ids = {row["check_id"] for group in structured.procedural.values() for row in group["checks"]}

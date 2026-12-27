@@ -34,8 +34,16 @@ export function nextItem(items, from = -1, skipped = []) {
   return candidates.find(({index})=>index>from)?.index ?? candidates[0]?.index ?? -1;
 }
 
+// 模型未获授权时，单纯的拆解中断不构成缺证。存在其他缺口时保留补证入口。
+export function authorizationOnly(result) {
+  const evidence=result?.evidence,issues=evidence?.issues;
+  return result?.conclusion?.status==='INCOMPLETE' && !result.error &&
+    issues?.length===1 && issues[0].stage==='split' && issues[0].code==='MODEL_TRANSFER_NOT_ALLOWED' &&
+    !evidence.claims?.length && !result.legal_references?.issues?.length && !result.legal_references?.items?.length;
+}
+
 export function needsSupply(item) {
-  return !closed(item) && (item.status==='missing'||item.supplement?.pending||item.status==='waiting'&&!['impact','references','whole'].includes(item.step));
+  return !closed(item) && (item.status==='missing'&&!authorizationOnly(item.harnessResult)||item.supplement?.pending||item.status==='waiting'&&!['impact','references','whole'].includes(item.step));
 }
 
 export function priorityItem(items) {
@@ -75,7 +83,7 @@ export function canPass(item) {
   if(!item||closed(item)||item.status==='missing'||item.status==='waiting'||item.materialChange||item.materialChanges?.length||item.supplement?.pending)return false;
   if(item.id==='due'&&item.step!=='whole')return false;
   if(item.id==='loss'||item.id==='analogy')return false;
-  if(item.harnessResult?.conclusion?.status==='INVALID_INPUT')return false;
+  if(item.harnessResult?.conclusion?.status==='INVALID_INPUT'||authorizationOnly(item.harnessResult))return false;
   if(item.harnessResult?.conclusion?.status==='INCOMPLETE'&&!(item.supplement?.detail&&item.level==='充分支持'&&(item.refs||[]).every(ref=>referenceMark(item,ref)===verdicts[ref.kind]?.[0])))return false;
   return item.level!=='部分支持'&&item.level!=='不支持'&&(item.refs||[]).every(ref=>!referenceMark(item,ref)||referenceMark(item,ref)===verdicts[ref.kind]?.[0]);
 }
@@ -179,7 +187,7 @@ export function changeMaterial(record,id,page,text,originalFallback='') {
       const refs=record.demo?item.refs:[...item.refs.filter(row=>row.id!==ref.id),ref];
       return {...item,refs,status:'review',step:item.id==='due'?'receipt':'review',reason:'',supplement:{...item.supplement,detail:text,pending:false}};
     }
-    if(!item.refs?.some(ref=>ref.material===id&&Number(ref.page||1)===Number(page))&&!(item.supplement?.material===id&&Number(item.supplement.page||1)===Number(page)))return item;
+    if(!item.refs?.some(ref=>ref.material===id&&(ref.page==null||Number(ref.page)===Number(page)))&&!(item.supplement?.material===id&&Number(item.supplement.page||1)===Number(page)))return item;
     const existing=item.materialChanges||[item.materialChange].filter(Boolean);
     const pending=existing.filter(row=>row.material!==id||row.page!==page);
     if(text!==original)pending.push(change);

@@ -18,6 +18,7 @@ from .workspace import Workspace
 
 
 STORAGE_OPERATIONS = {"listWorkspaceCases", "loadWorkspaceCase", "saveDocumentProjection", "deleteWorkspaceCase",
+                      "getCaseBudget", "extendCaseBudget",
                       "storeWorkspaceBlob", "stageWorkspaceBlob", "loadClaimApprovalDraft", "saveClaimApprovalDraft"}
 REVIEW_OPERATIONS = {"reconcileEvidenceTaskCharge", "getEvidenceTaskAudit", "startEvidenceReview", "startEvidencePreparation", "getEvidencePreparation", "readEvidenceReview", "cancelEvidenceReview", "listEvidenceReviews",
                      "getEvidenceReview", "appendEvidenceReviewDecision", "getClaimDecompositionPage", "previewClaimEdit", "commitClaimEdit"}

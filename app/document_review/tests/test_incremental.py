@@ -128,6 +128,38 @@ with patch("document_review.run_local.publish_receipt", side_effect=commit):
         self.assertFalse(guard.unsent(["b1"]))
         self.assertFalse(guard.unsent(["b2"]))
 
+    def test_retry_full_specialty_keeps_original_proof_path(self):
+        from harness.evidence_harness.runtime import skill_runtime
+
+        class PartialModel(Model):
+            def call(self, stage, payload, timeout):
+                if stage == "assess_requirements" and any("ID-1" in row["quote"] for row in payload["claims"]):
+                    return {"assessments": []}
+                return super().call(stage, payload, timeout)
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        fixture = CaseFixture(root, [(f"S{i}", f"ID-{i}", str(100 + i), "银行回单") for i in range(3)])
+        path = fixture.work / "dependencies.json"
+        first, _ = fixture.run(model=PartialModel(), force_full=True, bind_desktop_policy=True, dependency_output=path)
+        self.assertFalse(first["summary"]["complete"])
+        first["initial_candidates"] = {block["id"]: block["citations"]["evidence"]
+                                       for block in fixture.connections["blocks"]}
+        prior = previous(first, path)
+        prior["status"] = "PARTIAL"
+        (root / "retry-incomplete.json").write_text(json.dumps({"runId": prior["run_id"], "caseNumber": ""}), "utf8")
+        invoke = skill_runtime.invoke_skill
+
+        def check_path(skill, action, *args, **kwargs):
+            self.assertNotEqual((skill, action), ("F6", "prove"))
+            return invoke(skill, action, *args, **kwargs)
+
+        with patch.object(skill_runtime, "invoke_skill", side_effect=check_path):
+            result, model = fixture.run("retry.json", previous=prior, bind_desktop_policy=True)
+        self.assertTrue(result["summary"]["complete"])
+        self.assertEqual(result["reuse"]["reused_fragment_ids"], ["b1", "b3"])
+        self.assertEqual(result["reuse"]["rerun_fragment_ids"], ["b2"])
+        self.assertEqual(model.calls, ["assess_requirements"])
+
     def test_durable_checkpoint_reuses_completed_batch_after_interruption(self):
         from document_review.review import publish_receipt
 

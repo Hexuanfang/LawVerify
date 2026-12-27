@@ -20,6 +20,53 @@ class TaskAuditTests(unittest.TestCase):
         self.enterContext(patch("desktop_backend.task_cost.account_identity", return_value="a" * 64))
         self.enterContext(patch("desktop_backend.task_cost.quote", return_value=2))
 
+    def test_budget_extension_is_bound_to_case_revision_account_and_spending(self):
+        from desktop_backend.workspace import Workspace
+
+        workspace = Workspace(self.path.parent / "workspace", self.path.parent)
+        case_id = "case-1"
+        snapshot = {"schemaVersion": 1, "id": case_id, "name": "合成案卷", "materials": [],
+                    "documents": [], "maxPoints": 2}
+        rev = workspace.handle({"op": "saveDocumentProjection", "caseId": case_id, "snapshot": snapshot})
+        path = workspace.root / "cases" / case_id / self.path.name
+        first = TaskAudit(path, "first", "candidate")
+        first.start("case", max_points=2, account="a" * 64)
+        change = {"op": "extendCaseBudget", "caseId": case_id, "revision": rev, "extensionId": str(uuid4()),
+                  "previousCap": 2, "newCap": 4, "committedPoints": 2, "reason": "补证重核"}
+        with bind(first.flow()), paid_request("evidence_summary", str(uuid4())):
+            with self.assertRaises(RequestError):
+                workspace.handle(change)
+        with self.assertRaises(RequestError):
+            workspace.handle(change)
+        first.finish("completed")
+        for incorrect in ({"revision": 0}, {"previousCap": 1}, {"newCap": 2}, {"committedPoints": 0}):
+            with self.assertRaises(RequestError):
+                workspace.handle({**change, **incorrect})
+        with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
+            with self.assertRaises(RequestError):
+                workspace.handle(change)
+        result = workspace.handle(change)
+        self.assertEqual(result["maxPoints"], 4)
+        self.assertEqual(len(result["extensions"]), 1)
+        self.assertEqual(workspace.handle(change), result)
+        self.assertEqual(workspace.latest(case_id)["snapshot"], snapshot)
+        with self.assertRaises(RequestError):
+            workspace.handle({**change, "newCap": 6})
+        with self.assertRaises(RequestError):
+            workspace.handle({"op": "saveDocumentProjection", "caseId": case_id, "revision": rev,
+                              "snapshot": {**snapshot, "maxPoints": 4}})
+        second = TaskAudit(path, "second", "candidate")
+        second.start("case", max_points=2, account="a" * 64)
+        with bind(second.flow()):
+            with paid_request("evidence_summary", str(uuid4())):
+                pass
+            with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
+                with paid_request("evidence_summary", str(uuid4())):
+                    self.fail("exceeded budget")
+        second.finish("completed")
+        self.assertEqual(second.replay()["budget"]["committedPoints"], 4)
+        self.assertEqual(second.replay()["budget"]["extensions"], result["extensions"])
+
     def test_worker_rechecks_revision_after_quote_before_marking_dispatch(self):
         from desktop_backend.workspace import Workspace
 

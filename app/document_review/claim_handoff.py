@@ -166,7 +166,9 @@ def merge_claim_evidence(plan, blocks, catalog, initial, index, scope, documents
                 selected.append(eid)
 
     for block in blocks:
-        old = block["initial_evidence_ids"]
+        # 受限专项原件从普通召回中剔除，不能当作普通候选预算溢出。
+        old = [eid for eid in block["initial_evidence_ids"]
+               if eid not in raw or ordinary_allowed(raw[eid], banned, excluded_pages)]
         claim_ids = by_fragment.get(block["id"], [])
         ids = list(dict.fromkeys([*claim_ids, *old]))
         selected = []
@@ -178,7 +180,7 @@ def merge_claim_evidence(plan, blocks, catalog, initial, index, scope, documents
         if ordinary_base_limit is not None:
             select(ids, selected)
         block["initial_evidence_ids"] = selected
-        block["initial_evidence_omitted"] = len(set(ids) - set(selected))
+        block["initial_evidence_omitted"] = block.get("initial_evidence_omitted", 0) + len(set(ids) - set(selected))
         old_citations = block["citations"]["evidence"]
         existing = {row["evidence_id"] for row in old_citations}
         old_citations.extend(raw[eid] for eid in selected if eid not in existing)

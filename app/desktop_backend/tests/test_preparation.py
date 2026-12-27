@@ -113,6 +113,26 @@ class RecipeLocationTests(unittest.TestCase):
                 self.assertNotEqual(original, recipes(only_word))
                 self.assertNotEqual(visual, recipes(mixed))
 
+    def test_word_projection_upgrade_keeps_prior_visual_recipe_only(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            adapter = root / "parsing" / "adapter"
+            adapter.mkdir(parents=True)
+            (adapter / "document_ocr.pyc").write_bytes(b"ocr")
+            desktop = root / "document_review" / "desktop.pyc"
+            desktop.parent.mkdir()
+            self.addCleanup(preparation.recipe.cache_clear)
+            with patch("desktop_backend.preparation.ROOT", root):
+                preparation.recipe.cache_clear()
+                previous = preparation.recipe("raw")
+                desktop.write_bytes(b"new-word-projection")
+                preparation.recipe.cache_clear()
+                self.assertNotEqual(preparation.recipe("raw"), previous)
+                self.assertEqual(preparation.recipe("visual_raw"), previous)
+                (adapter / "document_ocr.pyc").write_bytes(b"new-ocr")
+                preparation.recipe.cache_clear()
+                self.assertNotEqual(preparation.recipe("visual_raw"), previous)
+
 
 class PreparationTests(unittest.TestCase):
     def setUp(self):

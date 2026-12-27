@@ -1,6 +1,7 @@
 """D7 逐主张核验回执，只引用当前任务的真实、可回查结果。"""
 
 from collections import defaultdict
+from decimal import Decimal
 import re
 import sqlite3
 
@@ -164,6 +165,69 @@ def aggregate_status(states):
     return "SUPPORTED" if states == {"SUPPORTED"} else "NEEDS_REVIEW"
 
 
+def link_loan_request(rows, case, matched, actual, materials, blocked):
+    """诉请金额只对照同一笔已核实的本金余额，保留模型对流水的原始意见。"""
+    balances = [calc for calc in case.get("calculations", []) if calc.get("kind") == "loan_balance"]
+    if len(balances) != 1:
+        return
+    calc = balances[0]
+    target = next((r for r in rows if r["check_id"] == calc.get("target_check_id")), None)
+    if not target or target["status"] != "SUPPORTED" or calc.get("status") != "SUPPORTED":
+        return
+    borrower = calc.get("inputs", {}).get("borrower")
+    amount = calc.get("calculated")
+    if (not borrower or not isinstance(amount, str) or not re.fullmatch(r"[0-9]{1,16}\.\d{2}", amount)
+            or calc.get("currency") != "CNY" or calc.get("asserted") != amount or calc.get("difference") != "0.00"):
+        return
+    defendants = [r for r in rows if r["element_type"] == "E-SUBJ" and r["statement"].startswith(("被告：", "被告:"))]
+    if (len(defendants) != 1 or defendants[0]["status"] != "SUPPORTED"
+            or defendants[0]["statement"][3:].strip() != borrower):
+        return
+    references = calc.get("references", [])
+    if not references or not valid_refs(references, actual, {}) or any(ref.get("relation") != "SUPPORT" for ref in references):
+        return
+    ledgers = [ref["evidence_id"] for ref in references
+               if materials.get(ref["document_id"], {}).get("kind") == "放款及还款流水"]
+    if len(ledgers) != 1:
+        return
+    for row in rows:
+        if (row["element_type"] != "E-CLAIM" or row["modality"] != "REQUEST" or row["polarity"] != "AFFIRM"
+                or row["speaker"] != target["speaker"] or row["status"] != "NEEDS_REVIEW"
+                or row["check_id"] in blocked or row["dispatch_state"] != "APPROVED_EXECUTED"
+                or len(row["anchors"]) != 1 or row["anchors"][0]["quote"] != row["statement"]):
+            continue
+        request = re.fullmatch(r"请求判令被告" + re.escape(borrower) + r"偿还借款本金([0-9]{1,16}(?:\.\d{1,2})?)元", row["statement"])
+        if not request or Decimal(request[1]) != Decimal(amount):
+            continue
+        sources = matched[row["check_id"]][1].get("sources", [])
+        if len(sources) != 1 or sources[0].get("verdict") != "PARTIAL" or not sources[0].get("assessment_complete"):
+            continue
+        refs = sources[0].get("references", [])
+        if valid_refs(refs, actual, {}) != ledgers:
+            continue
+        # 模型可将原始放款、还本金额标为背景。只接受复算实际引用的流水
+        # 内的两项精确金额，并要求有同一借款人的支持引文且无反证。
+        context = [ref for ref in refs if ref["relation"] == "CONTEXT"]
+        if any(ref["relation"] not in ("SUPPORT", "CONTEXT") for ref in refs):
+            continue
+        if context:
+            inputs = calc["inputs"]
+            ledger = next(ref for ref in references if ref["evidence_id"] == ledgers[0])
+            if (not any(ref["relation"] == "SUPPORT" and ref["quote"] == borrower for ref in refs)
+                    or sorted(ref["quote"] for ref in context) != sorted([inputs.get("principal", ""), inputs.get("paid", "")])
+                    or any(not ledger["start"] <= ref["start"] < ref["end"] <= ledger["end"] for ref in context)):
+                continue
+        elif not refs:
+            continue
+        evidence = [s for s in row["source_results"] if s["source_kind"] == "CASE_EVIDENCE"]
+        if len(evidence) != 1 or evidence[0]["reference_ids"] != ledgers or evidence[0]["status"] != "MISSING_EVIDENCE":
+            continue
+        evidence[0].update(status="SUPPORTED", reason="诉请本金与同一借款人的已核实本金余额一致，流水版本相同。")
+        row["result_refs"].append({"kind": "CASE_REVIEW", "fragment_id": target["fragment_id"],
+                                   "result_id": calc["calculation_id"]})
+        row.update(status="SUPPORTED", reason=None)
+
+
 def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sources=None):
     from .case_sources import current_sources, receipt_references
 
@@ -276,13 +340,20 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 state, reason = "SUPPORTED", None
             elif match and match[0][0] == "REVIEW_CHECK" and kind == "CASE_EVIDENCE":
                 sources = [entry for entry in match[1].get("sources", []) if ".procedure." not in entry.get("requirement_id", "")]
-                state, refs, reason = source_status(sources, actual)
+                # 回证仅对当前期限专项的明确绑定项生效，不能用于其他普通证据检查。
+                deadline_ids = set(mapping.get("deadline_source_ids", []))
+                approved = actual | {eid: procedure_index[eid] for eid in deadline_ids if eid in procedure_index}
+                state, refs, reason = source_status(sources, approved)
                 if check["element_type"] == "E-CALC":
                     calculations = [r for r in receipt.get("case_review", {}).get("calculations", []) if r.get("target_check_id") == match[0][2]]
                     if len(calculations) == 1 and isinstance(calculations[0].get("calculation_id"), str):
                         calculation = calculations[0]
                         row["result_refs"].append({"kind": "CASE_REVIEW", "fragment_id": fid, "result_id": calculation["calculation_id"]})
-                        if valid_refs(calculation.get("references", []), actual, {}) is None:
+                        if calculation.get("kind") == "appeal_deadline":
+                            for check_id in calculation.get("check_ids", []):
+                                deadline_ids.update(mappings.get(check_id, {}).get("deadline_source_ids", []))
+                            approved = actual | {eid: procedure_index[eid] for eid in deadline_ids if eid in procedure_index}
+                        if valid_refs(calculation.get("references", []), approved, {}) is None:
                             state, reason = "NEEDS_REVIEW", "REFERENCE_REVALIDATION_FAILED"
                         elif not calculation.get("references") and calculation.get("status") == "SUPPORTED":
                             state, reason = "NEEDS_REVIEW", "CALCULATION_REFERENCE_MISSING"
@@ -365,6 +436,7 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
     for denial, payment in payment_period_conflicts(rows, blocks):
         for row in (denial, payment):
             row.update(status="CONTRADICTED", reason="PAYMENT_PERIOD_CONFLICT")
+    link_loan_request(rows, case, matched, actual, scoped_materials, conflict_ids | blocked_events | invalid_checks)
     by_id = {row["check_id"]: row for row in rows}
     relations = []
     dependencies = [relation for relation in plan["relations"] if relation["relation_type"] in {"CALC_INPUT", "REQUIRES"}]

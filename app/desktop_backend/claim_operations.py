@@ -103,12 +103,17 @@ def supplement_binding(snapshot, task):
             for key in sorted(task.get('attachments') or []) if key in materials]
 
 
+def supplement_checked(snapshot, task, document_id):
+    checked = (task.get("checked") or {}).get(document_id, {})
+    return is_id(checked.get("runId")) and checked.get("binding") == supplement_binding(snapshot, task)
+
+
 def pending_supplements(snapshot, document, receipt):
     if not receipt.get('historyRunId'):
         return []
     return [task for task in snapshot.get('supplementTasks', []) if task.get('attachments')
             and document['id'] in task.get('affectedDocuments', [])
-            and (task.get('checked') or {}).get(document['id'], {}).get('binding') != supplement_binding(snapshot, task)]
+            and not supplement_checked(snapshot, task, document['id'])]
 
 
 def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_ids, max_fragments, manifest, *, allow_expansion=False, base=None, history=None):
@@ -439,7 +444,17 @@ def edit(workspace, request):
         context["claimConfirmationPending"] = True
         context["claimApproval"] = {key: value for key, value in (prior_approval or {}).items() if key not in details["affectedCheckIds"]}
         context["checks"] = {key: value for key, value in context.get("checks", {}).items() if key not in details["affectedCheckIds"]}
-        context["specialties"] = {key: value for key, value in context.get("specialties", {}).items() if value.get("checkId") not in details["affectedCheckIds"]}
+        context["specialties"] = {
+            key: value for key, value in context.get("specialties", {}).items()
+            if value.get("checkId") not in details["affectedCheckIds"]
+            and not any(check in details["affectedCheckIds"] for check in value.get("requiredCheckIds") or [])
+        }
+        # 规则主张变更时，同一争点的涵摄及类案授权不能沿用。
+        for key, value in list(context["specialties"].items()):
+            params = value.get("parameters") or value.get("comparison")
+            rule = params.get("ruleSpecialtyId") if isinstance(params, dict) else None
+            if isinstance(rule, str) and rule and rule not in context["specialties"]:
+                del context["specialties"][key]
         if doc.get("reviewContext") is not None:
             doc["reviewContext"] = context
         receipt = snapshot.get("harnessReceipts", {}).get(doc["id"], {})

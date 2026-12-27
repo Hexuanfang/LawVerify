@@ -7,7 +7,7 @@ from .decomposition import fingerprint, utf16_size
 from .decomposition_claims import (AMOUNT, CASE, CONDITION, CROSS, DATE, ERR, EVIDENCE, FOCUS, LAW, LEGAL,
                                     NEGATIVE, PROC, PURPOSE, RATE, REPORTER, SUBJECT, TERM, ADJUDICATOR_ROLE, IMPLICIT_AWARD,
                                     INDEPENDENT_SWITCH, RULE_VERSION, TEMPORAL_LEAD, AGREEMENT_TEMPORAL_LEAD, anchor, attribution_only, candidate, clauses,
-                                    derived_calculation, protected_quotes, recorded_fact, reported_actor, response_target_heading, select_elements, table_columns, text_ranges)
+                                    CALCULATION_TARGET, calculation_fact, derived_calculation, protected_quotes, recorded_fact, reported_actor, response_target_heading, select_elements, table_columns, text_ranges)
 from .decomposition_normalization import anchor_key, fields_for, occurrence_key, semantic_key, stable_id
 from .statement_patterns import IDENTIFIER
 
@@ -36,6 +36,20 @@ def mechanical_inventory(blocks, regions, *, verify_payments=False):
         region = regions[block["region_id"]]
         allowed = region["allowed_elements"]
         text = block["text"]
+        # 独立回切完整字段，不能把带限定、转述或否定的句子当作字段记录。
+        appeal_field = (region.get("subtype") == "appeal" and block["kind"] == "general"
+                        and text.startswith(("原审案号", "一审案号", "裁判类型", "送达日期", "上诉期限")))
+        if ((block["kind"] == "fact" or appeal_field) and region["confidence"] == "HIGH"
+                and len(block["dispositions"]) == 1 and block["dispositions"][0]["disposition"] == "SUBSTANTIVE"):
+            if calculation_fact(text):
+                element = "E-FACT"
+            elif CALCULATION_TARGET.fullmatch(text):
+                element = "E-CALC"
+            else:
+                element = None
+            if element in allowed and select_elements(text, block, region) == [element]:
+                rows.append(candidate(element, region, [anchor(block, 0, len(text))], method="INDEPENDENT_RULE"))
+                continue
         if verify_payments and block["kind"] == "fact" and "E-FACT" in allowed:
             from harness.evidence_harness.core.payment_records import payment_record
 

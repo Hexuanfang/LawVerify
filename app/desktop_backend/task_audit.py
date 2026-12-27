@@ -48,6 +48,10 @@ class TaskAudit:
         db.execute("CREATE INDEX IF NOT EXISTS attempt_requests ON attempts(request_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS budget(
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), cap INTEGER NOT NULL, account_sha256 TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS budget_extensions(
+            extension_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, account_sha256 TEXT NOT NULL,
+            previous_cap INTEGER NOT NULL, new_cap INTEGER NOT NULL UNIQUE, committed INTEGER NOT NULL,
+            reason TEXT NOT NULL, at_ns INTEGER NOT NULL, CHECK(new_cap > previous_cap))""")
         db.execute("CREATE INDEX IF NOT EXISTS event_tasks ON events(run_id,task_id,sequence)")
 
     def start(self, identity, *, max_points=None, account=None):

@@ -103,18 +103,20 @@ function conclusion(item) {
     const mark=referenceMark(item,ref);
     const role=candidate?'检索候选':ref.source?.relation==='SUPPORT'?'支持依据':'引用材料';
     const decision=mark||(candidate?'未单独标记':ref.source?.relation==='SUPPORT'?'系统支持':'待核对');
-    parts.push(`${role} · ${ref.title||'引用材料'} · ${ref.position||''} · 第 ${ref.page||1} 页 · ${decision}`);
+    const page=ref.page?`第 ${ref.page} 页`:'页码未提供';
+    parts.push(`${role} · ${ref.title||'引用材料'} · ${ref.position||''} · ${page} · ${decision}`);
   }
   if(item.note)parts.push('核验备注 '+item.note);
   if(item.harnessResult)parts.push('系统初核 '+businessLabel(item.harnessResult.conclusion?.status));
   return parts.join('；');
 }
 
-export async function exportReviewedWord(entry,items,format,coverage=[]) {
+export async function exportReviewedWord(entry,items,format,coverage=[],specialties=[]) {
   const file=await loadFile(entry,true);
   return withWord(file,async (editor,host)=>{
     const api=editor.activeEditor.doc;
     const report=paragraph('文书核验报告',true)+items.map(item=>paragraph(`${item.title} · ${conclusion(item)}`)).join('')+
+      specialties.map(line=>paragraph(line)).join('')+
       paragraph('核验范围与限制')+coverage.map(row=>paragraph(row.join(' · '))).join('');
     if(format==='annotated'){
       for(const item of items){
@@ -122,7 +124,7 @@ export async function exportReviewedWord(entry,items,format,coverage=[]) {
         if(!targets.length||targets.length>1&&!tableRowFor(host,targets,item.locator?.row))throw new Error('未找到唯一批注目标，请先复核该段正文：'+item.title);
         const target=targets.at(-1);
         let result;
-        const scope=item===items[0]?'；核验范围与限制 '+coverage.map(row=>row.join(' · ')).join('；'):'';
+        const scope=item===items[0]?'；'+[...specialties,'核验范围与限制 '+coverage.map(row=>row.join(' · ')).join('；')].join('；'):'';
         try{result=await api.comments.create({target,text:conclusion(item)+scope,author:user.name,authorEmail:user.email});}
         catch(error){throw new Error('无法写入「'+item.title+'」批注，'+error.message);}
         if(result.success===false)throw new Error('无法写入核验批注。');

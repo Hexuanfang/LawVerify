@@ -1,6 +1,7 @@
 """完整文书结构清单与逐项执行覆盖。"""
 
 import re
+from datetime import date
 from collections import Counter
 from unicodedata import category
 
@@ -26,6 +27,17 @@ def confirmed_skip(block):
         return False
     if text in BOILERPLATE or TOPIC_HEADING.fullmatch(text):
         return True
+    # 仅识别单独成段的文书落款。含法律事实、期限或附加说明的段落继续核验。
+    if block["kind"] == "metadata":
+        if re.fullmatch(r"此致\s*[:：]\s*[\u4e00-\u9fff]{1,30}人民法院|具状人\s*[:：]\s*[\u4e00-\u9fff]{1,30}", text):
+            return True
+        written = re.fullmatch(r"(\d{4})年(\d{1,2})月(\d{1,2})日", text)
+        if written:
+            try:
+                date(*map(int, written.groups()))
+            except ValueError:
+                return False
+            return True
     if block["kind"] == "heading":
         return bool(TITLE.fullmatch(text) or FIXED_TITLES.fullmatch(text) or SECTION.fullmatch(text))
     if block["kind"] == "table_header":

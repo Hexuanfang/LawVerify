@@ -1,9 +1,9 @@
-name: Package Mac desktop 0.4.1
+name: Package Mac desktop 0.4.2
 
 on:
   push:
     branches:
-      - 'build/mac-desktop-0.4.1-harness-w681'
+      - 'build/mac-desktop-0.4.2-*'
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check source snapshot
+        run: |
+          if test -f desktop-source.sha256; then
+            shasum -a 256 -c desktop-source.sha256
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -65,7 +70,7 @@ jobs:
           "$bundle/parsing/docling-cpu/runtime/bin/python3" -I -B -c 'import sys,unittest; from pathlib import Path; bundle=Path(sys.argv[1]); sys.path[:0]=[str(bundle),str(bundle/"parsing/docling-cpu")]; unittest.main(module=None,argv=["unittest","discover","-s","app/parsing/tests","-q"])' "$bundle"
       - uses: actions/upload-artifact@v4
         with:
-          name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
+          name: LawVerify-Mac-0.4.2-${{ matrix.arch }}
           path: |
             .work/app/macos-release/out/*.dmg
             .work/app/macos-release/out/*.sha256

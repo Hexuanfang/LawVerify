@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from document_review.association import get_json
+from document_review.association import get_json, indexed_evidence, source_catalog
 from document_review.context_candidates import case_details, material_metadata, fact_candidates, specialty_candidates
 from document_review.upstream import profile_for
 from test_case_rules import RuleFixture
@@ -13,6 +13,12 @@ class DynamicSpecialtyTests(unittest.TestCase):
     def compile_calculations(self, fixture, lines, sources, assignments, *, case, stage, template, inputs, configurations):
         folder = fixture.work / "associated"
         plan, catalog = get_json(folder / "review-plan.json"), get_json(folder / "case.catalog.json")
+        # 模拟桌面已选来源。小样本检索未必将全部原件放入首轮候选。
+        index = fixture.work / "index.sqlite"
+        scope, documents = source_catalog(index)
+        missing = set(fixture.evidence_ids.values()) - {row["evidence_id"] for row in catalog["initial_evidence"]}
+        recovered = indexed_evidence(index, scope, documents, missing, len(missing))
+        catalog["initial_evidence"].extend(recovered.values())
         indexed = {row["statement"]: row for row in plan["candidates"]}
         ids = [indexed[line]["candidate_id"] for line in lines]
         materials = {key: {"kind": value[0], "matter": "S1"} for key, value in sources.items()}

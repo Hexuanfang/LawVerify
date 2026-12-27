@@ -7,7 +7,7 @@ from evidence_harness.core.review_contracts import (
 from evidence_harness.core.contracts import (
     MAX_EVIDENCE, Document, Evidence, HarnessError, get_array, get_object, get_text, read_json, read_locator, require,
 )
-from evidence_harness.core.material_kinds import PARTY_STATEMENT_KINDS
+from evidence_harness.core.material_kinds import PROCEDURE_SOURCE_KINDS
 
 
 SNAPSHOT_FIELDS = ("case_id", "snapshot_id", "document_version", "parse_version", "rule_version")
@@ -110,7 +110,9 @@ def load_authority(path, catalog):
         require(doc.document_id not in documents or documents[doc.document_id] == doc, "CATALOG_SCOPE_MISMATCH")
         require(procedure_documents.setdefault(doc.document_id, doc) == doc, "CATALOG_SCOPE_MISMATCH")
         kind = get_text(row["kind"], code, 60)
-        require(kind in PARTY_STATEMENT_KINDS, code)
+        require(kind in PROCEDURE_SOURCE_KINDS, code)
+        if kind == "机构仲裁规则":
+            require(doc.document_id not in documents, "CATALOG_SCOPE_MISMATCH")
         item_scope = _MaterialScope(doc, kind,
                                     **{field: optional_text(row, field, code) for field in MATERIAL_FIELDS})
         evidence = Evidence(key, doc, read_locator(row["locator"], code), get_text(row["text"], code))

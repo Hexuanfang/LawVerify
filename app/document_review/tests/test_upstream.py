@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from document_review.association import associate, get_json, put_json, source_catalog
 from document_review.desktop import prepare_document
-from document_review.upstream import context_input, event_date, profile_for
+from document_review.upstream import context_input, document_dates, event_date, material_candidate, profile_for
 from document_review.run_local import prepare
 from document_review.review_plan import build_mapping
 from document_review.coverage import validate_anchors
@@ -142,6 +142,64 @@ class UpstreamTests(unittest.TestCase):
         inventory = get_json(associated / "coverage-inventory.json")
         self.assertTrue(any(row["reason"] == "OUTSIDE_REQUESTED_SCOPE" for row in inventory["units"]))
         self.assertTrue(any(row["reason"] == "LIMITED_REVIEW_SCOPE" for row in inventory["limitations"]))
+
+    def test_party_register_is_selectable_without_classifying_it_as_a_contract(self):
+        material = {"id": "party", "name": "L1当事人登记表.docx", "parsedText": "原告：乙\n被告：甲\n借款编号：L1"}
+        result = material_candidate(material)
+        self.assertEqual(result["kind"], "当事人登记表")
+        self.assertEqual(result["metadataCandidates"]["matter"][0]["value"], "L1")
+
+    def test_service_date_keeps_its_own_label_and_current_original(self):
+        report = {"blocks": [{"id": "b1", "text": "付款日期：2026年1月2日，送达日期：2026年1月3日。"},
+                             {"id": "b2", "text": "拟送达日期：2026年1月4日，货物签收日：2026年1月5日。"}]}
+        entries = document_dates(report)
+        self.assertEqual([row["purpose"] for row in entries], ["fact", "service", "fact", "fact"])
+        self.assertEqual(entries[1]["quote"], "送达日期：2026年1月3日")
+        selected = {"eventDate": entries[1]["value"], "eventDateSource": entries[1]}
+        self.assertEqual(event_date({"confirmed": selected}, report), "2026-01-03")
+        self.assertIsNone(event_date({"confirmed": selected}, {"blocks": report["blocks"][1:]}))
+        material = {"id": "proof", "name": "送达回证.pdf", "parseRevision": 2,
+                    "regions": [{"id": "region-2", "locator": {"page": 2}, "text": "签收日期：2026-01-06"}]}
+        proof = material_candidate(material)
+        source = {**proof["dates"][0], "materialId": "proof"}
+        self.assertEqual(source["locator"], {"page": 2})
+        self.assertEqual(source["parseRevision"], 2)
+        upstream = {"confirmed": {"eventDate": source["value"], "eventDateSource": source}, "materials": [proof]}
+        self.assertEqual(event_date(upstream), "2026-01-06")
+        upstream["materials"] = [material_candidate({**material, "parseRevision": 3})]
+        self.assertIsNone(event_date(upstream))
+        self.assertEqual(material_candidate({**material, "name": "送货单.pdf"})["dates"][0]["purpose"], "fact")
+
+    def test_necessary_evidence_group_is_bound_as_a_unit(self):
+        row = {"candidate_id": "payment", "statement": PAYMENT, "anchors": [{"quote": PAYMENT}],
+               "sources": [{"id": "receipt-1", "materialId": "receipt"}, {"id": "contract-1", "materialId": "contract"}]}
+        choice = {"approved": True, "anchors": row["anchors"], "issue": "付款", "kinds": ["银行回单"],
+                  "evidenceId": "receipt-1", "requiredSources": [{"evidenceId": "contract-1", "purpose": "核对合同"}]}
+        approved = {"checks": {"payment": choice}, "materials": {"receipt": {"kind": "银行回单"}, "contract": {"kind": "买卖合同"}}}
+        upstream = self.upstream(approved)
+        upstream["confirmed"] = approved
+        def profile():
+            return profile_for(upstream, {"rule_version": "test"}, {"checks": [row], "materials": [], "caseNumbers": []},
+                               {"candidates": [row]}, {"initial_evidence": []}, online=False)
+        requirements = profile()["direction_review"]["checks"]["payment"]["requirements"]
+        self.assertEqual([item["evidence_id"] for item in requirements], ["receipt-1", "contract-1"])
+        self.assertTrue(requirements[1]["necessary"])
+        self.assertEqual(requirements[1]["kinds"], ["买卖合同"])
+        self.assertEqual(requirements[1]["purpose"], "核对合同")
+        choice["purpose"] = "核对付款金额"
+        self.assertEqual(profile()["direction_review"]["checks"]["payment"]["requirements"][0]["purpose"], "核对付款金额")
+        row["sources"].append(row["sources"][1].copy())
+        self.assertNotIn("direction_review", profile())
+        row["sources"].pop()
+        approved["materials"]["receipt"]["kind"] = "买卖合同"
+        self.assertNotIn("direction_review", profile())
+        approved["materials"]["receipt"]["kind"] = "银行回单"
+        choice["requiredSources"][0]["purpose"] = "甲" * 501
+        self.assertNotIn("direction_review", profile())
+        choice["requiredSources"][0]["purpose"] = "核对合同"
+        for key in ("stale", "receipt-1"):
+            choice["requiredSources"][0]["evidenceId"] = key
+            self.assertNotIn("direction_review", profile())
 
     def test_filing_sources_are_only_in_authority_and_specialized_profile(self):
         separate = {"evidence_id": "procedure-complaint", "document_id": "claim",

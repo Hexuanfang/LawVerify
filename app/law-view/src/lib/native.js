@@ -1,4 +1,5 @@
-import { isReviewTarget, restoreCoverage, reviewDisplayMessage } from './harness.js';
+import { isReviewTarget, restoreCoverage, reviewDisplayMessage, referencePage } from './harness.js';
+import { authorizationOnly } from './review.js';
 
 export const nativeAvailable = () => typeof globalThis.__TAURI__?.core?.invoke === 'function';
 export const nativeImportPickerAvailable = () => nativeAvailable() && /^Win/i.test(globalThis.navigator?.platform || '');
@@ -141,7 +142,10 @@ export function fromSnapshot(snapshot) {
     return projected;
   });
   const items=(snapshot.items||documents.flatMap(doc=>(doc.items||[]).map(item=>({...item,docId:doc.id}))))
-    .map(item=>({...item,title:item.title||item.type||'待复核事项',refs:item.refs||[],text:item.text||'',status:item.status||'pending'}));
+    .map(item=>{
+      const blocked=item.status==='missing'&&!item.supplement?.pending&&authorizationOnly(item.harnessResult);
+      return {...item,title:item.title||item.type||'待复核事项',refs:(item.refs||[]).map(ref=>item.harnessResult&&ref.source?{...ref,page:referencePage(ref.source)}:ref),text:item.text||'',status:blocked?'review':item.status||'pending'};
+    });
   return restoreCoverage({...snapshot, title:snapshot.title||snapshot.name, documents, materials, items, history:snapshot.history||[]});
 }
 
@@ -217,9 +221,10 @@ export async function runPreparation(caseId,revision,document,stage,{allowOnline
   return prepared;
 }
 
-export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,resumeRunId,maxPoints,retryIncomplete,...options}={}){
+export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,resumeRunId,maxPoints,retryIncomplete,auditOnly=false,...options}={}){
   const review={...reviewInput(document,stage,allowOnline),forceFull,...(claimSelection?{claimSelection}:{}),...(resumeRunId?{resumeRunId}:{})};
   if(retryIncomplete)review.retryIncomplete=retryIncomplete;
+  if(auditOnly)review.auditOnly=true;
   if(maxPoints!==undefined)review.maxPoints=maxPoints;
   const receipt=await runEvidenceTask('startEvidenceReview',caseId,revision,review,options);
   if(receipt?.scope?.case_id!==caseId||receipt.scope.snapshot_id!==`app-${revision}`||receipt.document?.sha256!==review.hash)
@@ -233,6 +238,24 @@ export function reconcileEvidenceTaskCharge(caseId,runId,requestId){
 
 export function evidenceTaskAudit(caseId,runId,{stateOnly=false}={}){
   return workspace('getEvidenceTaskAudit',{caseId,review:{runId,stateOnly}});
+}
+
+export async function previousReview(caseId,documentId,receipt){
+  const rows=await workspace('listEvidenceReviews',{caseId,review:{documentId}});
+  const index=rows.findIndex(row=>row.run_id===receipt.historyRunId);
+  const current=rows[index];
+  if(!current||current.document_id!==documentId||current.document_sha256!==receipt.document?.sha256)
+    throw new Error('当前回执与历史记录不一致。');
+  const prior=rows[index+1];
+  if(!prior)return null;
+  if(prior.document_id!==documentId||prior.document_sha256!==current.document_sha256||
+    !['COMPLETE','PARTIAL'].includes(prior.status)||prior.revision>=current.revision)
+    throw new Error('上一轮工作稿或回执身份已变化。');
+  const record=await workspace('getEvidenceReview',{caseId,review:{runId:prior.run_id}});
+  if(record.case_id!==caseId||record.document_id!==documentId||record.run_id!==prior.run_id||
+    record.revision!==prior.revision||record.status!==prior.status)
+    throw new Error('上一轮核验记录已变化。');
+  return record;
 }
 
 export function claimDecompositionPage(caseId,revision,document,stage,allowOnline,claimPage){

@@ -1,4 +1,4 @@
-"""文书关联子进程只报告稳定的异常类别，避免泄露案卷内容和网关回执。"""
+"""桌面核验子进程只报告稳定的异常类别，避免泄露案卷内容和网关回执。"""
 
 import re
 import sqlite3
@@ -8,7 +8,9 @@ import ssl
 _PREFIX = "LAWVERIFY_ASSOCIATION_ERROR"
 _RECORD = re.compile(rb"LAWVERIFY_ASSOCIATION_ERROR ([A-Z_]+)")
 UNCONFIRMED_REQUEST = "上次模型请求状态待确认。请核对网关请求及账务记录后再继续核验。"
+VISUAL_CACHE_MISS = "本机缺少可复用的视觉材料解析结果。请在材料整理中核对原件及解析状态，确认授权后再进行在线解析。"
 _MESSAGES = {
+    "VISUAL_CACHE_MISS": VISUAL_CACHE_MISS,
     "CASE_BUDGET_EXCEEDED": "本次请求将超过案卷积分预算，已停止发送。",
     "CASE_BUDGET_ACCOUNT_MISMATCH": "案卷预算绑定的账号与当前账号不同，已停止发送。",
     "CASE_BALANCE_INSUFFICIENT": "当前积分余额不足，已停止发送。",
@@ -26,6 +28,8 @@ _MESSAGES = {
 
 
 def association_error_code(error):
+    if isinstance(error, ValueError) and str(error) == "没有可复用的解析结果，请授权整份材料进行在线解析。":
+        return "VISUAL_CACHE_MISS"
     if getattr(error, "reason", None) in _MESSAGES:
         return error.reason
     if str(error) == "无法从本机 Qwen 模型网关读取响应":

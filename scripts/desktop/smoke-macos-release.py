@@ -206,11 +206,11 @@ with (verification / "ipc-stderr.log").open("w", encoding="utf-8") as errors, su
         return reply["result"]
 
     try:
-        case = "release-041-smoke"
+        case = "release-042-smoke"
         assert call("listWorkspaceCases") == []
         draft_hash = call("storeWorkspaceBlob", caseId=case, file="input-1.bin")
         evidence_hash = call("storeWorkspaceBlob", caseId=case, file="input-2.bin")
-        snapshot = {"schemaVersion": 1, "id": case, "name": "0.4.1 合成验收", "type": "买卖合同纠纷", "side": "原告",
+        snapshot = {"schemaVersion": 1, "id": case, "name": "0.4.2 合成验收", "type": "买卖合同纠纷", "side": "原告",
                     "documents": [{"id": "draft", "documentType": "民事起诉状", "file": {"hash": draft_hash, "name": "draft.docx"}, "items": []}],
                     "materials": [{"id": "receipt", "name": "银行回单.docx", "file": {"hash": evidence_hash, "name": "银行回单.docx"},
                                    "parseRevision": 1, "status": "ready", "regions": []}]}
@@ -248,7 +248,7 @@ with (verification / "native-startup.log").open("w") as log:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=20)
-report = {"pass": True, "version": "0.4.1", "architecture": machine, "native_formats": formats,
+report = {"pass": True, "version": "0.4.2", "architecture": machine, "native_formats": formats,
           "model_files": len(manifest["files"]), "model_requests": Gateway.model_requests,
           "mock_ocr_requests": Gateway.ocr_requests, "embedding_shape": list(vectors.shape),
           "rerank": True, "harness_skills": 8, "ipc_index": result["index"],

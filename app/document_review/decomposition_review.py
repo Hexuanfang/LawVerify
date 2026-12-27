@@ -14,7 +14,7 @@ from .decomposition_review_rules import (SEMANTIC_FIELDS, canonical_row, check_s
                                          source_index, validate_structure)
 
 
-REVIEW_RULE_VERSION = "decomposition-review-v1.22"
+REVIEW_RULE_VERSION = "decomposition-review-v1.24"
 REVIEW_PROMPT_VERSION = "qwen-independent-review-v22"
 REPAIR_PROMPT_VERSION = "qwen-local-repair-v24"
 REVIEW_INSTRUCTIONS = ("你是独立的第二轮文书拆解复核人员。仅依据给定原文及区域规则重新列出完整的核验事项；"

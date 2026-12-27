@@ -8,7 +8,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from desktop_backend.association_errors import association_error_record
+from desktop_backend.association_errors import association_error_code, association_error_record
 from desktop_backend.gateway import GatewayHTTPError
 
 from .indexing import build, get_json, json_bytes, put_json
@@ -47,6 +47,37 @@ def report_phase(progress):
     return report
 
 
+def calculation_word_record(segments):
+    """同一原件的独立复算记录按段落原序整体送审，保留全部字段和流水行。"""
+    if len(segments) < 2:
+        return None
+    lines = [row["text"].strip() for row in segments]
+    text = "\n".join(lines)
+    if len(text) > 650:
+        return None
+    fields = [line.replace("：", ":", 1).partition(":")[0] for line in lines if ":" in line or "：" in line]
+    if lines[0] in {"民事判决书", "民事裁定书", "送达回证", "民事送达回证"}:
+        required = ({"案号", "裁判类型", "可上诉"} if lines[0] in {"民事判决书", "民事裁定书"}
+                    else {"案号", "受送达人", "送达文书", "送达方式", "签收状态", "送达日期"})
+        if not all(fields.count(field) == 1 for field in required):
+            return None
+        return {"label": f'{segments[0]["label"]} 至 {segments[-1]["label"]}', "text": text}
+    if lines[0].startswith(("买卖合同编号：", "买卖合同编号:")):
+        required = {"买方", "币种"}
+        records = {"已到期货款", "分配明细"}
+    elif lines[0].startswith(("借款编号：", "借款编号:")) or (
+            lines[0] in {"借款合同", "放款及还款流水"} and lines[1].startswith(("借款编号：", "借款编号:"))):
+        required = {"借款人", "币种"}
+        records = {"合同本金", "流水明细"}
+        if fields.count("借款编号") != 1 or len(records.intersection(fields)) != 1:
+            return None
+    else:
+        return None
+    if not required.issubset(fields) or not records.intersection(fields):
+        return None
+    return {"label": f'{segments[0]["label"]} 至 {segments[-1]["label"]}', "text": text}
+
+
 def desktop_sources(directory, data, reused, export_parsed):
     """桌面建库直接从哈希匹配的原件生成段落，保留原生 Word 的引用位置。"""
     from retrieval.doclingrag.evidence_v2 import Record
@@ -65,8 +96,10 @@ def desktop_sources(directory, data, reused, export_parsed):
         body = plain_word_body(path, item["sha256"])
         if body is None or any(len(row["text"]) > 650 for row in body["segments"]):
             continue
+        record = calculation_word_record(body["segments"])
+        segments = [record] if record else body["segments"]
         sources[name] = [(Evidence(name, row["label"], (), row["text"].strip()), Record("document", ""))
-                         for row in body["segments"]]
+                         for row in segments]
     return sources
 
 
@@ -200,8 +233,11 @@ def prepare_document(directory, stage, policy, progress=None, *, cache_only=Fals
             rerank_cache = RerankBatchCache(get_json(rerank_cache_path)["path"])
         except (OSError, ValueError, KeyError, TypeError):
             pass
+    date_source = (upstream or {}).get("confirmed", {}).get("eventDateSource")
+    if prepared_report is None and isinstance(date_source, dict) and date_source.get("blockId"):
+        prepared_report = read_document(directory / "document.docx", include_structure=True)
     associate(work, directory / "document.docx", marker, procedure, approved=approved, top_k=None,
-              event_date=event_date(upstream) if upstream else None,
+              event_date=event_date(upstream, prepared_report) if upstream else None,
               model_threads=PREPARATION_MODEL_THREADS,
               progress=report if progress is not None else None, upstream=upstream, procedure_sources=procedure_sources,
               previous_association=previous_association, decomposition_context=decomposition_context,
@@ -379,7 +415,10 @@ def run_command():
     except GatewayHTTPError as error:
         parser.exit(2, f"{error}\n{error.record()}\n")
     except (KeyError, ImportError, OSError, TypeError, ValueError, sqlite3.Error) as error:
-        record = f"{association_error_record(error)}\n" if args.command == "associate" else ""
+        unconfirmed = args.command == "finish" and getattr(error, "reason", None) == "MODEL_REQUEST_UNCONFIRMED"
+        missing_visual = (args.command == "index" and not args.allow_visual_ocr
+                          and association_error_code(error) == "VISUAL_CACHE_MISS")
+        record = f"{association_error_record(error)}\n" if args.command == "associate" or unconfirmed or missing_visual else ""
         parser.exit(2, f"桌面核验失败（{type(error).__name__}）。\n{record}")
     return 0
 

@@ -9,6 +9,7 @@ from evidence_harness.core.contracts import (
 )
 from evidence_harness.runtime.model_execution import RunContext
 from evidence_harness.runtime.skill_runtime import invoke_skill
+from evidence_harness.core.calculation_inputs import field_anchor, field_value
 
 from .evidence_rules import (check_cited_opposition, check_cited_support, check_fraud_support, factual_exclusion,
                              missing_materials, quantitative_coverage, source_words)
@@ -183,7 +184,29 @@ def references_for(item, by_id):
     return references
 
 
-def read_assessment(item, by_id, prior, *, claim=None, scoped=False):
+def sale_due_reference(claim, requirement, sources, references):
+    """模型已确认全量支持、仅引到合同上下文时，回切同一份已批准合同的唯一金额行。"""
+    if (not requirement or not requirement.necessary or not requirement.evidence_id
+            or requirement.kinds != ("买卖合同",) or not requirement.matter
+            or requirement.purpose != "货款余额复算 · " + requirement.matter
+            or len(sources) != 1 or not references or any(ref["relation"] != "CONTEXT" for ref in references)):
+        return None
+    source = next(iter(sources.values()))
+    if source.evidence_id != requirement.evidence_id or source.evidence_id != references[0]["evidence_id"]:
+        return None
+    text = claim["statement"]
+    if (text != claim["quote"] or not re.fullmatch(r"已到期货款[：:][0-9]{1,16}(?:\.[0-9]{1,2})?", text)
+            or field_value(source.text, "买卖合同编号") != requirement.matter
+            or field_value(source.text, "币种") != "CNY" or not field_value(source.text, "买方")):
+        return None
+    anchor = field_anchor(source.text, "已到期货款")
+    if not anchor or anchor["quote"] != text or source.text.count(text) != 1:
+        return None
+    return {**references[0], **{key: anchor[key] for key in ("start", "end", "quote")},
+            "relation": "SUPPORT", "reason": "已在同一合同原文中逐字核对唯一到期货款金额行。"}
+
+
+def read_assessment(item, by_id, prior, *, claim=None, scoped=False, requirement=None):
     code = "INVALID_ASSESSMENT"
     reviewed = get_array(item.get("reviewed_evidence_ids"), code, len(by_id))
     require(len(reviewed) == len(by_id) and {
@@ -201,6 +224,10 @@ def read_assessment(item, by_id, prior, *, claim=None, scoped=False):
         evidence = {source.evidence_id: source for source in by_id.values()}
         references, coverage, missing, reason = check_cited_support(claim, references, coverage, missing, reason, evidence)
         references, coverage, missing, reason = check_cited_opposition(claim, references, coverage, missing, reason, evidence)
+    if scoped and claim is not None and coverage == "FULL" and not missing:
+        direct = sale_due_reference(claim, requirement, by_id, references)
+        if direct is not None:
+            references.append(direct)
     support = any(ref["relation"] == "SUPPORT" for ref in references)
     oppose = any(ref["relation"] == "OPPOSE" for ref in references)
     if coverage in {"FULL", "PARTIAL"} and not support:
@@ -429,7 +456,8 @@ class _Run(RunContext):
                                for other in self.claims):
                         validation_claim = {**claim, "statement": claim["statement"] + "\n" + claim["quote"]}
                 assessment = read_assessment(row, allowed, () if self.preserve_prior else prior,
-                                             claim=validation_claim, scoped=scopes is not None)
+                                             claim=validation_claim, scoped=scopes is not None,
+                                             requirement=getattr(self, "requirements", {}).get(key) if scopes is not None else None)
                 if original_evidence is not None:
                     assessment = invoke_skill("F6", "scope", self.fragment, claim, assessment, original_evidence)
                     if scopes is None:

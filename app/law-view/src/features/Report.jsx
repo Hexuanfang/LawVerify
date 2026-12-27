@@ -6,9 +6,13 @@ import { claimDecisionCurrent, claimReviewReady, claimSourcesReady, fieldReviewC
 import { caseDocuments, documentStateLabels, workingDocumentLabel } from '../lib/case-documents.js';
 import { WorkflowShell } from '../components/WorkflowShell.jsx';
 import { ReviewFindings } from './ReviewFindings.jsx';
+import {SaleComparison, SaleResults} from './SaleBalance.jsx';
+import {ReviewHistory} from './ReviewHistory.jsx';
+import {CaseFindings} from './CaseFindings.jsx';
 import { reportGateTarget } from '../lib/report-navigation.js';
 import { reviewFindings } from '../lib/review-findings.js';
 import { claimDirectoryRows } from '../lib/claim-directory.js';
+import { pendingReportSupplements } from '../lib/supplement-tasks.js';
 
 async function publicationIssue(caseId,{documentId,runId}){
   try{
@@ -22,13 +26,14 @@ async function publicationIssue(caseId,{documentId,runId}){
   }
 }
 
-export function ReportPage({workflow,record:sourceRecord,selection,onDocument,onGo,onExport,onGate,onFieldReview}){
+export function ReportPage({workflow,record:sourceRecord,selection,onDocument,onGo,onExport,onGate,onFieldReview,onTask}){
   const documents=sourceRecord.documents.filter(isReviewTarget),record={...sourceRecord,documents,items:sourceRecord.items.filter(item=>documents.some(doc=>doc.id===item.docId))};
   const versionReady=documents.length>0&&(!nativeAvailable()||currentReview(sourceRecord));
   const documentRows=caseDocuments(record,nativeAvailable());
   const currentRows=documentRows.filter(row=>!row.stale),currentItems=currentRows.flatMap(row=>row.items);
   const totals=progress(currentItems);
   const findings=reviewFindings(record,documentRows);
+  const supplements=pendingReportSupplements(sourceRecord);
   const ready=versionReady&&currentRows.length===documentRows.length&&totals.total>0&&totals.done===totals.total&&record.documents.every(doc=>currentItems.some(row=>row.docId===doc.id)&&claimReviewReady(record,doc.id));
   const runs=ready&&nativeAvailable()?documents.map(({id})=>({documentId:id,runId:record.harnessReceipts?.[id]?.historyRunId})).filter(row=>row.runId):[];
   const publicationKey=runs.length?JSON.stringify([record.id,runs]):'';
@@ -46,7 +51,7 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
   const issues=publicationKey&&!checking?publication.issues:[];
   const issue=issues[0];
   const pendingPublication=new Set((checking?runs:issues).map(row=>row.documentId));
-  const allowed=ready&&!checking&&!issue;
+  const allowed=ready&&!checking&&!issue&&!supplements.length;
   const claimReports=documentRows.map(({document:doc,stale})=>({doc,stale,receipt:record.harnessReceipts?.[doc.id]})).filter(row=>row.receipt?.claimReview);
   const [docId,setDocId]=useState(record.documents.find(doc=>doc.id===selection?.documentId)?.id||record.documents[0]?.id||''),[format,setFormat]=useState('annotated'),[busy,setBusy]=useState(false),[feedback,setFeedback]=useState(''),[exportOpen,setExportOpen]=useState(false);
   const [fieldReview,setFieldReview]=useState(null);
@@ -66,6 +71,10 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
   const checks=[['当前工作稿、索引和核验回执有效',versionIdentityReady&&!checking&&!issue],['原文覆盖完整',coverageReady],['独立主张必要来源已核',sourcesReady],['全部律师复核记录完成',auditReady],['整段及引用复核完成',fragmentsReady]];
   const pendingFields=fields.filter(row=>!row.confirmed).length;
   const gateCounts=[documentRows.filter(row=>row.stale).length+issues.length,coverageBlocks.length,claimRows.filter(row=>!row.stale&&row.claim.status!=='SUPPORTED').length+pendingFields,claimRows.filter(row=>!row.stale&&!row.confirmed).length+pendingFields,totals.pending];
+  if(supplements.length){
+    checks.push(['补证待办已完成',false]);
+    gateCounts.push(supplements.length);
+  }
   const coverage=record.demo?[...new Set(currentItems.flatMap(item=>capabilityRows(record,item).map(row=>row[0])))].map(name=>{
     const rows=currentItems.map(item=>capabilityRows(record,item).find(row=>row[0]===name)).filter(Boolean);
     const counts=rows.reduce((result,row)=>({...result,[row[1]]:(result[row[1]]||0)+1}),{});
@@ -77,6 +86,7 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
   });
   const firstBlock=checks.findIndex(([,passed])=>!passed);
   function handleGate(index){
+    if(index===5&&supplements.length){onTask(supplements[0]);return;}
     if(index===0&&issue){onGate({documentId:issue.documentId,stage:3});return;}
     const pending=fields.find(row=>!row.confirmed);
     if(pending&&(index===2||index===3)){setFieldReview({...pending,reason:''});return;}
@@ -105,7 +115,14 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
         <footer><Button disabled={busy} onClick={()=>setFieldReview(null)}>取消</Button><Button primary disabled={busy||!fieldReview.reason.trim()} onClick={saveField}>{fieldReview.confirmed?'撤销确认':'确认不适用'}</Button></footer>
       </Modal>}
       <div className="prototype-report-grid cols"><div className="report-findings-column">
-      {!!documentRows.length&&<section className="report-summary report-document-status panel"><header className="panel-head"><h2>各文书状态</h2></header>{documentRows.map(({document,state,partial,stale,counts,claims,confirmed,diagnostics})=><div className="report-document-row" key={document.id}><div className="report-document-info"><span className={'document-state '+state}><i/>{pendingPublication.has(document.id)?'待核对发布状态':partial?'部分完成':documentStateLabels[state]}</span><b>{workingDocumentLabel(document)}</b><small>{stale?'等待当前版本回执':`${claims?confirmed:counts.done}/${claims||counts.total} 项律师已处理`}{!stale&&claims?` · 整段 ${counts.done}/${counts.total}`:''}{!stale&&diagnostics?` · ${diagnostics} 处待核范围`:''}</small></div><button type="button" className="link" onClick={()=>onDocument(document.id)}><Icon name="arrow" size={15}/> {state==='complete'?'查看复核记录':'继续办理'}</button></div>)}</section>}
+      {!!documentRows.length&&<section className="report-summary report-document-status panel"><header className="panel-head"><h2>各文书状态</h2></header>{documentRows.map(({document,state,partial,stale,counts,claims,confirmed,diagnostics})=><div className="report-document-row" key={document.id}><div className="report-document-info"><span className={'document-state '+state}><i/>{pendingPublication.has(document.id)?'待核对发布状态':partial?'部分完成':documentStateLabels[state]}</span><b>{workingDocumentLabel(document)}</b><small>{stale?'等待当前版本回执':`${claims?confirmed:counts.done}/${claims||counts.total} 项律师已处理`}{!stale&&claims?` · 整段 ${counts.done}/${counts.total}`:''}{!stale&&diagnostics?` · ${diagnostics} 处待核范围`:''}</small></div><span className="report-history-actions">{nativeAvailable()&&!record.demo&&<ReviewHistory caseId={record.id} document={document}/>}<button type="button" className="link" onClick={()=>onDocument(document.id)}><Icon name="arrow" size={15}/> {state==='complete'?'查看复核记录':'继续办理'}</button></span></div>)}</section>}
+      {documentRows.map(({document,items,stale})=><CaseFindings key={document.id} record={sourceRecord} document={document} items={items} stale={stale} onGo={onGo} onTask={onTask}/>)}
+      {currentRows.map(({document,items})=><SaleResults key={document.id} receipt={record.harnessReceipts?.[document.id]}
+        materials={record.materials} document={document} items={items} onGo={target=>{
+          const item=items.find(row=>row.fragmentId===target.fragment_id);
+          if(item)onGo(item.id,null,target.check_id);
+        }}/>)}
+      {currentRows.map(({document,items})=><SaleComparison key={document.id} caseId={record.id} document={document} items={items} receipt={record.harnessReceipts?.[document.id]}/>)}
       <ReviewFindings findings={findings} title={allowed?'核验发现及处置结果':'风险与待办'} onGo={onGo} onDocument={onDocument}/></div><aside className="stack"><section className="export-conditions panel sticky-gates"><header className="panel-head"><h2>正式导出条件</h2><p>{checks.filter(([,passed])=>passed).length} / {checks.length} 项满足</p></header><div className="pad">{checks.map(([title,passed],index)=><div className={'gate '+(passed?'':'blocked')} key={title}><Icon name={passed?'check':'warning'} className={passed?'ok':'warn'} size={17}/><div><b>{title}</b><small className="muted">{passed?'已满足':gateCounts[index]?`${gateCounts[index]} 项待处理`:'待当前版本有效回执'}</small></div>{!passed&&!checking&&<button className="link" onClick={()=>handleGate(index)}>处理</button>}</div>)}</div></section><section className="panel"><header className="panel-head"><h2>用量与记录</h2></header><div className="pad"><div className="between"><span>案卷索引</span><b>{indexLabel}</b></div><div className="between"><span>实际费用</span><b>{record.demo?'0（演示）':'以云端实际用量为准'}</b></div></div></section></aside></div>
 </main>
       <footer className="report-action-bar flow-footer"><div className="report-footer-status"><div><b>{allowed?'全部导出条件已满足':'正式导出条件待满足'}</b><small>须以当前有效回执、必要来源及完整律师复核记录为准</small></div></div><div className="top-actions">{!allowed&&!checking&&firstBlock>=0?<Button primary icon="arrow" disabled={busy} onClick={()=>handleGate(firstBlock)}>处理下一阻断项</Button>:allowed&&<Button primary icon="download" disabled={busy} onClick={()=>setExportOpen(true)}>导出 Word</Button>}</div></footer>

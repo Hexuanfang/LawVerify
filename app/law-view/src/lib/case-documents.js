@@ -1,4 +1,4 @@
-import { businessLabel, canResumeReview, claimDecisionCurrent, claimReviewReady, fieldReviewCurrent, isReviewTarget, pendingReviewDocuments } from './harness.js';
+import { businessLabel, canResumeReview, claimDecisionCurrent, claimReviewReady, reviewDiagnosticGroups, isReviewTarget, pendingReviewDocuments } from './harness.js';
 import { progress } from './review.js';
 import { materialBlocksPlan } from './material-scope.js';
 import { pendingEditReview } from './claim-adjustment.js';
@@ -31,7 +31,8 @@ export function caseDocuments(record, native = false) {
     const counts = progress(items);
     const confirmed = stale ? 0 : claims.filter(claim => claimDecisionCurrent(receipt, claim)).length;
     const state = !isReviewTarget(document) ? 'reference' : needsMachine || !items.length ? 'machine' : counts.pending || !claimReviewReady(record, document.id) ? 'review' : 'complete';
-    return { document, items, counts, claims: claims.length, confirmed, stale, partial, diagnostics:receipt?.claimReview?.diagnostics?.filter(row=>!fieldReviewCurrent(receipt,row)).length||0, state };
+    const diagnostics=reviewDiagnosticGroups(receipt,items).filter(({row})=>row.kind!=='MISSING_FIELD').length;
+    return { document, items, counts, claims: claims.length, confirmed, stale, partial, diagnostics, state };
   });
 }
 

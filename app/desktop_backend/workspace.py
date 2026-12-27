@@ -353,6 +353,22 @@ class Workspace:
 
     def handle(self, request):
         op, case_id = request["op"], request.get("caseId", "")
+        if op in {"getCaseBudget", "extendCaseBudget"}:
+            from .task_audit import TaskAudit, _DB
+            from .task_cost import case_budget
+
+            with self.task_lock(case_id), self.lock():
+                current = self.latest(case_id)
+                if not current or type(request.get("revision")) is not int or current["revision"] != request["revision"]:
+                    raise RequestError("VERSION_CONFLICT")
+                path = self.root / "cases" / case_id / _DB
+                if not path.is_file():
+                    raise RequestError("案卷尚无积分审计记录。")
+                audit = TaskAudit(path, "budget", "candidate")
+                with audit.connect() as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    audit.initialize(db)
+                    return case_budget(db, current["snapshot"].get("maxPoints"), current["revision"], request)
         if op == "loadWorkspaceCase":
             return self.latest(case_id)
         if op in ("storeWorkspaceBlob", "stageWorkspaceBlob"):

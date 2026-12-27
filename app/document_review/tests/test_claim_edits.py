@@ -58,6 +58,8 @@ class ClaimEditTests(unittest.TestCase):
         with self.assertRaises(RequestError):
             supplement_selection_scope(plan, doc, receipt, snapshot, tasks, ['task'], ['one', 'two'], {'documents': []})
         task['checked']['draft'] = {'binding': scope['supplement_bindings']['task']}
+        self.assertEqual(pending_supplements(snapshot, doc, receipt), [task])
+        task['checked']['draft']['runId'] = 'reviewed'
         self.assertEqual(pending_supplements(snapshot, doc, receipt), [])
         snapshot['materials'][0]['parseRevision'] = 2
         self.assertEqual(pending_supplements(snapshot, doc, receipt), [task])

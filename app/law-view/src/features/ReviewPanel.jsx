@@ -1,4 +1,4 @@
-import {businessLabel,reviewDisplayMessage} from '../lib/harness.js';
+import {businessLabel,reviewDisplayMessage,resolvedSaleCalculation} from '../lib/harness.js';
 import { useRef, useState } from 'react';
 import { Button, FileBadge, Icon } from '../components/ui.jsx';
 import { canPass, closed, needsSupply, referenceRisk } from '../lib/review.js';
@@ -8,6 +8,7 @@ import { SupplementPanel } from './SupplementPanel.jsx';
 import { ReferenceMatrix } from './ReferenceMatrix.jsx';
 import { claimDecisionCurrent, claimReviewFragmentReady } from '../lib/harness.js';
 import { nativeAvailable } from '../lib/native.js';
+import {SaleResults} from './SaleBalance.jsx';
 
 function MainAction({children,hint,onClick,disabled=false}){
   return <div className="step-footer"><Button primary data-review-primary onClick={onClick} disabled={disabled}>{children}<Icon name="right"/></Button>{hint&&<small>{hint}</small>}</div>;
@@ -36,13 +37,14 @@ function RoutineStep({record,item,onSupply,onPause,onPass,onReopen,onCitation,on
   const [reason,setReason]=useState(''),[showReason,setShowReason]=useState(false);
   const preset=commonReviewReasons.includes(reason)?reason:'';
   const missing=needsSupply(item),firstRisk=item.refs.find(ref=>referenceRisk(item,ref)),claimsReady=claimReviewFragmentReady(record,item),allowed=canPass(item)&&claimsReady&&(!firstRisk||item.refs.every(ref=>item.confirmedRefs?.includes(ref.id)));
-  const focusReason=(missing?item.reason:firstRisk?.reason)||item.reason||item.refs[0]?.reason||'查看对应证据，确认本句是否获得支持。';
-  const gaps=(item.harnessResult?.evidence?.claims||[]).flatMap(claim=>claim.missing||[]).map(value=>typeof value==='string'?value:JSON.stringify(value)).filter(value=>value!==focusReason);
+  const calculation=resolvedSaleCalculation(record.harnessReceipts?.[item.docId],item);
+  const focusReason=calculation?.reason||(missing?item.reason:firstRisk?.reason)||item.reason||item.refs[0]?.reason||'查看对应证据，确认本句是否获得支持。';
+  const gaps=calculation?[]:(item.harnessResult?.evidence?.claims||[]).flatMap(claim=>claim.missing||[]).map(value=>typeof value==='string'?value:JSON.stringify(value)).filter(value=>value!==focusReason);
   if(item.status==='waiting'&&!missing)return <><h2>本句仍待复核</h2><KeyGap>{item.reason||'需要继续确认当前引用及核验事实。'}</KeyGap>{reference}{otherActions}<MainAction onClick={onReopen}>继续核验本句</MainAction></>;
   const specialized=item.harnessResult?.review?.first_instance||item.harnessResult?.review?.appeal_comparison||item.harnessResult?.review?.arbitration;
   const primary=missing?{label:'补充凭证',action:onSupply}:allowed?{label:'确认并继续',action:()=>reason.trim()?onPass(reason.trim()):setShowReason(true)}:!claimsReady?{label:'查看待复核主张',action:()=>document.querySelector('.claim-review-section')?.scrollIntoView({block:'start',behavior:'smooth'})}:{label:'逐项核对引用',action:()=>onCitation({kind:'all'})};
   const alternatives=[{label:'修改正文',action:onEdit},{label:'暂存待核',action:()=>onPause(reason.trim(),'review'),disabled:!reason.trim()},{label:'确认保留',action:()=>onRetain(reason.trim()),disabled:!reason.trim()},{label:'核验备注',action:()=>onCitation({kind:'note'})}];
-  return <><h2>当前核验意见</h2>{missing||firstRisk||gaps.length?<KeyGap><p>{focusReason}</p>{gaps.length>0&&<ul>{gaps.map((value,index)=><li key={index}>{value}</li>)}</ul>}</KeyGap>:<p className="lead">{focusReason}</p>}
+  return <><h2>当前核验意见</h2>{calculation?<p className="lead">全案复算已核实。{focusReason}</p>:missing||firstRisk||gaps.length?<KeyGap><p>{focusReason}</p>{gaps.length>0&&<ul>{gaps.map((value,index)=><li key={index}>{value}</li>)}</ul>}</KeyGap>:<p className="lead">{focusReason}</p>}
     {specialized&&<details className="secondary"><summary>专项文书一致性 · {specialized.status==='COMPLETE'?'已完成':'待复核'}</summary>{(specialized.checks||[]).map(check=><div className="evidence-box" key={check.check_id}><b>{check.filing_type||'文书对照'} · {check.verdict==='SUPPORTED'?'一致':check.verdict==='CONTRADICTED'?'存在矛盾':'待核'}</b><p>{check.anchor?.quote}</p>{(check.references||[]).map((ref,index)=><p key={index}>{ref.locator?.location?.position||'关联原文'} · {ref.quote}</p>)}</div>)}</details>}
     {item.supplement&&<div className="evidence-box"><b>新增依据 · {item.supplement.title}</b><p>{item.supplement.detail}</p></div>}
     {item.refs.length?reference:<blockquote className="whole-quote">{item.text}</blockquote>}
@@ -73,6 +75,7 @@ function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,
   const actions=[['edit','修订本句',onEdit],['supplement','补充凭证',()=>onSupply()],['recheck','定向重核',onClaimRecheck&&(()=>onClaimRecheck(claim))],['defer','登记待复核',()=>submit('NEEDS_REVIEW')]].filter(([id,,action])=>action&&id!==primary&&!(confirmed&&id==='defer'));
   return <section className="claim-review-detail prototype-claim-detail">
     <h2 className="claim-statement">{claim.statement}</h2>
+    <SaleResults document={record.documents.find(doc=>doc.id===item.docId)} items={record.items.filter(row=>row.docId===item.docId)} receipt={receipt} item={item} claim={claim} materials={record.materials} onSource={onSource}/>
     <div className="claim-attributes">{[kind,businessLabel(claim.speaker,'归属待核'),claim.polarity==='NEGATE'?'否定陈述':claim.polarity==='AFFIRM'?'肯定陈述':'',claim.modality==='CONDITIONAL'?'附条件陈述':claim.modality==='REPORTED'?'转述':claim.modality==='ASSERTED'?'直接陈述':''].filter(Boolean).map((value,index)=><span key={index}>{value}</span>)}</div>
     <div className="claim-result-states"><div><small>执行状态</small><b>{claim.dispatch_state==='APPROVED_EXECUTED'?'已批准 · 已执行':claim.dispatch_state==='ORDINARY_EXECUTED'?'普通核验 · 已执行':claim.dispatch_state==='NOT_EXECUTED'?'未执行':claim.approval_state==='APPROVED'?'已批准检查':'普通核验'}</b></div><div><small>系统结论</small><b className={claim.status==='CONTRADICTED'?'error':claim.status==='SUPPORTED'?'ok':'warn'}>{claimStates[claim.status]||'待核'}</b></div></div>
     {claim.reason&&<div className={'claim-risk '+(claim.status==='CONTRADICTED'?'conflict':'')}><b>{claimStates[claim.status]||'待核事项'}</b><p>{reviewDisplayMessage(claim.reason)}</p></div>}
@@ -124,7 +127,7 @@ export function ReviewPanel(props){
   else if(item.supplement?.pending)content=<><h2>材料已登记，等待解析</h2><p className="lead">原文件已保存，核验所需内容尚待提取。</p><div className="evidence-box between"><b>{item.supplement.title}</b><button className="link" onClick={()=>onSource({material:item.supplement.material,page:item.supplement.page})}>查看原文件</button></div><MainAction onClick={()=>onSupply('pending')} hint="直接补录已核实的原文，无需再次选择文件。">补录原文，继续复核</MainAction></>;
   else content=<RoutineStep {...props} reference={reference} otherActions={otherActions}/>;
   const hasClaims=(record.harnessReceipts?.[item.docId]?.claimReview?.checks||[]).some(claim=>claim.fragment_id===item.fragmentId);
-  const fragmentContent=<>{content}{(materialChange||item.supplement?.pending)&&!closed(item)&&otherActions}{reference&&!closed(item)&&(materialChange||item.supplement?.pending)&&reference}</>;
+  const fragmentContent=<><SaleResults document={record.documents.find(doc=>doc.id===item.docId)} items={record.items.filter(row=>row.docId===item.docId)} receipt={record.harnessReceipts?.[item.docId]} item={item} materials={record.materials} onSource={onSource}/>{content}{(materialChange||item.supplement?.pending)&&!closed(item)&&otherActions}{reference&&!closed(item)&&(materialChange||item.supplement?.pending)&&reference}</>;
   return <div className="workflow-body standard-review">{!props.fragmentOnly&&<ClaimReviewSection record={record} item={item} busy={busy} onDecision={props.onClaimDecision} onCitation={onCitation} onLocateClaim={props.onLocateClaim} error={error} activeClaimId={props.activeClaimId} onSource={onSource} onEdit={onEdit} onSupply={onSupply} onRelated={props.onRelatedClaim} drafts={props.claimDrafts} onDraft={props.onClaimDraft} onClaimRecheck={props.onClaimRecheck}/>} {(!hasClaims||props.fragmentOnly)&&fragmentContent}
   </div>;
 }

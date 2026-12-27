@@ -121,7 +121,14 @@ def python_module(python, cwd, module, *args, timeout, cancelled, on_progress=No
                     stage = "建库" if args[0] == "index" else "核验"
                     errors.seek(0, os.SEEK_END)
                     errors.seek(max(0, errors.tell() - 8192))
-                    lines = errors.read().splitlines()
+                    stderr = errors.read()
+                    from .association_errors import UNCONFIRMED_REQUEST, VISUAL_CACHE_MISS, reported_association_error
+
+                    message = reported_association_error(stderr)
+                    if (args[0] == "finish" and message == UNCONFIRMED_REQUEST
+                            or args[0] == "index" and message == VISUAL_CACHE_MISS):
+                        raise RequestError(message)
+                    lines = stderr.splitlines()
                     for kind in ("ValueError", "ImportError", "ModuleNotFoundError", "OSError", "OperationalError",
                                  "TypeError", "KeyError", "RuntimeError", "PermissionError", "FileNotFoundError"):
                         if any(line.startswith((kind + ":").encode()) or

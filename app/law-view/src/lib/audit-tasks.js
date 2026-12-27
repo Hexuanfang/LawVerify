@@ -3,7 +3,7 @@ import { supplementTaskState, taskLocation } from './supplement-tasks.js';
 import { pendingEditReview } from './claim-adjustment.js';
 import { isReviewTarget } from './harness.js';
 
-const labels={REVIEW_CONFLICT:'反证',SUPPLEMENT:'待补证',REVERIFY:'待重核',REVIEW:'待复核'};
+export const auditLabels={REVIEW_CONFLICT:'反证',SUPPLEMENT:'待补证',REVERIFY:'待重核',REVIEW:'待复核'};
 
 // 同一段可能有多个主张，禁止按段落顺序或相似正文推断操作对象。
 export function auditTasks(record){
@@ -21,7 +21,7 @@ export function auditTasks(record){
     for(const task of tasks)counts.set(task?.check_id,(counts.get(task?.check_id)||0)+1);
     const seen=new Set();
     for(const task of tasks){
-      if(!task?.check_id||seen.has(task.check_id)||!Object.hasOwn(labels,task.action))continue;
+      if(!task?.check_id||seen.has(task.check_id)||!Object.hasOwn(auditLabels,task.action))continue;
       seen.add(task.check_id);
       const row=checks.get(task.check_id);
       const item=items.get(document.id+':'+task.fragment_id);
@@ -32,7 +32,7 @@ export function auditTasks(record){
       const reviewed=Boolean(decision?.decisionId&&decision.runId===receipt.historyRunId&&decision.claimBinding===claim?.binding);
       const supplement=claim&&record.supplementTasks?.find(entry=>entry.documentId===document.id&&taskLocation(record,entry)?.claim===claim);
       result.push({id:document.id+':'+task.check_id,document,item,claim,stale,action:task.action,
-        label:labels[task.action],reviewed,supplement,
+        label:auditLabels[task.action],reviewed,supplement,
         title:claim?.statement||task.anchors?.[0]?.quote||item?.text||'请核对原文定位'});
     }
   }

@@ -1134,8 +1134,8 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .step small {
     display: none;
   }
-  
-  
+
+
 }
 @media(max-width:850px) {
   :where(body:has(.prototype-shell)) .appbar {
@@ -1157,8 +1157,8 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .cols, :where(body:has(.prototype-shell)) .cols.equal, :where(body:has(.prototype-shell)) .material-workspace {
     grid-template-columns: 1fr;
   }
-  
-  
+
+
   :where(body:has(.prototype-shell)) .doc-workspace {
     display: grid;
     grid-template-columns: minmax(0,1fr) minmax(0,1.45fr);
@@ -1186,8 +1186,8 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .material-detail .preview {
     min-height: 0;
   }
-  
-  
+
+
   :where(body:has(.prototype-shell)) .form-grid {
     grid-template-columns: 1fr;
   }
@@ -1259,12 +1259,12 @@ body:has(.prototype-shell) {
     flex-direction: column;
     align-items: flex-start;
   }
-  
-  
+
+
   :where(body:has(.prototype-shell)) .panel-head, :where(body:has(.prototype-shell)) .pad {
     padding: 14px;
   }
-  
+
   :where(body:has(.prototype-shell)) .appbar .brand img {
     width: 108px;
   }
@@ -1929,13 +1929,13 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .review-workspace .decision {
     box-shadow: none;
   }
-  
+
 }
 @media(max-width:1150px) {
   :where(body:has(.prototype-shell)) .doc-workspace {
     grid-template-columns: 200px minmax(290px,1fr) 325px;
   }
-  
+
   :where(body:has(.prototype-shell)) .document:not(.file-badge) {
     padding: 28px 24px;
   }
@@ -2053,7 +2053,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .library-summary>span b {
     font-size: 18px;
   }
-  
+
 }
 @media(max-width:480px) {
   :where(body:has(.prototype-shell)) .appbar .right button:last-child {
@@ -2109,7 +2109,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .flow-footer p {
     display: none;
   }
-  
+
   :where(body:has(.prototype-shell)) .heading {
     gap: 12px;
   }
@@ -2125,9 +2125,9 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .document:not(.file-badge) {
     padding: 20px;
   }
-  
-  
-  
+
+
+
 }
 :where(body:has(.prototype-shell)) .review-workspace .doc-toolbar strong {
   flex: 1;
@@ -2219,8 +2219,8 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .review-workspace .side-head {
     padding: 7px 10px;
   }
-  
-  
+
+
   :where(body:has(.prototype-shell)) .review-workspace .compact-footer {
     padding: 5px 8px;
   }
@@ -2230,7 +2230,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .review-workspace .doc-toolbar {
     min-height: 35px;
   }
-  
+
 }
 @media(max-width:850px) {
   :where(body:has(.prototype-shell)) .review-workspace .layout-controls {
@@ -2245,10 +2245,10 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .review-workspace .evidence-side .side-head>.between:last-child {
     display: none;
   }
-  
-  
-  
-  
+
+
+
+
   :where(body:has(.prototype-shell)) .review-workspace .evidence-side .side-head h2 {
     margin: 2px 0;
   }
@@ -2769,7 +2769,7 @@ body:has(.prototype-shell) {
     min-height: 380px;
     height: 60dvh;
   }
-  
+
   :where(body:has(.prototype-shell)) .material-page .material-page-top {
     grid-template-columns: minmax(0,1fr) auto;
     gap: 8px;
@@ -2817,8 +2817,8 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .material-page .material-detail .preview {
     padding: 10px;
   }
-  
-  
+
+
   :where(body:has(.prototype-shell)) .material-page .material-detail .panel-head {
     padding: 9px 10px;
   }
@@ -2873,7 +2873,7 @@ body:has(.prototype-shell) {
     flex: 0 0 auto;
     height: max(380px,60dvh);
   }
-  
+
 }
 @media(min-width:851px) and (max-height:759px) {
   :where(body:has(.prototype-shell)) .material-page .material-directory .table-wrap {
@@ -3135,7 +3135,7 @@ body:has(.prototype-shell) {
   display: block;
 }
 @media(max-width:480px) {
-  
+
   :where(body:has(.prototype-shell)) .modal>footer {
     padding: 10px;
   }
@@ -3145,10 +3145,10 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .modal .body {
     padding: 12px;
   }
-  
-  
-  
-  
+
+
+
+
 }
 
 
@@ -3228,11 +3228,11 @@ body:has(.prototype-shell) {
     min-height: 0;
     overflow: hidden;
   }
-  
-  
-  
-  
-  
+
+
+
+
+
   :where(body:has(.prototype-shell)) .doc-workspace>.review-side, :where(body:has(.prototype-shell)) .doc-workspace>.doc-area, :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side {
     display: none;
     flex: 1;
@@ -3242,7 +3242,7 @@ body:has(.prototype-shell) {
     overflow: hidden;
     border: 0;
   }
-  
+
   :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side .finding-body {
     flex: 1;
     min-height: 0;
@@ -3281,10 +3281,10 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .doc-workspace .doc-scroll {
     min-height: 0;
   }
-  
-  
-  
-  
+
+
+
+
 }
 @media(max-height:620px) and (max-width:850px) {
   :where(body:has(.prototype-shell)) .doc-workspace .side-head h2 {
@@ -3296,15 +3296,15 @@ body:has(.prototype-shell) {
    :where(body:has(.prototype-shell)) .approval-workspace .approval-decision p {
     display: none;
   }
-  
+
   :where(body:has(.prototype-shell)) .review-workspace .decision textarea {
     min-height: 42px;
     max-height: 58px;
   }
-  
-  
+
+
   :where(body:has(.prototype-shell)) .approval-workspace .approval-decision {
     gap: 5px;
   }
-  
+
 }

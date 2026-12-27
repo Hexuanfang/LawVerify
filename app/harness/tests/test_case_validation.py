@@ -53,3 +53,28 @@ class CaseValidationTests(unittest.TestCase):
         self.span = {"start": 1, "end": len(self.text)}
         with self.assertRaises(HarnessError):
             self.checked()
+
+    def test_necessary_sources_require_independent_support_at_each_bound_location(self):
+        first, = self.expected.requirements
+        second = replace(first, requirement_id="supplement", evidence_id="supplement", complete_period=False)
+        self.expected = replace(self.expected, requirements=(replace(first, evidence_id="receipt"), second))
+        original = self.check["sources"][0]
+        other = replace(self.evidence, evidence_id="supplement", locator={"paragraph": "2"})
+        reference = other.public()
+        quote = reference.pop("text")
+        reference.update(start=0, end=len(quote), quote=quote, relation="SUPPORT", reason="固定评测回包")
+        extra = {**original, "requirement_id": "supplement", "references": [reference]}
+        self.check["sources"].append(extra)
+        evidence = {"receipt": self.evidence, "supplement": other}
+
+        def check():
+            return validate_check(self.authority, evidence, self.check, self.expected, "issue", self.span)
+
+        self.assertTrue(check()["all_necessary_supported"])
+        extra["references"] = original["references"]
+        self.assertEqual(check()["sources"][1]["error"], INVALID_SOURCE)
+        self.assertFalse(check()["all_necessary_supported"])
+        extra["references"] = []
+        self.assertFalse(check()["all_necessary_supported"])
+        extra["references"] = [{**reference, "relation": "OPPOSE"}]
+        self.assertFalse(check()["all_necessary_supported"])

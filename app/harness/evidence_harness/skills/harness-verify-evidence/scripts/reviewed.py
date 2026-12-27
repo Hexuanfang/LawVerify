@@ -1,4 +1,6 @@
 from importlib import import_module
+import re
+from evidence_harness.core.calculation_inputs import anchored_reference, field_anchor, field_value
 from evidence_harness.core.contracts import MAX_CLAIMS, MAX_EVIDENCE, HarnessError, get_text, require
 from evidence_harness.runtime.skill_runtime import invoke_skill
 
@@ -14,6 +16,43 @@ MAX_ROUNDS = _search.MAX_ROUNDS
 mark_search = _search.mark_search
 queries_for = _search.queries_for
 unresolved_claim = _search.unresolved_claim
+
+
+def loan_contract_inputs(kind, row, req, candidates):
+    """仅核实计算所用合同字段。全案复算继续独立核对借款人、完整流水及金额。"""
+    label = {"loan_balance": "借款本金余额", "loan_interest": "利息合计"}.get(kind)
+    if (not label or row["quote"] != row["statement"]
+            or not re.fullmatch(label + r"\s*[:：]\s*[0-9]{1,16}(?:\.[0-9]{1,2})?\s*元", row["quote"])
+            or not req.necessary or not req.evidence_id or len(candidates) != 1
+            or req.kinds != ("借款合同",) or not req.matter or req.purpose != "借款复算 · " + req.matter):
+        return None
+    source = candidates.get(req.evidence_id)
+    if (not source or field_value(source.text, "借款编号") != req.matter
+            or not field_value(source.text, "借款人") or field_value(source.text, "币种") != "CNY"):
+        return None
+    fields = ["合同本金"] if kind == "loan_balance" else ["合同本金", "年利率"]
+    anchors = [field_anchor(source.text, field) for field in fields]
+    if not all(anchors):
+        return None
+    reason = "已定位合同复算输入，结果须结合放款及还本流水按全案规则核对。"
+    return {"coverage": "FULL", "verdict": "SUPPORTED", "assessment_complete": True, "reason": reason,
+            "missing": [], "references": [anchored_reference(source, anchor, "SUPPORT", reason) for anchor in anchors]}
+
+
+def deadline_judgment_inputs(row, req, candidates):
+    """仅回查裁判输入。签收、期限及日历由全案复算独立核验。"""
+    if (row["quote"] != row["statement"] or not re.fullmatch(r"上诉期限\s*[:：]\s*(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|待核验|待复算)", row["quote"])
+            or not req.necessary or not req.evidence_id or len(candidates) != 1
+            or req.kinds not in (("民事判决书",), ("民事裁定书",))):
+        return None
+    source = candidates.get(req.evidence_id)
+    if (not source or field_value(source.text, "可上诉") != "是"
+            or field_value(source.text, "裁判类型") != req.kinds[0] or not field_value(source.text, "案号")):
+        return None
+    reason = "已核对原审案号、裁判类型和可上诉性，期限须结合签收回证及日历复算。"
+    return {"coverage": "FULL", "verdict": "SUPPORTED", "assessment_complete": True, "reason": reason,
+            "missing": [], "references": [anchored_reference(source, field_anchor(source.text, label), "SUPPORT", reason)
+                                           for label in ("案号", "裁判类型", "可上诉")]}
 
 
 class _ReviewedRun(_Run):
@@ -32,6 +71,7 @@ class _ReviewedRun(_Run):
         self.rows_by_check = {}
         self.requirements = {}
         self.anchors = {}
+        self.calculation_targets = {}
 
     def model_call(self, stage, payload, *, phase=None):
         if self.parent is not None:
@@ -106,6 +146,15 @@ class _ReviewedRun(_Run):
             if not candidates:
                 row.update(coverage="NONE", assessment_complete=True, reason="当前范围内未取得对应材料。")
                 continue
+            if self.calculation_targets and len(self.value.checks) == len(self.claims) == 1:
+                check = self.value.checks[0]
+                if len(check.anchors) == 1:
+                    kind = self.calculation_targets.get(check.check_id)
+                    result = (deadline_judgment_inputs(row, req, candidates) if kind == "appeal_deadline"
+                              else loan_contract_inputs(kind, row, req, candidates))
+                    if result:
+                        row.update(result)
+                        continue
             if (self.parent is not None and self.payment_proofs and len(self.value.checks) == 1
                     and len(self.claims) == len(candidates) == 1 and req.necessary and req.evidence_id
                     and not req.period and not req.complete_period and not req.evidence_fields):

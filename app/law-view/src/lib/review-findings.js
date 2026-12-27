@@ -1,4 +1,4 @@
-import { claimDecisionCurrent, fieldReviewCurrent, reviewDisplayMessage } from './harness.js';
+import { claimDecisionCurrent, fieldReviewCurrent, reviewDiagnosticGroups, reviewDisplayMessage } from './harness.js';
 import { closed, needsSupply } from './review.js';
 
 export const findingGroups = [
@@ -100,12 +100,15 @@ export function reviewFindings(record, documentRows) {
     }
     const mapped = new Map();
     const checks = new Map();
+    const diagnostics=reviewDiagnosticGroups(receipt,items);
+    const linkedDiagnostics=new Map(diagnostics.filter(group=>group.claim).map(group=>[group.claim.check_id,group]));
     const fragmentItems = new Map(items.map((item, index) => [item.fragmentId, {item, index}]));
     const failuresByItem = new Map(items.map(item => [item.id, legalFindings(item)]));
     const representedLegal = new Map();
     for (const claim of review?.checks || []) {
       if (checks.has(claim.check_id)) continue;
-      const match = claim.fragment_id ? fragmentItems.get(claim.fragment_id) : undefined;
+      const linked=linkedDiagnostics.get(claim.check_id);
+      const match = fragmentItems.get(claim.fragment_id||linked?.item.fragmentId);
       const item = match?.item;
       const canLocate = Boolean(item && claim.anchors?.some(anchor => anchor.quote && item.text?.includes(anchor.quote)));
       const category = canLocate ? claimCategory(claim) : 'incomplete';
@@ -125,9 +128,10 @@ export function reviewFindings(record, documentRows) {
           sourceReasons.push([failure.title, failure.reason].filter(Boolean).join(' · '));
         }
       }
-      const detail = [...new Set([...sourceReasons, claim.reason && reviewDisplayMessage(claim.reason), !canLocate && '当前主张尚无法绑定可定位的核验原文。'].filter(Boolean))].join(' · ');
+      const detail = [...new Set([...sourceReasons, claim.reason && reviewDisplayMessage(claim.reason),
+        ...[...(linked?.reasons||[])].map(reviewDisplayMessage), !canLocate && '当前主张尚无法绑定可定位的核验原文。'].filter(Boolean))].join(' · ');
       findings.push({ ...base, id: JSON.stringify([document.id, 'claim', claim.check_id]), category,
-        title: claim.statement, detail, itemId: canLocate ? item.id : undefined, claimId: canLocate ? claim.check_id : undefined, itemOrder:match?.index,
+        title: claim.statement, detail, itemId: canLocate ? item.id : undefined, claimId: canLocate && claim.fragment_id ? claim.check_id : undefined, itemOrder:match?.index,
         reviewState: category === 'supported' && claimDecisionCurrent(receipt, claim) ? '律师已确认' : '待复核' });
     }
     for (const [itemOrder, item] of items.entries()) {
@@ -144,7 +148,8 @@ export function reviewFindings(record, documentRows) {
       }
     }
     const seenDiagnostics = new Set();
-    for (const diagnostic of review?.diagnostics || []) {
+    for (const {row:diagnostic,anchor,reasons,quotes:rangeQuotes,claim:linkedClaim} of diagnostics) {
+      if(linkedClaim&&checks.has(linkedClaim.check_id))continue;
       if (diagnostic.kind === 'CLAIM_NOT_EXECUTED' && checks.has(diagnostic.check_id)) continue;
       const quotes = diagnostic.anchor_refs?.map(anchor => anchor.quote).filter(Boolean) || [];
       const id = JSON.stringify([document.id, 'diagnostic', diagnostic.kind, diagnostic.field_id, diagnostic.check_id, diagnostic.anchor_refs, diagnostic.reason]);
@@ -157,9 +162,13 @@ export function reviewFindings(record, documentRows) {
         continue;
       }
       const claim = checks.get(diagnostic.check_id);
-      const item = items.find(row => row.fragmentId === claim?.fragment_id && Boolean(claim?.fragment_id));
-      findings.push({ ...base, id, category: 'incomplete', title: quotes.join(' / ') || '待核原文范围',
-        detail: reviewDisplayMessage(diagnostic.reason) || '请检查拆解结果与待核范围。', itemId: item?.id,
+      const matches=anchor?items.filter(row=>row.fragmentId===anchor.block_id &&
+        [...rangeQuotes].every(quote=>row.text?.includes(quote))):[];
+      const item = anchor ? (matches.length===1?matches[0]:null) :
+        items.find(row => row.fragmentId === claim?.fragment_id && Boolean(claim?.fragment_id));
+      findings.push({ ...base, id, category: 'incomplete', decompositionGap:diagnostic.kind==='DECOMPOSITION_UNRESOLVED',
+        title: [...rangeQuotes].join(' / ') || quotes.join(' / ') || item?.text || '待核原文范围',
+        detail: [...reasons].map(reviewDisplayMessage).join(' · ') || '请检查拆解结果与待核范围。', itemId: item?.id,
         claimId: item && claim?.check_id, reviewState: '待处理' });
     }
     if (!items.length && !review?.checks?.length) findings.push({ ...base, id: JSON.stringify([document.id, 'pending']), category: 'incomplete',

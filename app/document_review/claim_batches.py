@@ -11,7 +11,7 @@ from threading import BrokenBarrierError
 from time import monotonic, sleep
 from uuid import uuid4
 
-from desktop_backend.files import MAX_MESSAGE, directory, encode, publish, read_file
+from desktop_backend.files import MAX_MESSAGE, directory, encode, extended_path, publish, read_file
 from desktop_backend.workspace import exclusive_lock
 
 
@@ -52,14 +52,14 @@ def checkpoint_lock(path):
 
 class ClaimBatchCache:
     def __init__(self, path, identity, generation=0, refresh_ids=(), prior_paths=(), retry=False):
-        self.path = directory(Path(path))
+        self.path = directory(extended_path(path))
         self.identity = identity
         self.generation = generation
         self.refresh_ids = frozenset(refresh_ids)
         self.prior_paths = []
         for row in prior_paths:
             try:
-                self.prior_paths.append((directory(Path(row["path"])), row["generation"]))
+                self.prior_paths.append((directory(extended_path(row["path"])), row["generation"]))
             except (OSError, ValueError):
                 continue
         self.retry = retry

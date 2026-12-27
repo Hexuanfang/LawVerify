@@ -283,6 +283,7 @@ class Reviews:
                 receipt = snapshot.get('harnessReceipts', {}).get(review.get('documentId'), {})
             supplement_tasks = pending_supplements(snapshot, document, receipt)
             retry = review.get("retryIncomplete")
+            audit_only = review.get("auditOnly", False)
             if retry and (self.history is None or receipt.get("historyRunId") != retry or selection is not None
                           or review.get("forceFull") or not review.get("allowOnline")):
                 raise RequestError("原核验回执已变化，已停止定向重试。")
@@ -327,11 +328,17 @@ class Reviews:
                 with self.workspace.lock():
                     prior = self.history.select(case_id, review["documentId"], request["revision"], include_partial=True)
                 if retry:
-                    if not prior or prior["run_id"] != retry or prior["status"] != "PARTIAL" or prior["document_sha256"] != review["hash"]:
+                    expected = "COMPLETE" if audit_only else "PARTIAL"
+                    if not prior or prior["run_id"] != retry or prior["status"] != expected or prior["document_sha256"] != review["hash"]:
                         raise RequestError("找不到当前文书的原部分回执。")
+                    # 定向重试也会复用已完成片段。命中准备缓存时仍须回查受管原件，
+                    # 避免文件损坏后继续使用旧索引并派发新的请求。
+                    with self.workspace.lock():
+                        self.history.current_review(prior, snapshot, require_projection=True)
                     details = document.get("reviewContext", {}).get("caseDetails", {})
                     number = details.get("caseNumber", "")
-                    (folder / "retry-incomplete.json").write_bytes(encode({"runId": retry, "caseNumber": number}))
+                    (folder / "retry-incomplete.json").write_bytes(encode({"runId": retry, "caseNumber": number,
+                                                                            "auditOnly": audit_only}))
                 if prior is not None and ((prior["status"] == "PARTIAL" and prior["receipt"].get("omitted_materials", []) == omitted)
                                           or (prior["status"] == "COMPLETE" and not omitted)):
                     (folder / "prior-review.json").write_bytes(encode(prior))
@@ -450,6 +457,11 @@ class Reviews:
                 with self.workspace.lock():
                     current = self.workspace.latest(case_id)
                     if current is None or job["cancelled"].is_set():
+                        # 已完成计算但取消交付时，只清理本轮已发布完整结果的检查点。
+                        # 未完成批次和上一轮检查点仍可按原规则恢复。
+                        if (job["cancelled"].is_set() and checkpoint_path is not None and audit
+                                and audit.published("D7.publish", include_partial=False)):
+                            checkpoint_path.unlink(missing_ok=True)
                         raise RequestError("案卷已撤去或核验已取消。")
                     try:
                         self.history.save(case_id, review["documentId"], request["revision"], run_id, result, dependencies, materials)
@@ -547,6 +559,9 @@ class Reviews:
                     or review.get("stage") not in STAGES or type(request.get("revision")) is not int or request["revision"] < 1
                     or type(review.get("forceFull", False)) is not bool
                     or type(review.get("allowOnline", False)) is not bool
+                    or type(review.get("auditOnly", False)) is not bool
+                    or review.get("auditOnly") and (op != "startEvidenceReview" or not review.get("retryIncomplete")
+                                                      or review.get("resumeRunId") or review.get("claimSelection"))
                     or ("retryIncomplete" in review and (op not in {"startEvidenceReview", "getEvidencePreparation"}
                         or not is_id(review["retryIncomplete"]) or not review.get("allowOnline") or index_only))
                     or ("maxPoints" in review and (type(review["maxPoints"]) is not int or not 0 <= review["maxPoints"] <= 2**31))

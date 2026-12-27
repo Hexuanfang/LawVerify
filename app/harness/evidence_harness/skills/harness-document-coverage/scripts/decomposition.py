@@ -16,7 +16,7 @@ block_offsets = import_module("...harness-source-projection.scripts.projection",
 
 PLAN_FILE = "decomposition-plan.json"
 RULE_VERSION = "decomposition-input-v1"
-STRUCTURE_VERSION = "docx-structure-v1"
+STRUCTURE_VERSION = "docx-structure-v2"
 
 
 def fingerprint(value):

@@ -61,6 +61,8 @@ try{
       const request=JSON.parse(input.payload);
       switch(request.op){
         case 'listWorkspaceCases':return wrap([snapshot.id]);
+        case 'getEvidenceTaskAudit':return wrap({runId:request.review.runId,state:'completed'});
+        case 'getEvidenceReview':return wrap({decisions:[],decisionConflicts:[],receipt:{}});
         case 'loadWorkspaceCase':return wrap({revision,snapshot});
         case 'saveDocumentProjection':snapshot=request.snapshot;revision++;sessionStorage.setItem('synthetic-snapshot',JSON.stringify(snapshot));sessionStorage.setItem('synthetic-revision',String(revision));return wrap(revision);
         case 'loadClaimApprovalDraft':return wrap(drafts[request.documentId]||null);

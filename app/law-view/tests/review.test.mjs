@@ -5,6 +5,22 @@ import { applyDatePlan, canPass, changeMaterial, confirmMaterialChange, dateChan
 import { canResumeReview, claimReviewFragmentReady, claimReviewNote, claimReviewReady, importHarnessReceipt, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from '../src/lib/harness.js';
 const demo=JSON.parse(readFileSync(new URL('../src/data/demo.json',import.meta.url),'utf8'));
 
+test('回执没有页码时保留原文位置，旧案卷恢复时清除推定的首页',async()=>{
+  const {fromSnapshot}=await import('../src/lib/native.js');
+  const record={documents:[{id:'draft',sha256:'hash'}],materials:[],items:[]};
+  const references=[{quote:'甲',locator:{location:{position:'#/texts/2',pages:[]}}},
+    {quote:'乙',locator:{location:{pages:[3]}}}];
+  const result={conclusion:{status:'REVIEW_REQUIRED'},evidence:{claims:[{references}]}};
+  const receipt={document:{sha256:'hash'},items:[{fragment_id:'a',text:'原文',result}]};
+  const imported=importHarnessReceipt(receipt,record,'draft');
+  const item=imported.items[0];
+  assert.deepEqual(item.refs.map(ref=>ref.page),[null,3]);
+  assert.equal(item.refs[0].position,'#/texts/2');
+  const before={...imported,items:[{...item,refs:item.refs.map(ref=>({...ref,page:1}))}]};
+  assert.deepEqual(fromSnapshot(before).items[0].refs.map(ref=>ref.page),[null,3]);
+  assert.equal(before.items[0].refs[0].page,1);
+});
+
 test('已支持付款的覆盖统计在回执导入和旧案卷重新打开后均显示事实获支持',async()=>{
   const {fromSnapshot}=await import('../src/lib/native.js');
   const record={documents:[{id:'draft',sha256:'hash'}],materials:[],items:[]};
@@ -145,6 +161,42 @@ test('partial receipt explains execution failures and keeps already confirmed re
   assert.match(reviewReceiptMessage(receipt),/1 项未完成.*已复用 1 项.*模型调用超时 1 项/);
 });
 
+test('仅缺模型授权时保留待复核状态，旧回执重开不新增补证待办',async()=>{
+  const {fromSnapshot,toSnapshot}=await import('../src/lib/native.js');
+  const {taskOverview}=await import('../src/lib/audit-tasks.js');
+  const record={documents:[{id:'draft',file:{hash:'hash'}}],materials:[],items:[]};
+  const result={conclusion:{status:'INCOMPLETE'},evidence:{claims:[],issues:[{stage:'split',code:'MODEL_TRANSFER_NOT_ALLOWED'}]}};
+  const receipt={document:{sha256:'hash'},summary:{complete:false},items:[{fragment_id:'a',text:'主张甲。',result}]};
+  const next=importHarnessReceipt(receipt,record,'draft','hash');
+  const item=next.items[0];
+  assert.equal(item.status,'review');
+  assert.equal(needsSupply(item),false);
+  assert.equal(canPass(item),false);
+  assert.equal(taskOverview(next).count,0);
+  const old=toSnapshot({...next,items:[{...item,status:'missing'}]});
+  assert.equal(fromSnapshot(old).items[0].status,'review');
+  assert.equal(taskOverview(fromSnapshot(old)).count,0);
+  assert.equal(needsSupply({...item,supplement:{pending:true}}),true);
+  const missing={...result,evidence:{...result.evidence,claims:[{missing:['原始回单']}]}};
+  assert.equal(needsSupply({...item,status:'missing',harnessResult:missing}),true);
+  assert.equal(fromSnapshot({...old,items:[{...item,status:'missing',harnessResult:missing}]}).items[0].status,'missing');
+});
+
+test('a supplement recheck distinguishes full document coverage from selected claims',()=>{
+  const selection={
+    supplement_task_ids:['s1','s2'],requested_check_ids:[],full_scope_required:true,
+    required_fragment_ids:['a','b','c'],executed_fragment_ids:['a','b'],pending_fragment_ids:['c'],
+  };
+  const receipt={summary:{complete:false},items:[],reuse:{claimSelection:selection}};
+  const full=reviewReceiptMessage(receipt);
+  assert.match(full,/关联 2 项补证待办。重核范围为全文 3 个片段。实际收到 2 个重核片段回执，1 个未返回/);
+  assert.doesNotMatch(full,/指定 0 项主张/);
+  const targeted={...selection,full_scope_required:false,requested_check_ids:['claim-1']};
+  const partial=reviewReceiptMessage({...receipt,reuse:{claimSelection:targeted}});
+  assert.match(partial,/关联 2 项补证待办。指定 1 项主张/);
+  assert.doesNotMatch(partial,/全文/);
+});
+
 test('material changes are queued per page and a single confirmation restores only unaffected prior conclusions',()=>{
   const first=changeMaterial(demo,'delivery',2,'第 2 页人工修正');
   assert.equal(first.items[1].status,'review');
@@ -182,6 +234,29 @@ test('receipt keeps specialty configuration and actual result as independent sta
   assert.deepEqual(saved.specialtyConfiguration,specialty_configuration);
   assert.deepEqual(saved.caseReview,case_review);
   assert.equal(importHarnessReceipt(receipt,record,'claim').items[0].coverage.find(row=>row[0]==='金额复算')[1],'存在矛盾');
+});
+
+test('货款余额片段缺证时仅使用同一原文已核实的全案复算解释，保留初核回执',()=>{
+  const text='货款余额：60元',anchor={start:96,end:104,quote:text};
+  const record={documents:[{id:'draft',sha256:'doc'}],materials:[],items:[]};
+  const probe={statement:'货款余额复算',quote:text,assessment_complete:true,verdict:'INDETERMINATE',reason:'缺完整流水'};
+  const claim={check_id:'check',binding:'binding',fragment_id:'b12',element_type:'E-CALC',statement:text,anchors:[anchor],
+    status:'SUPPORTED',source_results:[{required:true,status:'SUPPORTED'}],result_refs:[{kind:'CASE_REVIEW',result_id:'sale',fragment_id:'b12'}]};
+  const receipt={document:{sha256:'doc'},scope:{index_generation:'index'},
+    claim_review:{schema_version:1,binding:{document_version:'doc',index_generation:'index'},checks:[claim]},
+    specialty_configuration:[{kind:'sale_balance',id:'sale',checkId:'check',state:'BOUND'}],
+    case_review:{calculations:[{kind:'sale_balance',calculation_id:'sale',target_check_id:'check',status:'SUPPORTED',anchor,
+      reason:'完整流水已核实，余额为60元',references:[{quote:'付款40元'}]}]},
+    items:[{fragment_id:'b12',text,result:{conclusion:{status:'REVIEW_REQUIRED'},evidence:{claims:[probe]},
+      review:{checks:[{check_id:'check',all_necessary_supported:true}]}}}]};
+  const project=()=>importHarnessReceipt(receipt,record,'draft').items[0];
+  assert.equal(project().reason,'完整流水已核实，余额为60元');
+  assert.equal(project().harnessResult.evidence.claims[0].reason,'缺完整流水');
+  receipt.case_review.calculations[0].anchor={...anchor,start:12,end:20};
+  assert.equal(project().reason,'缺完整流水');
+  receipt.case_review.calculations[0].anchor=anchor;
+  claim.source_results[0].status='MISSING_EVIDENCE';
+  assert.equal(project().reason,'缺完整流水');
 });
 
 test('a saved revision invalidates changed item references and binds automatic review to its specific input',()=>{

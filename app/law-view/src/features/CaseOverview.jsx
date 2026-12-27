@@ -1,14 +1,55 @@
 import { materialProgress } from '../lib/material-scope.js';
 import { taskOverview } from '../lib/audit-tasks.js';
 import { useState } from 'react';
-import { Button, FileBadge, Icon } from '../components/ui.jsx';
+import { Button, FileBadge, Icon, Modal } from '../components/ui.jsx';
+import { workspace } from '../lib/native.js';
 import { BatchIntakeDialog } from './BatchIntake.jsx';
 import { caseDocuments, documentWorkAction, workingDocumentLabel } from '../lib/case-documents.js';
 import { pendingEditReview } from '../lib/claim-adjustment.js';
 import { pendingSupplementTasks, supplementStates, supplementTaskState } from '../lib/supplement-tasks.js';
 import './review-findings.css';
 
-export function CaseOverview({record,native,busy,notice,preparation,run,restoredRun,requestCount=0,preferredDocumentId,onDocument,onMaterials,onReport,onRequests,onImport,onPrepareMaterials}) {
+function CaseBudget({record,revision,busy}) {
+  const [status,setStatus]=useState(null),[saving,setSaving]=useState(false),[error,setError]=useState('');
+  const [limit,setLimit]=useState(''),[reason,setReason]=useState(''),[id,setId]=useState('');
+  const valid=!!status&&/^[0-9]+$/.test(limit)&&Number(limit)>status.maxPoints&&Number(limit)<=2147483648&&reason.trim();
+  async function load(){
+    setSaving(true);setError('');setLimit('');setReason('');
+    try{
+      setStatus(await workspace('getCaseBudget',{caseId:record.id,revision}));
+      setId(crypto.randomUUID());
+    }catch(issue){setError(issue.message);}
+    finally{setSaving(false);}
+  }
+  async function extend(){
+    if(!valid||busy||saving)return;
+    setSaving(true);setError('');
+    try{
+      const current=await workspace('extendCaseBudget',{caseId:record.id,revision,extensionId:id,
+        previousCap:status.maxPoints,newCap:Number(limit),committedPoints:status.committedPoints,reason:reason.trim()});
+      setStatus(current);setLimit('');setReason('');setId(crypto.randomUUID());
+    }catch(issue){setError(issue.message);}
+    finally{setSaving(false);}
+  }
+  return <>
+    <Button className="light" disabled={busy||saving} onClick={load}>案卷积分</Button>
+    {!status&&error&&<span role="alert" className="warn">{error}</span>}
+    {status&&<Modal open title="案卷积分" onClose={()=>{if(!saving)setStatus(null);}}>
+      <div className="body">
+        <p>{record.title}</p>
+        <p>累计上限 {status.maxPoints} 积分 · 已用 {status.committedPoints} · 预留 {status.reservedPoints}</p>
+        {status.extensions.map(row=><p key={row.id}>已追加 {row.newCap-row.previousCap} 积分，累计上限 {row.newCap} · {row.reason} · {new Date(row.timeMs).toLocaleString('zh-CN')}</p>)}
+        <label className="field">追加后累计上限<input inputMode="numeric" maxLength={10} value={limit} disabled={saving} onChange={event=>setLimit(event.target.value)}/></label>
+        <label className="field">追加原因<input maxLength={300} value={reason} disabled={saving} onChange={event=>setReason(event.target.value)}/></label>
+        {valid&&<p>本次追加 {Number(limit)-status.maxPoints} 积分。确认后记入审计，核验需另行启动。</p>}
+        {error&&<p role="alert" className="warn">{error}</p>}
+      </div>
+      <footer><Button disabled={saving} onClick={()=>setStatus(null)}>关闭</Button><Button primary disabled={!valid||busy||saving} onClick={extend}>确认追加</Button></footer>
+    </Modal>}
+  </>;
+}
+
+export function CaseOverview({record,native,busy,notice,preparation,run,restoredRun,requestCount=0,preferredDocumentId,onDocument,onMaterials,onReport,onRequests,onImport,onPrepareMaterials,budgetRevision}) {
   const [intake,setIntake]=useState(false),[message,setMessage]=useState('');
   const rows=caseDocuments(record,native),targets=rows.filter(row=>row.state!=='reference');
   const count=state=>rows.filter(row=>row.state===state).length;
@@ -36,7 +77,7 @@ export function CaseOverview({record,native,busy,notice,preparation,run,restored
   }
   return <div className="case-overview-screen">
     <main className="page case-overview">
-      <header className="heading"><div><h1>案件工作台</h1><p>跟踪各文书的当前版本、核验进度和补证事项。</p></div><div className="actions"><Button className="light" icon="book" disabled={busy||!targets.length} onClick={onReport}>查看核验报告</Button><Button primary icon="upload" disabled={busy} onClick={()=>setIntake(true)}>批量入卷</Button></div></header>
+      <header className="heading"><div><h1>案件工作台</h1><p>跟踪各文书的当前版本、核验进度和补证事项。</p></div><div className="actions">{budgetRevision&&<CaseBudget record={record} revision={budgetRevision} busy={busy}/>}<Button className="light" icon="book" disabled={busy||!targets.length} onClick={onReport}>查看核验报告</Button><Button primary icon="upload" disabled={busy} onClick={()=>setIntake(true)}>批量入卷</Button></div></header>
       {(rows.length>0||record.materials.length>0)&&<div className="library-summary workbench-summary" aria-label="案件办理进度"><span><b>{targets.length}</b> 份待核文书</span><span><b>{complete}</b> 份复核完成</span><span><b>{record.materials.length}</b> 份材料</span><span><b>{requestCount}</b> 项补证待办</span></div>}
       <section className="panel workbench-docs" aria-label="文书管理"><header className="panel-head between"><div><h2>待核文书 <small>{rows.length} 份</small></h2><p>根据各文书当前状态继续对应办理事项。</p></div>{next?<span className="status blue">建议继续办理</span>:rows.length>0&&complete===targets.length?<span className="status green">全部复核完成</span>:null}</header>
         {(message||notice)&&<p role="status" className="notice">{message||notice.message}</p>}

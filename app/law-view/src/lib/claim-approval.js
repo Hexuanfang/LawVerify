@@ -20,8 +20,15 @@ export function restoreApprovalDraft(draft,identity,document=null){
       const previous=JSON.parse(draft.identity),current=JSON.parse(identity),oldRevision=previous.at(-1)?.edit_revision||0,newRevision=current.at(-1)?.edit_revision;
       if(stable(previous.slice(0,-1))===stable(current.slice(0,-1))&&!(Number.isInteger(newRevision)&&newRevision<oldRevision)){
         const affected=new Set(Number.isInteger(newRevision)&&newRevision>oldRevision?(document?.claimEdits?.operations||[]).slice(oldRevision,newRevision).flatMap(op=>op.affectedCheckIds||[]):[]);
+        const specialties=Object.fromEntries(Object.entries(draft.specialties||{}).filter(([,value])=>
+          !affected.has(value.checkId)&&!value.requiredCheckIds?.some(id=>affected.has(id))));
+        for(const [id,value] of Object.entries(specialties)){
+          const rule=(value.parameters||value.comparison)?.ruleSpecialtyId;
+          if(rule&&!specialties[rule])delete specialties[id];
+        }
         return {identity,entries:Object.fromEntries(Object.entries(draft.entries).filter(([id])=>!affected.has(id))),lastSelected:affected.has(draft.lastSelected)?null:draft.lastSelected,
-          ...(draft.specialties?{specialties:Object.fromEntries(Object.entries(draft.specialties).filter(([,value])=>!affected.has(value.checkId)))}:{})};
+          ...(draft.specialties?{specialties}:{}),
+          ...(draft.saleBindings?{saleBindings:Object.fromEntries(Object.entries(draft.saleBindings).filter(([id])=>specialties[id]))}:{})};
       }
     }
   }catch{/* 已损坏或不匹配的本地办理草稿不参与批准。 */}
@@ -114,20 +121,55 @@ export function currentCheckChoice(row,choice){
   return choice&&stable(choice.anchors)===stable(row.anchors)&&(!row.claim||row.originalScope||choice.claimBinding===row.claim.binding)?choice:null;
 }
 
-export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSources}){
+export function specialtyChoice(previous,choice){
+  if(!previous?.requiredSources?.length)return choice;
+  if(previous.evidenceId!==choice.evidenceId)throw new Error('主要来源已变化，请先核对必要证据组。');
+  return {...choice,requiredSources:previous.requiredSources,...(previous.purpose?{purpose:previous.purpose}:{})};
+}
+
+export function sameEvidenceGroup(a,b){
+  return text(a.purpose)===text(b.purpose)&&stable(a.requiredSources??[])===stable(b.requiredSources??[]);
+}
+
+export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSources,materials}){
   if(!canApproveClaim(row))return '该主张尚无可确认的原文与核验绑定。';
   if(!choice?.approved)return '';
   if(!currentCheckChoice(row,choice))return '当前主张原文或绑定已变化，请重新选择专项配置。';
   if(!text(choice.issue)||row.statement.length>4000)return '请填写有效的核验事项或争点。';
+  if(choice.purpose!=null&&(typeof choice.purpose!=='string'||choice.purpose.length>500))return '主要来源证明目的最多 500 字。';
   const procedures=asList(choice.procedureSourceIds);
+  const group=asList(choice.requiredSources);
+  if(choice.requiredSources!=null&&!Array.isArray(choice.requiredSources))return '请重新核对必要证据组及主要来源。';
+  if(group.length){
+    const ids=[choice.evidenceId,...group.map(item=>item?.evidenceId)];
+    if(procedures.length||group.length>10||new Set(ids).size!==ids.length||ids.some(id=>!text(id)||asList(row.sources).filter(source=>source.id===id).length!==1))
+      return '请重新核对必要证据组及主要来源。';
+    if(group.some(item=>item.purpose!=null&&(typeof item.purpose!=='string'||item.purpose.length>500)))
+      return '请核对各项证明目的，每项最多 500 字。';
+    if(materials&&ids.some(id=>{
+      const kind=materials[row.sources.find(source=>source.id===id)?.materialId]?.kind;
+      return !materialTypes.includes(kind)||kind==='未分类';
+    }))return '必要证据组中仍有材料待分类。';
+  }
   if(procedures.length){
+    if(text(choice.matter).length>160||text(choice.issue).length>500)return '对照事项最多 160 字，争点最多 500 字。';
+    if(text(caseInfo.plaintiff)===text(caseInfo.defendant))return '请分别确认原告与被告身份。';
+    if(new Set(procedures).size!==procedures.length||procedures.some(id=>procedureSources.filter(source=>source.id===id).length!==1))return '专项文书原文无法唯一定位，请重新选择。';
     if(!text(choice.matter)||!text(caseInfo.plaintiff)||!text(caseInfo.defendant)||!['原告','被告'].includes(caseInfo.side)||procedures.length>10||procedures.some(id=>!procedureSources.some(source=>source.id===id)))return '请补齐一审专项对照事项、当事人及对应原件。';
   }else{
     if(!asList(choice.kinds).length||choice.kinds.some(kind=>kind==='未分类'||!materialTypes.includes(kind)))return '请选择必要的证据类型。';
     if((choice.first||choice.last)&&(!choice.first||!choice.last||choice.first>choice.last))return '请确认完整且有效的起止日期。';
-    if(choice.evidenceId&&!asList(row.sources).some(source=>source.id===choice.evidenceId))return '所选来源已变化，请选择当前候选原件。';
+    if(choice.evidenceId&&asList(row.sources).filter(source=>source.id===choice.evidenceId).length!==1)return '所选来源已变化，请选择当前候选原件。';
+    if(choice.evidenceId&&materials){
+      const kind=materials[row.sources.find(source=>source.id===choice.evidenceId)?.materialId]?.kind;
+      if(!kind||!choice.kinds.includes(kind))return '主要来源的材料类型已变化，请重新确认。';
+    }
     if(choice.completePeriod&&(!choice.evidenceId||!choice.account||!choice.channel||!choice.first||!choice.last))return '完整期间检查需要原件、账户、渠道及起止日期。';
-    if(choice.eventKind&&(!choice.matter||!Object.values(choice.facts||{}).some(value=>text(value))))return '请填写事件事项及已核实事实。';
+    if(choice.completePeriod&&materials){
+      const material=materials[row.sources.find(source=>source.id===choice.evidenceId)?.materialId];
+      if(!material||material.account!==choice.account||material.channel!==choice.channel)return '请核对与材料一致的账户及渠道。';
+    }
+    if(choice.eventKind&&(!choice.matter||!['amount','date','identifier','currency'].some(field=>text(choice.facts?.[field]))))return '请填写事件事项及已核实事实。';
   }
   if(Object.values(choice.facts||{}).some(value=>text(value)&&!row.statement.includes(text(value))))return '已填写的事实未能在对应检查项原文中找到，请更正或清空。';
   return '';
@@ -136,13 +178,15 @@ export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSource
 export function bulkApprovalEntries(rows,draft,checkValue,validation){
   const entries=new Map();
   const needsReview=[];
+  const issues={};
   for(const row of rows){
     if(!canApproveClaim(row)||['approved','deferred'].includes(approvalEntry(draft,row)?.decision))continue;
     const entry=approvalDecisionEntry(row,'approved',checkValue(row));
-    if(approvalIssue(row,entry.choice,validation))needsReview.push(row.candidate_id);
+    const issue=approvalIssue(row,entry.choice,validation);
+    if(issue){needsReview.push(row.candidate_id);issues[row.candidate_id]=issue;}
     else entries.set(row.candidate_id,entry);
   }
-  return {entries:Object.fromEntries(entries),approved:entries.size,needsReview};
+  return {entries:Object.fromEntries(entries),approved:entries.size,needsReview,...(needsReview.length?{issues}:{})};
 }
 
 export function approvalTotals(rows,draft){

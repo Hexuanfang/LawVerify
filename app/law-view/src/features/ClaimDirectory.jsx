@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Button, Icon } from '../components/ui.jsx';
 import { claimDirectory, rowClaimId } from '../lib/claim-directory.js';
 import { findingGroups } from '../lib/review-findings.js';
+import { reviewDiagnosticGroups } from '../lib/harness.js';
 import { FindingBadge } from './ReviewFindings.jsx';
 
 export { claimDirectoryRows,claimStatusLabels } from '../lib/claim-directory.js';
@@ -11,7 +12,7 @@ export function ClaimDirectory({record,doc,itemId,claimId,onPick,busy,native,fil
   const search=query??localQuery,changeSearch=setQuery||setLocalQuery;
   const {all,done,groups,current}=useMemo(()=>directory||claimDirectory(record,doc?.id,'doc',filter,search,native,{type,sort}),
     [directory,record,doc?.id,filter,search,native,type,sort]);
-  const diagnostics=record.harnessReceipts?.[doc?.id]?.claimReview?.diagnostics||[];
+  const diagnostics=reviewDiagnosticGroups(record.harnessReceipts?.[doc?.id],record.items.filter(item=>item.docId===doc?.id)).filter(({row})=>row.kind!=='MISSING_FIELD');
   return <aside className="claim-directory"><header className="claim-directory-heading side-head compact review-directory-head"><div className="between"><h2>复核清单</h2><small>{done}/{all.length}</small></div><progress value={done} max={all.length||1} aria-label="律师复核进度"/>
     <div className="claim-directory-filters review-tabs" role="group" aria-label="主张状态筛选">{[['pending',`待处理 ${all.length-done}`],['all','全部'],['done','已处理']].map(([value,label])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label}</button>)}</div>
     <label className="claim-directory-search"><input aria-label="搜索主张" placeholder="搜索主张、原文或位置" value={search} onChange={event=>changeSearch(event.target.value)}/></label>

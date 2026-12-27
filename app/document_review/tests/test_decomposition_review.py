@@ -69,6 +69,31 @@ def resign(plan):
 
 
 class D5ReviewTests(unittest.TestCase):
+    def test_sale_fields_are_independent_complete_records(self):
+        facts = ("买卖合同编号：S2", "买方：甲", "核算截止日：2025-03-01", "已到期货款：100.00", "货款余额：60元")
+        plan = self.reviewed(self.structure("事实与理由", *facts, online=True))
+        self.assertEqual([row["statement"] for row in plan["checks"]], list(facts))
+        self.assertTrue(all(row["review_basis"] == "INDEPENDENT_MECHANICAL" for row in plan["checks"]))
+        self.assertEqual(plan["checks"][-1]["element_type"], "E-CALC")
+        for text in ("买卖合同编号：S2（待核）", "买方：甲或乙，尚待确认", "核算截止日：2025-02-30", "已到期货款：100.00元，尚未核实"):
+            with self.subTest(text=text):
+                plan = self.reviewed(self.structure("事实与理由", text, online=True))
+                self.assertFalse(any(row.get("review_basis") == "INDEPENDENT_MECHANICAL" for row in plan["checks"]))
+
+    def test_loan_fields_and_totals_require_complete_unqualified_records(self):
+        facts = ("借款编号：L1", "借款人：甲", "余额截止日：2025-03-01", "计息截止日：2025-02-28",
+                 "合同本金：100000.00", "年利率：12%", "实际放款日：2025-01-01")
+        totals = ("借款本金余额：80000元", "利息合计：1755.62元")
+        plan = self.reviewed(self.structure("事实与理由", *facts, *totals, online=True))
+        self.assertEqual([row["statement"] for row in plan["checks"]], [*facts, *totals])
+        self.assertEqual([row["element_type"] for row in plan["checks"]], ["E-FACT"] * len(facts) + ["E-CALC"] * 2)
+        self.assertTrue(all(row["review_basis"] == "INDEPENDENT_MECHANICAL" for row in plan["checks"]))
+        for text in ("借款人：甲或乙", "计息截止日：2025-02-30", "合同本金：100000.00，尚未核实",
+                     "年利率：12%或15%", "利息合计：1755.62元，待核"):
+            with self.subTest(text=text):
+                plan = self.reviewed(self.structure("事实与理由", text, online=True))
+                self.assertFalse(any(row.get("review_basis") == "INDEPENDENT_MECHANICAL" for row in plan["checks"]))
+
     def test_mechanical_payment_requires_complete_independent_coverage(self):
         from document_review.claim_preparation import prepare_payment_claims
 

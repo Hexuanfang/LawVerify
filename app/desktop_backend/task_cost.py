@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 import json
 import sqlite3
+from time import time_ns
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 from uuid import UUID
@@ -214,8 +215,15 @@ def batch_refunded(audit, run_id, batch_id):
             and all(owner == account and state in {"refunded", "not_sent"} for owner, state in rows))
 
 
+def effective_budget(db):
+    # 案卷首次授权仍用于作业身份校验。追加授权与原预算在同一账本中读取。
+    return db.execute("""SELECT COALESCE((SELECT MAX(new_cap) FROM budget_extensions
+                           WHERE account_sha256=budget.account_sha256),cap),account_sha256
+                           FROM budget WHERE singleton=1""").fetchone()
+
+
 def totals(db):
-    cap = db.execute("SELECT cap FROM budget WHERE singleton=1").fetchone()
+    cap = effective_budget(db)
     result = {"maxPoints": cap[0] if cap else None, "committedPoints": 0, "reservedPoints": 0,
               "unknownRequests": [], "unknownAttempts": [], "unpricedRequests": 0}
     for request, points, state, run_id in db.execute("""SELECT a.request_id,a.points,e.state,a.run_id FROM attempts a
@@ -229,7 +237,43 @@ def totals(db):
             result["unpricedRequests"] += 1
         else:
             result["committedPoints" if state == "completed" else "reservedPoints"] += points
+    result["extensions"] = [
+        {"id": key, "revision": revision, "previousCap": before, "newCap": after,
+         "committedPoints": used, "reason": reason, "timeMs": at // 1_000_000}
+        for key, revision, before, after, used, reason, at in db.execute(
+            """SELECT extension_id,revision,previous_cap,new_cap,committed,reason,at_ns
+               FROM budget_extensions ORDER BY new_cap""")]
     return result
+
+
+def case_budget(db, original_cap, revision, request):
+    """调用方持有案卷作业锁、工作区锁及 SQLite 写事务。"""
+    account = account_identity()
+    initial = db.execute("SELECT cap,account_sha256 FROM budget WHERE singleton=1").fetchone()
+    if initial is None or initial != (original_cap, account):
+        raise RequestError("当前账号或案卷初始预算与审计记录不一致。")
+    status = totals(db)
+    if request["op"] == "getCaseBudget":
+        return status
+    key, before, after = request.get("extensionId"), request.get("previousCap"), request.get("newCap")
+    used, reason = request.get("committedPoints"), request.get("reason")
+    if (not is_id(key) or any(type(value) is not int for value in (before, after, used))
+            or not 0 <= before < after <= 2**31 or not isinstance(reason, str) or not 0 < len(reason.strip()) <= 300):
+        raise RequestError("请核对追加后的累计积分上限和原因。")
+    change = (revision, account, before, after, used, reason.strip())
+    previous = db.execute("""SELECT revision,account_sha256,previous_cap,new_cap,committed,reason
+                             FROM budget_extensions WHERE extension_id=?""", (key,)).fetchone()
+    if previous:
+        if previous != change:
+            raise RequestError("本次追加编号已用于其他授权。")
+        return status
+    if (status["reservedPoints"] or status["unknownRequests"] or status["unpricedRequests"]
+            or db.execute("SELECT 1 FROM runs WHERE state='running' LIMIT 1").fetchone()):
+        raise RequestError("请先完成当前任务和账务核对。")
+    if before != status["maxPoints"] or used != status["committedPoints"]:
+        raise RequestError("案卷积分记录已变化，请重新核对。")
+    db.execute("INSERT INTO budget_extensions VALUES(?,?,?,?,?,?,?,?)", (key, *change, time_ns()))
+    return totals(db)
 
 
 def validate_budget(db, cap, account):
@@ -255,7 +299,7 @@ def reserve(audit, kind, request_id, parent):
         raise BudgetError("INVALID_GATEWAY_ATTEMPT")
     account = account_identity()
     with audit.connect() as db:
-        cap = db.execute("SELECT cap,account_sha256 FROM budget WHERE singleton=1").fetchone()
+        cap = effective_budget(db)
     if cap and cap[1] != account:
         raise BudgetError("CASE_BUDGET_ACCOUNT_MISMATCH")
     if cap and not cap[0]:
@@ -268,7 +312,7 @@ def reserve(audit, kind, request_id, parent):
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM runs WHERE run_id=? AND state='running'", (audit.run_id,)).fetchone():
             raise BudgetError("CASE_RUN_CLOSED")
-        if cap != db.execute("SELECT cap,account_sha256 FROM budget WHERE singleton=1").fetchone():
+        if cap != effective_budget(db):
             raise BudgetError("CASE_BUDGET_CHANGED")
         if db.execute("""SELECT 1 FROM attempts a LEFT JOIN events e ON e.sequence=a.end_event
                 WHERE a.request_id IS NOT NULL AND (e.state='unknown' OR

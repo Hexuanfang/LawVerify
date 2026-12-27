@@ -31,7 +31,7 @@ app="$image/LawVerify.app"
 resources="$app/Contents/Resources"
 entry="$app/Contents/MacOS/lawverify-desktop"
 test "$(lipo -archs "$entry")" = "$machine"
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.4.1
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.4.2
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = com.lawverify.desktop
 echo "::endgroup::"
 
@@ -73,6 +73,7 @@ mkdir -p "$engine"
     --docling-source app/parsing/docling-cpu/docling
 cp app/parsing/docling-cpu/LICENSE "$engine/"
 mv "$harness" "$bundle/harness/runtime"
+cp app/review-upgrade.json "$bundle/"
 cp scripts/desktop/macos-model-manifest.json "$bundle/desktop_backend/model-assets.json"
 test ! -d "$bundle/retrieval/models"
 test ! -d "$engine/models"
@@ -105,7 +106,7 @@ done < "$work/mach-files"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
 ln -s /Applications "$image/Applications"
-name="LawVerify-Mac-0.4.1-$arch-unsigned.dmg"
+name="LawVerify-Mac-0.4.2-$arch-unsigned.dmg"
 dmg="$out/$name"
 hdiutil create -fs HFS+ -volname LawVerify -srcfolder "$image" -format UDZO -imagekey zlib-level=6 "$dmg"
 hdiutil verify "$dmg"
@@ -116,7 +117,7 @@ ditto "$mount/LawVerify.app" "$installed"
 hdiutil detach "$mount"
 codesign --verify --deep --strict "$installed"
 test "$(lipo -archs "$installed/Contents/MacOS/lawverify-desktop")" = "$machine"
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist")" = 0.4.1
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Contents/Info.plist")" = 0.4.2
 echo "::endgroup::"
 
 echo "::group::Verify actual mounted and installed app"

@@ -30,6 +30,17 @@ export function reportGateTarget(record,rows,claimRows,index,native){
     return docTarget(row,3);
   }
   if(index===2||index===3){
+    if(index===2)for(const row of rows){
+      if(row.stale)continue;
+      const receipt=record.harnessReceipts?.[row.document.id];
+      const conflict=[...(receipt?.caseReview?.professional_conflicts||[]),...(receipt?.caseReview?.conflicts||[])][0];
+      const pending=receipt?.specialtyConfiguration?.find(item=>!['BOUND','NOT_REQUESTED'].includes(item.state));
+      if(!conflict&&!pending)continue;
+      const key=conflict?.check_ids?.[0]||pending?.checkId;
+      const claim=receipt.claimReview?.checks?.find(item=>item.check_id===key);
+      const matches=claim?row.items.filter(item=>item.fragmentId===claim.fragment_id):[];
+      return matches.length===1?{documentId:row.document.id,stage:5,itemId:matches[0].id,claimId:key}:docTarget(row,3);
+    }
     const row=claimRows.find(row=>!row.stale&&(index===2?row.claim.status!=='SUPPORTED':!row.confirmed));
     if(row){const item=record.items.find(item=>item.docId===row.doc.id&&item.fragmentId===row.claim.fragment_id);return {documentId:row.doc.id,stage:item?5:3,itemId:item?.id,claimId:row.claim.check_id};}
     const missing=rows.find(({document})=>record.harnessReceipts?.[document.id]?.claimReview?.status!=='COMPLETE'&&record.harnessReceipts?.[document.id]?.claimReview);

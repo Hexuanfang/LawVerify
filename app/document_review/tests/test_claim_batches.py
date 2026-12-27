@@ -228,6 +228,32 @@ class BatchExecutionTests(unittest.TestCase):
             self.assertEqual([f.result() for f in futures], [1, 1])
         self.assertEqual(len(calls), 2)
 
+    def test_long_checkpoint_path_preserves_pending_and_completed_batches(self):
+        from tempfile import gettempdir
+        from desktop_backend.files import extended_path
+        from desktop_backend.preparation import check_claim_requests
+
+        root = Path(self.enterContext(TemporaryDirectory(dir=extended_path(gettempdir())))).resolve()
+        folder = root / ("a" * max(64, 140 - len(str(root)))) / ("b" * 64)
+        folder.mkdir(parents=True)
+        cache = ClaimBatchCache(folder, {"gateway": True})
+        payload = {"range": [0, 10]}
+        self.assertGreater(len(str(folder / (cache.key("D3", payload) + ".pending"))), 260)
+
+        def interrupted():
+            raise RuntimeError("interrupted")
+
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            cache.evaluate("D3", payload, interrupted, lambda value: value, True)
+        with self.assertRaisesRegex(ValueError, "待确认"):
+            check_claim_requests(folder.with_name("c" * 64), None)
+        resumed = ClaimBatchCache(folder, {"gateway": True})
+        with self.assertRaises(PriorBatchUnresolved):
+            resumed.evaluate("D3", payload, lambda: self.fail("unexpected dispatch"), lambda value: value, True)
+        self.assertEqual(cache.evaluate("D5", payload, lambda: {"value": 1}, lambda value: value, True), {"value": 1})
+        self.assertEqual(resumed.evaluate("D5", payload, lambda: self.fail("unexpected dispatch"),
+                                          lambda value: value, False), {"value": 1})
+
     def test_process_exit_after_gateway_send_blocks_unknown_reissue(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         child = """

@@ -169,6 +169,20 @@ def bind_review(context, authority, verifier, clock_run, data, fragment, evidenc
                                 "initial_evidence_ids": [item.evidence_id for item in evidence]})
     runner = _ReviewedRun(verifier, request, authority, parent=clock_run)
     runner.validate()
+    # 复算目标只核实已批准原件中的输入。金额和期限均须经全案复算判定。
+    calculations = context.profile_section("case_calculations") or {}
+    if (calculations.get("approved") is True and calculations.get("snapshot") == asdict(authority.snapshot)
+            and isinstance(calculations.get("checks"), dict)):
+        for entry in calculations["checks"].values():
+            if not isinstance(entry, dict) or entry.get("kind") not in ("loan_balance", "loan_interest", "appeal_deadline"):
+                continue
+            target = entry.get("target_check_id")
+            if target not in ids or entry.get("issue_id") != owners[target]:
+                continue
+            if target in runner.calculation_targets:
+                runner.calculation_targets[target] = None
+            else:
+                runner.calculation_targets[target] = entry["kind"]
     if start is None:
         start = require_snapshot_fragment(authority, fragment)
     stop = start + len(fragment)
@@ -192,13 +206,24 @@ def bind_review(context, authority, verifier, clock_run, data, fragment, evidenc
             runner.private_documents |= {key for key, item in authority.materials.items()
                                         if item.kind in FIRST_INSTANCE_PRIVATE_KINDS}
     elif procedure == {"track": "litigation", "stage": "second_instance"}:
+        # 原审案号作为已批准的本案身份字段核验，不作为外部案例引用。
+        if (calculations.get("approved") is True and calculations.get("snapshot") == asdict(authority.snapshot)
+                and isinstance(calculations.get("checks"), dict)):
+            for entry in calculations["checks"].values():
+                if not isinstance(entry, dict) or entry.get("kind") != "appeal_deadline":
+                    continue
+                fact = (context.profile_section("facts") or {}).get(entry.get("input_facts", {}).get("case_number"), {})
+                if (fact.get("check_id") in ids and fact.get("anchor_quote") == fragment
+                        and fragment.startswith(("原审案号：", "原审案号:", "一审案号：", "一审案号:"))
+                        and fact.get("value") and fragment.split("：" if "：" in fragment else ":", 1)[1].strip() == fact["value"]):
+                    private_numbers |= {identity_text(fact["value"])}
         appeal = select_profile(context, "appeal_comparison", ids, ("original_number", "decision"))
         if appeal is not None:
             anchor_by_check = {key: runner.anchors[key][0]["codepoints"] for key in appeal["checks"]}
             procedural["appeal_comparison"] = invoke_skill("S2", "appeal",
                 authority, {item.evidence_id: item for item in evidence}, appeal, anchor_by_check)
             runner.private_documents |= {key for key, item in authority.materials.items() if item.kind in APPEAL_PRIVATE_KINDS}
-            private_numbers = frozenset({identity_text(appeal["original_number"])})
+            private_numbers |= {identity_text(appeal["original_number"])}
     elif procedure == {"track": "arbitration", "stage": "final_award"}:
         arbitration = select_profile(context, "arbitration", ids, ("agreements", "rules"))
         if arbitration is not None:

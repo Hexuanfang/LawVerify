@@ -131,6 +131,42 @@ class SpecialtyCompiler:
             existing = self.profile[name] = {**header, "approved": True, "snapshot": self.snapshot, "checks": {}}
         existing["checks"][key] = row
 
+    def deadline_sources(self, key, needed, inputs, first, last):
+        from harness.evidence_harness.runtime.skill_runtime import invoke_skill
+
+        def field(source, label):
+            anchor = invoke_skill("F1", "field", source["text"], label)
+            return anchor["value"] if anchor else ""
+
+        def source_for(check_id):
+            requirements = self.checks[check_id]["requirements"]
+            require(len(requirements) == 1 and requirements[0].get("evidence_id") in self.sources,
+                    "请为上诉期限的每项事实绑定唯一原件")
+            return requirements[0]["evidence_id"]
+
+        number = self.facts[inputs["case_number"]]
+        party = self.facts[inputs["appellant"]]
+        original_number = optional(obj(self.selected.get("caseDetails")).get("originalNumber"))
+        require(not original_number or identity(original_number) == identity(number["value"]), "原审案号与核验方案不一致")
+        judgment_id = source_for(number["check_id"])
+        receipt_id = source_for(party["check_id"])
+        judgment, kind = self.sources[judgment_id]
+        receipt, receipt_kind = self.sources[receipt_id]
+        require(source_for(key) == judgment_id and kind in {"民事判决书", "民事裁定书"}
+                and receipt_kind in {"送达回证", "民事送达回证"}, "请绑定同一原审裁判和签收回证")
+        require(all(identity(field(source, "案号")) == identity(number["value"]) for source in (judgment, receipt)),
+                "裁判、送达回证与原审案号不一致")
+        require(field(judgment, "裁判类型") == kind and field(judgment, "可上诉") == "是", "请核对裁判类型和可上诉性")
+        require(field(receipt, "受送达人") == party["value"] and field(receipt, "送达文书") == kind
+                and field(receipt, "送达方式") == "直接送达" and field(receipt, "签收状态") == "已签收",
+                "请核对受送达人、送达文书、送达方式及签收状态")
+        served = day(field(receipt, "送达日期"), "送达日期")
+        require(first <= served <= last, "签收日超出所选规则的有效期")
+        bound = [(source_for(cid), self.checks[cid]["statement"]) for cid in needed]
+        require(any(eid == judgment_id and re.fullmatch(r"裁判类型\s*[:：]\s*" + kind, statement) for eid, statement in bound)
+                and any(eid == receipt_id and re.fullmatch(r"送达日期\s*[:：]\s*" + served, statement) for eid, statement in bound),
+                "请选择与原件一致的裁判类型和送达日期检查项")
+
     def calculation(self, specialty_id, key, check, item):
         kind = item["kind"]
         issue = check["issue_id"]
@@ -160,6 +196,7 @@ class SpecialtyCompiler:
             require(rule.get("ordinaryDomestic") is True and rule.get("sourceReviewed") is True and rule.get("calendarReviewed") is True,
                     "请确认已审期限规则、适用范围及休假日历")
             first, last = day(rule.get("effectiveFrom"), "规则生效日"), day(rule.get("effectiveUntil"), "规则截止日")
+            self.deadline_sources(key, needed, inputs, first, last)
             calendar_first, calendar_last = day(rule.get("calendarFrom"), "日历起日"), day(rule.get("calendarUntil"), "日历截止日")
             closed = sorted(set(day(value, "休假日") for value in rows(rule.get("closedDates"), 366)))
             require(first <= last and calendar_first <= calendar_last and all(calendar_first <= value <= calendar_last for value in closed), "规则或日历期间无效")

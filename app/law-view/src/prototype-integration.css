@@ -500,7 +500,7 @@ body:has(.prototype-shell) .batch-intake-modal .dialog-actions { margin: 0; padd
 @media(max-width:850px) {
   .prototype-shell .saved-verification-page .saved-verification-columns { grid-template-columns: minmax(0,1fr); gap: 14px; }
   .prototype-shell .law-workflow .harness-main:not(.preparing) { padding: 14px 12px 90px; }
-  
+
 }
 .prototype-shell .report-page .report-action-bar .top-actions { display: flex; justify-content: flex-end; flex-wrap: nowrap; width: auto; }
 .prototype-shell .report-page .report-action-bar .top-actions select { width: auto; max-width: min(230px,24vw); }

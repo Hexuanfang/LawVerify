@@ -77,6 +77,18 @@ test('同一方案重新准备仅恢复原文和来源仍匹配的批准记录',
   assert.equal(approvalEntry(restored,{...ordinary,anchors:[{start:4,end:11,quote:'已支付100元'}]}),null);
   assert.deepEqual(originalApprovalBindings([ordinary],restored),{ordinary:{binding:approvalRowIdentity(ordinary),decision:'approved'}});
 });
+test('修改法条来源时连带撤销同争点论证和类案，保留独立专项',()=>{
+  const identity=revision=>JSON.stringify(['same',{edit_revision:revision}]);
+  const draft={identity:identity(0),entries:{},specialties:{
+    rule:{checkId:'law',requiredCheckIds:['date']},
+    argument:{checkId:'analysis',parameters:{ruleSpecialtyId:'rule'}},
+    comparison:{checkId:'cases',comparison:{ruleSpecialtyId:'rule'}},
+    independent:{checkId:'loan'}
+  },saleBindings:{rule:{},argument:{},comparison:{},independent:{}}};
+  const restored=restoreApprovalDraft(draft,identity(1),{claimEdits:{operations:[{affectedCheckIds:['date']}]}});
+  assert.deepEqual(Object.keys(restored.specialties),['independent']);
+  assert.deepEqual(Object.keys(restored.saleBindings),['independent']);
+});
 test('普通范围批准、专项批准、待核登记和无法映射分别统计',()=>{
   const ordinary=row('ordinary'),special=row('special'),deferred=row('deferred'),unavailable=row('unavailable',{state:'UNRESOLVED',fragmentId:null});
   const rows=[ordinary,special,deferred,unavailable],draft=state({ordinary:entry(ordinary,'approved',boundCheckChoice(ordinary,{})),special:entry(special,'approved',choice(special)),deferred:entry(deferred,'deferred',choice(deferred)),unavailable:entry(unavailable,'approved',choice(unavailable))});
@@ -117,4 +129,20 @@ test('原文、绑定及专项必要信息校验保留',()=>{
   assert.equal(currentCheckChoice(row('one',{claim:{binding:'new'}}),choice(r)),null);
   for(const changes of [{issue:''},{kinds:['未分类']},{evidenceId:'stale'},{first:'2026-02-01'},{completePeriod:true},{eventKind:'PAYMENT',matter:''},{facts:{amount:'500元'}},{procedureSourceIds:['invalid'],matter:'付款'}])assert.notEqual(approvalIssue(r,{...choice(r),...changes},validation),'');
   assert.equal(approvalIssue(r,{...choice(r),procedureSourceIds:['filing'],matter:'付款'},validation),'');
+});
+
+test('一审文书对照须绑定唯一原文和有效事项，批量批准保留缺项',()=>{
+  const claim=row('one',{sources:[]});
+  const context={...validation,procedureSources:[{id:'complaint'},{id:'defense'}]};
+  const filing=boundCheckChoice(claim,{approved:true,issue:'付款争议',matter:'设备款',
+    procedureSourceIds:['complaint','defense']});
+  const approve=choice=>bulkApprovalEntries([claim],state({}),()=>choice,context);
+  const accepted=approve(filing);
+  assert.deepEqual(finalizeClaimChoices([claim],state(accepted.entries),context).one,filing);
+  for(const invalid of [{matter:''},{matter:'款'.repeat(161)},{issue:'款'.repeat(501)},
+    {procedureSourceIds:['complaint','complaint']},{procedureSourceIds:['deleted']}]){
+    assert.deepEqual(approve({...filing,...invalid}).needsReview,['one']);
+  }
+  assert.ok(approvalIssue(claim,filing,{...context,procedureSources:[]}));
+  assert.ok(approvalIssue(claim,filing,{...context,procedureSources:[...context.procedureSources,{id:'complaint'}]}));
 });

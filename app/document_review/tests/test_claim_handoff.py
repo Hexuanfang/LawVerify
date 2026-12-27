@@ -325,6 +325,79 @@ class D7Tests(unittest.TestCase):
             self.assertEqual(search.call_count, expected_search_starts)
         return get_json(output), model
 
+    def test_appeal_deadline_from_original_to_independent_review(self):
+        from document_review.upstream import check_candidates
+
+        number = "（2025）沪0101民初100号"
+        lines = [f"原审案号：{number}", "上诉人：甲", "上诉期限：2025-06-03", "裁判类型：民事判决书", "送达日期：2025-05-16"]
+        judgment = f"民事判决书\n案号：{number}\n裁判类型：民事判决书\n可上诉：是"
+        receipt = f"送达回证\n案号：{number}\n受送达人：甲\n送达文书：民事判决书\n送达方式：直接送达\n签收状态：已签收\n送达日期：2025-05-16"
+        materials = {"decision": {"kind": "民事判决书"}, "receipt": {"kind": "送达回证"}}
+        case = d6.D6AssociationTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.case("民事上诉状", lines, [("裁判.docx", "decision", judgment), ("回证.docx", "receipt", receipt)],
+                  stage="second_instance", material_scopes=materials)
+        _, index, scope, _, _, authority, _ = case.info
+        work = index.parent
+        corpus = work / "materials"
+        corpus.mkdir()
+        put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+        put_json(work / "authority.json", authority)
+        associate(work, work / "draft.docx", Marker([]), {"track": "litigation", "stage": "second_instance"},
+                  approved=work / "authority.json", models={}, decomposition_context={"confirmed_type": "上诉状"})
+        folder = work / "associated"
+        draft = get_json(folder / "review-plan.json")
+        catalog = get_json(folder / "case.catalog.json")
+        rows = check_candidates(draft, get_json(folder / "connections.json")["blocks"],
+                                decomposition=get_json(folder / PLAN_FILE), initial=catalog["initial_evidence"])
+        claims = {row["statement"]: row for row in rows if "claim" in row}
+        ids = [claims[line]["candidate_id"] for line in lines]
+        checks = {}
+        for i, line in enumerate(lines):
+            row = claims[line]
+            material = "receipt" if i in (1, 4) else "decision"
+            source = next(s for s in row["sources"] if s["materialId"] == material)
+            checks[ids[i]] = {"approved": True, "issue": "上诉期限", "anchors": row["anchors"],
+                              "claimBinding": row["claim"]["binding"], "evidenceId": source["id"],
+                              "kinds": [materials[material]["kind"]]}
+        checks[ids[0]]["facts"] = {"case_number": number}
+        checks[ids[1]]["facts"] = {"subject": "甲"}
+        rule = {"approved": True, "ordinaryDomestic": True, "sourceReviewed": True, "calendarReviewed": True,
+                "ruleId": "fixture", "sourceUrl": "https://example.invalid/rule", "effectiveFrom": "2025-01-01",
+                "effectiveUntil": "2025-12-31", "judgmentDays": 15, "rulingDays": 10, "calendarVersion": "fixture",
+                "calendarFrom": "2025-05-31", "closedDates": ["2025-05-31", "2025-06-01", "2025-06-02"]}
+        specialty = {"kind": "appeal_deadline", "requested": True, "approved": True, "checkId": ids[2],
+                     "requiredCheckIds": [ids[i] for i in (0, 1, 3, 4)], "rule": rule,
+                     "factRefs": {"case_number": {"checkId": ids[0], "field": "case_number"},
+                                  "appellant": {"checkId": ids[1], "field": "subject"}}}
+        upstream = {"case": {"document_type": "上诉状"}, "stage": "second_instance", "materials": [],
+                    "confirmed": {"materials": materials, "checks": checks, "specialties": {"deadline": specialty},
+                                  "caseDetails": {"originalNumber": number}}}
+        candidates = {"checks": rows, "caseNumbers": [], "materials": []}
+        for end, expected in [("2025-06-02", "INDETERMINATE"), ("2025-06-03", "SUPPORTED")]:
+            rule["calendarUntil"] = end
+            statuses = []
+            profile = profile_for(upstream, authority["snapshot"], candidates,
+                                  draft, catalog, online=True, specialty_status=statuses)
+            self.assertEqual(statuses[0]["state"], "BOUND")
+            (work / "profile.json").unlink(missing_ok=True)
+            result, _ = self.run_case(work, profile, end + ".json", bind_desktop_policy=True)
+            calculation, = result["case_review"]["calculations"]
+            self.assertEqual(calculation["status"], expected)
+            self.assertEqual(result["coverage"]["status"], "COMPLETE")
+            by_id = {row["check_id"]: row for row in result["claim_review"]["checks"]}
+            self.assertEqual(by_id[ids[2]]["status"], "SUPPORTED" if expected == "SUPPORTED" else "NEEDS_REVIEW")
+            self.assertTrue(all(by_id[ids[i]]["status"] == "SUPPORTED" for i in (0, 1, 3, 4)))
+            if expected == "SUPPORTED":
+                self.assertEqual((calculation["calculated"], calculation["difference_days"]), ("2025-06-03", 0))
+                self.assertEqual({ref["document_id"] for ref in calculation["references"]}, set(materials))
+        rule["effectiveUntil"] = "2025-05-15"
+        statuses = []
+        profile_for(upstream, authority["snapshot"], candidates, draft, catalog,
+                    online=True, specialty_status=statuses)
+        self.assertEqual(statuses[0]["state"], "NEEDS_INPUT")
+
     def test_dc23_three_procedures_real_http_approved_and_unapproved_same_fragment(self):
         for stage in ("first_instance","second_instance","final_award"):
             with self.subTest(stage=stage):

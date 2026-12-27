@@ -52,6 +52,47 @@ class ScopeTests(unittest.TestCase):
                          ["银行流水", "交易明细", paragraph.text, "TX-8201"])
         self.assertIn("表内第 2 行", result["segments"][2]["label"])
 
+    def test_sale_word_record_keeps_original_paragraphs_and_sources_separate(self):
+        from document_review.desktop import desktop_sources
+        folder = self.root / "materials"
+        folder.mkdir()
+        header = ["买卖合同编号：S2", "买方：甲", "币种：CNY"]
+        documents = {"合同.docx": header + ["账期起日：2025-01-01", "已到期货款：100.00"],
+                     "流水.docx": header + ["分配明细：", "P1|支付货款|2025-02-01|40.00"],
+                     "其他.docx": ["买卖合同编号：S2", "其他说明"]}
+        manifest = {"documents": []}
+        for name, lines in documents.items():
+            data = docx(lines)
+            (folder / name).write_bytes(data)
+            manifest["documents"].append({"path": name, "sha256": sha256(data).hexdigest()})
+        rows = desktop_sources(self.root, manifest, {}, False)
+        for name in ("合同.docx", "流水.docx"):
+            (record, _), = rows[name]
+            self.assertEqual(record.text, "\n".join(documents[name]))
+            self.assertEqual(record.position, "#/texts/0 至 #/texts/4")
+        self.assertEqual(len(rows["其他.docx"]), 2)
+
+    def test_loan_word_records_preserve_rate_and_transaction_lines(self):
+        from document_review.desktop import desktop_sources
+        folder = self.root / "materials"
+        folder.mkdir()
+        header = ["借款编号：L1", "借款人：甲", "币种：CNY"]
+        records = {"借款合同.docx": ["借款合同", *header, "合同本金：100000.00", "年利率：12%"],
+                   "放款及还款流水.docx": [*header, "覆盖起日：2025-01-01", "覆盖截止日：2025-03-01",
+                                       "流水明细：", "D1|放款|2025-01-01|100000.00", "P1|归还本金|2025-02-01|20000.00"]}
+        mixed = records["借款合同.docx"] + ["借款编号：L2", "合同本金：200.00"]
+        manifest = {"documents": []}
+        for name, lines in {**records, "混合.docx": mixed}.items():
+            data = docx(lines)
+            (folder / name).write_bytes(data)
+            manifest["documents"].append({"path": name, "sha256": sha256(data).hexdigest()})
+        rows = desktop_sources(self.root, manifest, {}, False)
+        for name, lines in records.items():
+            (record, _), = rows[name]
+            self.assertEqual(record.text, "\n".join(lines))
+            self.assertEqual(record.position, f"#/texts/0 至 #/texts/{len(lines)-1}")
+        self.assertEqual(len(rows["混合.docx"]), len(mixed))
+
     def test_plain_word_index_uses_verified_original_and_preserves_citation(self):
         from document_review.desktop import desktop_sources
 

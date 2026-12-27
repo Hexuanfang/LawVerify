@@ -14,7 +14,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .files import MAX_MESSAGE, RequestError, directory, encode, is_digest, read_file
+from .files import MAX_MESSAGE, RequestError, directory, encode, extended_path, is_digest, read_file
 from .runtime import ROOT, python_module
 
 
@@ -47,22 +47,26 @@ def recipe_hash(path):
     return change["prior"] if change and change["current"] == actual else actual
 
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=8)
 def recipe(kind, include_ocr=True):
     # 随包代码和模型在进程生命周期内固定；软件升级后重新计算版本。
+    raw = kind in {"raw", "visual_raw"}
     folders = ((ROOT / "retrieval" / "doclingrag", ROOT / "parsing" / "adapter")
-               if kind in {"index", "raw"} else (ROOT / "document_review",))
+               if kind == "index" or raw else (ROOT / "document_review",))
     files = [path for folder in folders for path in folder.rglob("*")
              if path.suffix in {".py", ".pyc"} and path.is_file()
              and not {"tests", "__pycache__"}.intersection(path.relative_to(folder).parts)]
-    if kind not in {"index", "raw"}:
+    if kind != "index" and not raw:
         # document_review 的兼容入口委托 F2/F3 执行。规则升级须使旧拆解失效，材料索引可复用。
         skills = ROOT / "harness" / "evidence_harness" / "skills"
         for skill in ("harness-document-coverage", "harness-claim-normalization"):
             scripts = skills / skill / "scripts"
             files.extend(path for path in scripts.glob("*") if path.is_file() and path.suffix in {".py", ".pyc"})
-    if kind in {"index", "raw"}:
+    if kind == "index" or raw:
         adapter = ROOT / "parsing" / "adapter"
+        if kind == "raw":
+            files.extend(path for path in (ROOT / "document_review").glob("desktop.py*")
+                         if path.is_file() and path.suffix in {".py", ".pyc"})
         if not include_ocr:
             # 纯 Word 原件走原生段落或 Word 转换器，均不调用视觉识别。
             files = [path for path in files if path.parent != adapter or path.stem != "document_ocr"]
@@ -73,7 +77,7 @@ def recipe(kind, include_ocr=True):
                    ROOT / "document_review" / "docx.py", ROOT / "desktop_backend" / "material_scope.py",
                    ROOT / "desktop_backend" / "review.py", Path(__file__)]
         files.extend(path if path.is_file() else path.with_suffix(".pyc") for path in entries)
-    if kind != "raw":
+    if not raw:
         model = "e5" if kind == "index" else "rerank"
         model_root = Path(os.environ.get("LAWVERIFY_MODEL_ROOT", ROOT))
         model_directory = model_root / "retrieval" / "models" / model
@@ -361,6 +365,7 @@ def reusable_reviewed(workspace, case_id, reuse_key):
 
 
 def reusable_sources(workspace, case_id, manifest, projected, filters):
+    from .review import VISUAL_FORMATS
     from retrieval.doclingrag.index import STRUCTURED_INDEX_VERSION, open_index
 
     needed = {row["path"]: tuple(row[field] for field in ("document_id", "document_version", "sha256"))
@@ -380,7 +385,9 @@ def reusable_sources(workspace, case_id, manifest, projected, filters):
         if not previous:
             continue
         meta = previous[1]
-        if meta.get("rawRecipe") not in (None, raw_recipe):
+        # Word 段落合并升级前的视觉原件仍可按原始解析配方复用，Word 必须重新解析。
+        visual_only = meta.get("rawRecipe") not in (None, raw_recipe)
+        if visual_only and meta["rawRecipe"] != recipe("visual_raw", needs_ocr_recipe(manifest)):
             continue
         # 旧版已发布索引没有排除页记录，结构化原始行仍可按材料版本复用。
         prior_filters = meta.get("excludedPages", {})
@@ -391,6 +398,8 @@ def reusable_sources(workspace, case_id, manifest, projected, filters):
                     continue
                 for row in db.execute("SELECT path,document_id,document_version,sha256 FROM index_documents"):
                     name = row["path"]
+                    if visual_only and Path(name).suffix.lower() not in VISUAL_FORMATS:
+                        continue
                     if (name in needed and needed[name] == tuple(row)[1:]
                             and set(prior_filters.get(name, ())) <= set(filters.get(name, ()))):
                         reused[name] = str(path)
@@ -686,6 +695,7 @@ def check_claim_requests(batch_dir, audit):
     from .association_errors import UNCONFIRMED_REQUEST
     from .task_cost import claim_request_retryable
 
+    batch_dir = extended_path(batch_dir)
     for marker in batch_dir.parent.glob("*/*.pending"):
         if audit and is_digest(marker.parent.name) and is_digest(marker.stem):
             try:

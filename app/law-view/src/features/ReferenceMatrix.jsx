@@ -49,7 +49,8 @@ function Highlight({text}){
 }
 
 function sourcePage(material,ref){
-  return originalMaterialText(material,ref.page||1)||materialText(material,ref.page||1)||'';
+  if(!ref.page)return material?.parsedText||'';
+  return originalMaterialText(material,ref.page)||materialText(material,ref.page)||'';
 }
 
 function sourceIdentity(ref,material){
@@ -75,7 +76,7 @@ function OriginalExcerpt({record,ref,material,onSource,onLinkSource,locked}){
   const additional=[...tableRows,signature].filter(Boolean);
   const context=sourceContext(text,ref.quote,additional);
   const hasContext=Boolean(context.before.length||context.after.length||context.full.length||context.paragraph);
-  const location=[ref.page?`第 ${ref.page} 页`:'',ref.position].filter(Boolean).join(' · ');
+  const location=[ref.page?`第 ${ref.page} 页`:'页码未提供',ref.position].filter(Boolean).join(' · ');
 
   return <div className="original-excerpt" data-reference-original>
     <div className="original-excerpt-header"><span>{location||'回执出处'}</span>{material&&<button className="link" onClick={()=>onSource(ref)} title={material.title}>定位原件 <Icon name="right" size={13}/></button>}</div>
@@ -140,7 +141,7 @@ function Compare({record,refs,initial,onClose}){
   const [picks,setPicks]=useState([first,refs.find(ref=>ref.id!==first)?.id]);
   return <Modal title="并排对照原文" open onClose={onClose} className="compare-modal"><div className="compare-columns">{picks.map((id,index)=>{
     const ref=refs.find(row=>row.id===id),material=record.materials.find(row=>row.id===ref?.material);
-    return <section key={index}><select aria-label={`第 ${index+1} 份材料`} value={id} onChange={event=>setPicks(value=>value.map((selected,i)=>i===index?event.target.value:selected))}>{refs.map(row=><option key={row.id} value={row.id} disabled={row.id===picks[1-index]}>{sourceName(record,row)} · {row.position}</option>)}</select>{ref&&<><p className="muted">第 {ref.page||1} 页 · {ref.position}</p><blockquote className="original-quotation"><Highlight text={ref.quote||'暂无摘录'}/></blockquote><p>{ref.reason}</p>{material&&<pre className="reference-context">{sourcePage(material,ref)}</pre>}</>}</section>;
+    return <section key={index}><select aria-label={`第 ${index+1} 份材料`} value={id} onChange={event=>setPicks(value=>value.map((selected,i)=>i===index?event.target.value:selected))}>{refs.map(row=><option key={row.id} value={row.id} disabled={row.id===picks[1-index]}>{sourceName(record,row)} · {row.position}</option>)}</select>{ref&&<><p className="muted">{ref.page?'第 '+ref.page+' 页':'页码未提供'} · {ref.position}</p><blockquote className="original-quotation"><Highlight text={ref.quote||'暂无摘录'}/></blockquote><p>{ref.reason}</p>{material&&<pre className="reference-context">{sourcePage(material,ref)}</pre>}</>}</section>;
   })}</div></Modal>;
 }
 

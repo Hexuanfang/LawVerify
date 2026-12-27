@@ -11,7 +11,7 @@ from .specialty_context import SpecialtyCompiler, known_case_numbers
 
 
 DOCUMENT_TYPES = ("民事起诉状", "答辩状", "代理词", "上诉状", "二审答辩状", "反诉状", "仲裁申请书", "仲裁答辩书", "仲裁反请求申请书", "其他文书")
-MATERIAL_TYPES = ("民事判决书", "民事裁定书", "送达回证", "借款合同", "买卖合同", "补充协议", "合同", "银行回单", "银行流水", "放款及还款流水", "货款分配流水", "合同对账单", "送货单", "交付记录", "签收单", "验收单", "发票", "仲裁协议", "仲裁通知", "仲裁受理通知书", "仲裁答辩通知书", "仲裁反请求通知书", "仲裁补充协议", "仲裁异议提交记录", "仲裁庭审记录", "补正裁定书", "民事送达回证", "法条", "案例", "未分类")
+MATERIAL_TYPES = ("民事判决书", "民事裁定书", "送达回证", "借款合同", "买卖合同", "补充协议", "合同", "银行回单", "银行流水", "放款及还款流水", "货款分配流水", "合同对账单", "送货单", "交付记录", "签收单", "验收单", "发票", "仲裁协议", "仲裁通知", "仲裁受理通知书", "仲裁答辩通知书", "仲裁反请求通知书", "仲裁补充协议", "仲裁异议提交记录", "仲裁庭审记录", "补正裁定书", "民事送达回证", "法条", "案例", "当事人登记表", "未分类")
 JUDGMENTS = {"民事判决书", "民事裁定书"}
 CASE_NUMBER = re.compile(r"[(（][0-9]{4}[)）][\u3400-\u9fff0-9]{2,22}[0-9]+号")
 REVIEW_CATEGORIES = ("facts", "amounts", "legal")
@@ -25,6 +25,7 @@ RATE = re.compile(r"(?:年利率|月利率|利率)[：:\s]*(?:为\s*)?\d+(?:\.\d
 CALCULATION_FIELD = re.compile(r"(?:送达日期|签收日期|送达方式|受送达人|上诉期限|合同本金|实际放款日|年利率|月利率|计息截止日|余额截止日|核算截止日|账期起日|覆盖起日|覆盖截止日|币种|已到期货款|还款金额)\s*[:：]\s*[^\n，；。]{1,100}")
 DATE_PARTS = re.compile(r"\d+")
 MATERIAL_SIGNALS = {
+    "当事人登记表": ("当事人登记表",),
     "民事判决书": ("民事判决书", "判决书"), "民事裁定书": ("民事裁定书", "裁定书"),
     "送达回证": ("送达回证", "送达凭证"), "借款合同": ("借款合同", "借条"),
     "买卖合同": ("买卖合同", "采购合同"), "补充协议": ("补充协议",), "合同": ("合同", "协议书"),
@@ -58,9 +59,34 @@ def date_value(value):
         return None
 
 
-def candidates_in(text, origin):
-    return [{"value": parsed, "quote": text[max(0, hit.start() - 26):min(len(text), hit.end() + 26)], "source": origin} for hit in DATES.finditer(text)
-            if (parsed := date_value(hit[0]))]
+def candidates_in(text, origin, *, service_record=False):
+    result = []
+    for hit in DATES.finditer(text):
+        parsed = date_value(hit[0])
+        if not parsed:
+            continue
+        before = text[max(0, hit.start() - 26):hit.start()]
+        label = re.search(r"(送达|签收)(?:日期|时间|日)?[：:为\s]*$", before)
+        explicit = label and (label[1] == "送达" or service_record)
+        if explicit and re.search(r"未|否认|假设|拟|预计|计划", before[max(0, label.start() - 5):label.start()]):
+            explicit = False
+        start = hit.start() - len(before) + label.start() if explicit else hit.start() - len(before)
+        end = hit.end() if explicit else min(len(text), hit.end() + 26)
+        result.append({"value": parsed, "quote": text[start:end], "source": origin,
+                       "purpose": "service" if explicit else "fact"})
+    return result
+
+
+def material_dates(material, name, kind):
+    rows = material.get("regions") or [{"text": material.get("parsedText", "")}]
+    dates = []
+    for row in rows[:150]:
+        source = {"regionId": row.get("id"), "locator": row.get("locator"),
+                  "parseRevision": material.get("parseRevision")}
+        for entry in candidates_in(clean_text(row.get("text"), 4000), name,
+                                   service_record=kind in {"送达回证", "民事送达回证"}):
+            dates.append({**entry, **source})
+    return sorted(dates, key=lambda row: row["purpose"] != "service")[:30]
 
 
 def material_text(material):
@@ -108,7 +134,7 @@ def material_candidate(material):
     if set(period) != {"first", "last"} or period["first"] > period["last"]:
         period = {}
     return {"id": material["id"], "name": name, "kind": kind, "kinds": matches, "quote": head or name,
-            "numbers": numbers, "fields": fields, "dates": candidates_in(text, name)[:30],
+            "numbers": numbers, "fields": fields, "dates": material_dates(material, name, kind),
             "calculationFields": list(dict.fromkeys(CALCULATION_FIELD.findall(text)))[:30], "period": period,
             "metadataCandidates": metadata}
 
@@ -186,8 +212,27 @@ def scope_mode(upstream):
     return mode
 
 
-def event_date(upstream):
-    value = upstream.get("confirmed", {}).get("eventDate")
+def document_dates(report):
+    return [{**entry, "blockId": row["id"], "position": row.get("position") or row.get("locator")}
+            for row in report["blocks"] for entry in candidates_in(row["text"], row["id"])]
+
+
+def event_date(upstream, report=None):
+    selected = upstream.get("confirmed", {})
+    value = selected.get("eventDate")
+    source = selected.get("eventDateSource")
+    if source is not None:
+        if not isinstance(source, dict) or source.get("value") != value or source.get("purpose") != "service":
+            return None
+        if source.get("materialId") and not source.get("blockId"):
+            matches = [entry for material in upstream.get("materials", []) if material["id"] == source["materialId"]
+                       for entry in material["dates"] if {**entry, "materialId": material["id"]} == source]
+        elif source.get("blockId") and report and not source.get("materialId"):
+            matches = [entry for entry in document_dates(report) if entry == source]
+        else:
+            return None
+        if len(matches) != 1:
+            return None
     return value if isinstance(value, str) and value == date_value(value) else None
 
 
@@ -265,10 +310,13 @@ def document_candidates(report, upstream, *, decomposition=None):
     regions = (decomposition or classify_document(report, stage=upstream.get("stage"),
                                                 confirmed_type=(upstream.get("confirmed") or {}).get("documentType")))["regions"]
     primary = regions[0] if regions else {}
-    dates = [entry for row in rows for entry in candidates_in(row["text"], row["id"])]
+    dates = document_dates(report)
     for material in upstream.get("materials", []):
-        dates.extend(material["dates"])
-    dates = list({(entry["value"], entry["source"]): entry for entry in dates}.values())[:100]
+        dates.extend({**entry, "materialId": material["id"]} for entry in material["dates"])
+    dates = list({(entry["value"], entry.get("materialId"), entry.get("blockId"), entry.get("regionId"),
+                   entry["quote"]): entry for entry in dates}.values())
+    dates.sort(key=lambda row: row["purpose"] != "service")
+    dates = dates[:100]
     numbers = list(dict.fromkeys(hit[0] for row in rows for hit in CASE_NUMBER.finditer(row["text"])))[:500]
     suggested = {}
     for key, label in (("plaintiff", "原审原告|原告|申请人"), ("defendant", "原审被告|被告|被申请人")):
@@ -346,25 +394,37 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
         choice = reviews.get(key) if isinstance(reviews, dict) else None
         if not approved_choice(candidate, choice):
             continue
-        if "claim" in candidate and choice.get("evidenceId"):
+        group = choice.get("requiredSources", [])
+        if not isinstance(group, list) or len(group) > 10:
+            continue
+        evidence_id = choice.get("evidenceId")
+        if group or ("claim" in candidate and evidence_id):
             visible = next((row for row in candidates.get("checks", []) if row["candidate_id"] == key), None)
-            if not visible or choice["evidenceId"] not in {row["id"] for row in visible["sources"]}:
+            if not visible or not isinstance(evidence_id, str) or not evidence_id or len(evidence_id) > 160:
+                continue
+            available = {row["id"]: row["materialId"] for row in visible["sources"]}
+            if len(available) != len(visible["sources"]) or evidence_id not in available:
                 continue
         kinds = choice.get("kinds")
         title = clean_text(choice.get("issue"), 500)
         statement = candidate["statement"]
         procedure_ids = choice.get("procedureSourceIds")
         if procedure_ids:
+            if group:
+                continue
             case = upstream["case"]
             role = {"原告": "PLAINTIFF", "被告": "DEFENDANT"}.get(case.get("side"))
             actor = clean_text(case.get("plaintiff" if role == "PLAINTIFF" else "defendant"), 160)
             opponent = clean_text(case.get("defendant" if role == "PLAINTIFF" else "plaintiff"), 160)
             matter = clean_text(choice.get("matter"), 160)
             if (upstream["stage"] != "first_instance" or not role or not actor or not opponent or not matter or not title
+                    or case_identity(actor) == case_identity(opponent)
                     or len(statement) > 4000 or not isinstance(procedure_ids, list) or not 0 < len(procedure_ids) <= 10
-                    or any(not isinstance(item, str) or item not in procedure_sources for item in procedure_ids)):
+                    or any(not isinstance(item, str) or item not in procedure_sources for item in procedure_ids)
+                    or len(set(procedure_ids)) != len(procedure_ids)
+                    or len(procedure_sources) != len(upstream.get("procedureSources", []))):
                 continue
-            related = [procedure_sources[item] for item in dict.fromkeys(procedure_ids)]
+            related = [procedure_sources[item] for item in procedure_ids]
             if any(row["kind"] not in FIRST_INSTANCE_PURPOSES for row in related):
                 continue
             issue_id = "issue-" + sha256(title.encode("utf-8")).hexdigest()[:32]
@@ -383,7 +443,6 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
             continue
         fields = {field: clean_text(choice.get(field)) for field in ("subject", "matter", "account", "channel") if clean_text(choice.get(field))}
         requirement = {"requirement_id": key + ".source", "purpose": clean_text(choice.get("purpose")) or title, "kinds": list(dict.fromkeys(kinds)), **fields}
-        evidence_id = choice.get("evidenceId")
         if isinstance(evidence_id, str) and len(evidence_id) <= 160 and evidence_id:
             requirement["evidence_id"] = evidence_id
         period = confirmed_period(choice)
@@ -395,8 +454,29 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
             if not period or not requirement.get("account") or not requirement.get("channel") or not evidence_id:
                 continue
             requirement["complete_period"] = True
+        requirements = [requirement]
+        if group:
+            primary = choices.get(available[evidence_id])
+            if not isinstance(primary, dict) or primary.get("kind") not in kinds:
+                continue
+            used = {evidence_id}
+            for number, extra in enumerate(group, 1):
+                source_id = extra.get("evidenceId") if isinstance(extra, dict) else None
+                if not isinstance(source_id, str) or not source_id or len(source_id) > 160 or source_id in used or source_id not in available:
+                    break
+                purpose = extra.get("purpose", "")
+                if not isinstance(purpose, str) or len(purpose) > 500:
+                    break
+                material = choices.get(available[source_id])
+                if not isinstance(material, dict) or material.get("kind") not in MATERIAL_TYPES or material["kind"] == "未分类":
+                    break
+                used.add(source_id)
+                requirements.append({"requirement_id": key + ".source." + str(number), "purpose": clean_text(purpose) or title,
+                                     "kinds": [material["kind"]], "evidence_id": source_id, "necessary": True})
+            if len(requirements) != len(group) + 1:
+                continue
         issue_id = "issue-" + sha256(title.encode("utf-8")).hexdigest()[:32]
-        checks[key] = {"issue_id": issue_id, "statement": statement, "anchors": candidate["anchors"], "requirements": [requirement]}
+        checks[key] = {"issue_id": issue_id, "statement": statement, "anchors": candidate["anchors"], "requirements": requirements}
         issue = issues.setdefault(issue_id, {"title": title})
         approved_fields = choice.get("facts")
         fact_ids = {}

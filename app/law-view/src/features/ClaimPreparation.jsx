@@ -4,6 +4,14 @@ import {SuperDocCanvas} from '../components/SuperDocCanvas.jsx';
 import {WorkflowSourceDrawer} from '../components/WorkflowSourceDrawer.jsx';
 import {useLocalFile} from '../lib/files.js';
 import {ClaimEditDialog} from './ClaimEditDialog.jsx';
+import {SaleBalanceSetup} from './SaleBalance.jsx';
+import {loanTargets,saleTargets} from '../lib/sale-balance.js';
+import {appealTargets} from '../lib/appeal.js';
+import {AppealSetup} from './AppealSetup.jsx';
+import {arbitrationTargets} from '../lib/arbitration.js';
+import {ArbitrationSetup} from './ArbitrationSetup.jsx';
+import {LegalSetup} from './LegalSetup.jsx';
+import {legalTargets} from '../lib/legal-specialties.js';
 import {businessLabel} from '../lib/harness.js';
 import {approvalEntry,approvalGroupMembers,approvalGroupDecision,approvalGroupTotals,groupClaimRows,canApproveClaim,effectiveApprovalDraft,loadClaimRows} from '../lib/claim-approval.js';
 import {claimTitle,pendingEditReview} from '../lib/claim-adjustment.js';
@@ -26,7 +34,7 @@ function PageControls({offset,total,onOffset,disabled=false}){
     <small>{total?`${offset+1}–${Math.min(offset+PAGE_SIZE,total)} / ${total}`:'0 项'}</small><button type="button" className="icon-btn" aria-label="下一页" disabled={disabled||offset+PAGE_SIZE>=total} onClick={()=>onOffset(offset+PAGE_SIZE)}><Icon name="right" size={14}/></button></div>;
 }
 
-export function ClaimPreparation({record,document,upstream,checks,selected,setSelected,checkValue,draft:rawDraft,pending,referenceOnly,onDecide,onApproveAll,onFinalize,onReopen,choiceIssue,renderChoiceEditor,validateChoice,busy,saving,error,onContinue,onSettings,onClaimPage,onClaimEdit,reviewer}){
+export function ClaimPreparation({legal,arbitration,appeal,sale,record,document,upstream,checks,selected,setSelected,checkValue,draft:rawDraft,pending,referenceOnly,onDecide,onSourceChange,onApproveAll,onFinalize,onReopen,choiceIssue,renderChoiceEditor,validateChoice,busy,saving,error,onContinue,onSettings,onClaimPage,onClaimEdit,reviewer}){
   const [query,setQuery]=useState(''),[zoom,setZoom]=useState(100),[located,setLocated]=useState(null),[source,setSource]=useState(null),[mobile,setMobile]=useState('claims');
   const [loadedPage,setLoadedPage]=useState(null),[offset,setOffset]=useState(0),[pageError,setPageError]=useState(''),[progress,setProgress]=useState(null),[action,setAction]=useState(null),[retry,setRetry]=useState(0);
   const [bulkResult,setBulkResult]=useState(null);
@@ -56,6 +64,11 @@ export function ClaimPreparation({record,document,upstream,checks,selected,setSe
   const active=list.find(row=>approvalGroupMembers(row).some(member=>member.candidate_id===selected))||(pending&&list.find(row=>decision(row)==='pending'))||list[pageOffset]||null;
   const activeId=active?.candidate_id,activeDecision=active?decision(active):null;
   const activeMembers=approvalGroupMembers(active),activeEligible=activeMembers.some(canApproveClaim);
+  const appellate=appeal&&appealTargets(activeMembers,upstream).find(item=>item.kind==='appeal_deadline'?appeal.deadline:appeal.comparison);
+  const arbitral=arbitration&&arbitrationTargets(activeMembers,upstream).find(item=>item.kind==='arbitration_claim'?arbitration.claims:arbitration.amounts);
+  const target=arbitral||appellate||sale&&(sale.template==='loan'?loanTargets:saleTargets)(activeMembers,upstream)[0];
+  const setup=arbitral?arbitration:appellate?appeal:sale;
+  const Specialty=arbitral?ArbitrationSetup:target?.kind==='appeal_comparison'?AppealSetup:SaleBalanceSetup;
   const activeIndex=list.findIndex(row=>row.candidate_id===activeId);
   const effectiveOffset=activeIndex>=0?Math.floor(activeIndex/PAGE_SIZE)*PAGE_SIZE:pageOffset;
   const pageRows=list.slice(effectiveOffset,effectiveOffset+PAGE_SIZE);
@@ -66,7 +79,7 @@ export function ClaimPreparation({record,document,upstream,checks,selected,setSe
   const locked=busy||saving||loadingPage||Boolean(pageError);
   const showBulk=pending&&!referenceOnly&&(full||!decomposition?.previewOmittedCount);
   const remainingBulkIssues=bulkResult?.identity===rawDraft.identity
-    ?rows.filter(row=>bulkResult.needsReview.has(row.candidate_id)&&approvalGroupDecision(row,draft)==='pending').length:0;
+    ?rows.filter(row=>bulkResult.needsReview.has(row.candidate_id)&&approvalGroupDecision(row,draft)==='pending'):[];
   const rangeWarnings=[decomposition?.unresolvedCount?(decomposition.unresolvedRangeCount==null?`${decomposition.unresolvedCount} 条待解析记录`:`${decomposition.unresolvedRangeCount} 处待解析范围`):null,decomposition?.unmappedCount?`${decomposition.unmappedCount} 项待补充核验`:null,decomposition?.missingFieldCount?`${decomposition.missingFieldCount} 项缺项候选`:null,!full&&decomposition?.previewOmittedCount?`${decomposition.previewOmittedCount} 项超出当前预览`:null,binding?.pending_edit_ids?.length?`${binding.pending_edit_ids.length} 条历史编辑待重新确认`:null].filter(Boolean);
   const allHandled=!loadingPage&&!pageError&&totals.pending===0;
   const issue=active&&pending?approvalGroupMembers(active).filter(row=>canApproveClaim(row)&&decision(row)==='pending').map(choiceIssue).find(Boolean)||'':'';
@@ -93,7 +106,7 @@ export function ClaimPreparation({record,document,upstream,checks,selected,setSe
   async function handleApproveAll(){
     if(locked||!showBulk||!totals.pending)return;
     const result=await onApproveAll(rows);
-    if(result)setBulkResult({identity:rawDraft.identity,needsReview:new Set(result.needsReview)});
+    if(result)setBulkResult({identity:rawDraft.identity,needsReview:new Set(result.needsReview),issues:result.issues});
   }
   useEffect(()=>{
     function keydown(event){
@@ -126,14 +139,29 @@ export function ClaimPreparation({record,document,upstream,checks,selected,setSe
     <section className="claim-preparation-summary"><div className="between"><div><h1>主张批准</h1><p>{referenceOnly?'当前文书仅供专项对照。':pending?'批准核验范围，实际核验结论将在律师复核时确认。':'当前核验范围已确认。'}</p></div></div>
       <div className="approval-overview"><span>共 <b>{loadingPage?'—':totals.total}</b> 项</span>{pending&&<><span><b>{loadingPage?'—':totals.approved}</b> 已批准</span><span><b>{loadingPage?'—':totals.pending}</b> 待批准</span><span><b>{loadingPage?'—':totals.deferred}</b> 已登记待核</span></>}<span><b>{loadingPage?'—':totals.unavailable}</b> 无法批准</span>{!pending&&<Button disabled={locked} onClick={onReopen}>重新批准</Button>}</div>
       {!!rangeWarnings.length&&<div className="workflow-risk-banner">{rangeWarnings.join(' · ')}。相关范围保留实际待核状态。</div>}
-      {pending&&remainingBulkIssues>0&&<div className="workflow-risk-banner" role="status">{remainingBulkIssues} 条主张需补齐专项配置或单独登记待核。</div>}
+      {pending&&remainingBulkIssues.length>0&&<details className="workflow-risk-banner">
+        <summary>{remainingBulkIssues.length} 条主张需补齐专项配置或单独登记待核</summary>
+        {remainingBulkIssues.map(row=><button key={row.candidate_id} className="link" type="button" onClick={()=>{setQuery('');pick(row);}}>
+          {row.statement} · {bulkResult.issues[row.candidate_id]}
+        </button>)}
+      </details>}
     </section>
     <section className="claim-preparation-document doc-area"><header className="document-toolbar doc-toolbar"><h2 title={document.name||document.title}><Icon name="file" size={15}/>{document.name||document.title||'工作稿原文'}</h2><div className="top-actions"><button type="button" className="icon-btn" aria-label="缩小字号" disabled={zoom<=80} onClick={()=>setZoom(v=>v-10)}><Icon name="minus"/></button><button className="link" type="button" onClick={()=>setZoom(100)}>{zoom}%</button><button type="button" className="icon-btn" aria-label="放大字号" disabled={zoom>=140} onClick={()=>setZoom(v=>v+10)}><Icon name="plus"/></button><span className={location===false?'warn':'muted'}>{location===true?'已定位原文':location===false?'定位受限':'原文定位'}</span></div></header><div className="document-scroll doc-scroll">{loading&&<p className="empty">正在读取文书原件…</p>}{loadError&&<p className="error">{loadError}</p>}{file&&<SuperDocCanvas key={document.id} file={file} focusText={quotes} onFocusLocated={found=>setLocated(previous=>previous&&previous.id===activeId&&previous.found===found?previous:{id:activeId,found})} showReferences={false} zoom={zoom===100?null:zoom} focusTone={['approved','confirmed'].includes(activeDecision)?'green':'amber'}/>}</div></section>
     <aside className="claim-preparation-inspector evidence-side"><header className="side-head claim-approval-heading"><div className="between"><h2>核对主张</h2>{active&&<span className={'status '+(activeDecision==='approved'||activeDecision==='confirmed'?'green':activeDecision==='pending'?'blue':'amber')}>{labelFor(active)}</span>}</div><small>{active?`${activeIndex+1} / ${list.length} · ${active.originalOnly?'原文核验事项':businessLabel(active.kind,'文书内容')}`:'0 / 0'}</small>{active&&full&&active.sourceAnchors&&onClaimEdit&&<div className="claim-edit-tools">{active.originalOnly?<Button icon="refresh" disabled={locked} onClick={()=>setAction('RESTORE')}>恢复主张</Button>:<><Button icon="edit" disabled={locked} onClick={()=>setAction('MODIFY')}>修改主张</Button><Button icon="close" disabled={locked} onClick={()=>setAction('REMOVE')}>删除主张</Button></>}</div>}</header>
       <div className="claim-preparation-detail finding-body">{active?<><h3>原文表述</h3><blockquote className="claim-approval-original">{active.statement}</blockquote>{claimTitle(document,active)!==active.statement&&<p className="muted">显示标题 · {claimTitle(document,active)}</p>}{active.originalOnly&&<p className="notice">已移除独立显示，原文和必要来源继续按原有覆盖规则核验。</p>}
 
+        {target&&<Specialty key={target.id} target={target} rows={rows} materials={setup.materials} checks={document.reviewContext?.checks||{}}
+          draft={{...draft,specialties:setup.specialties}} locked={locked} pending={pending} onSave={setup.onSave}
+          originalNumber={setup.originalNumber} arbitrationNumber={setup.arbitrationNumber} procedureSources={upstream.procedureSources}
+          onRemove={setup.onRemove} onSource={setSource}/>}
+        {legal&&legalTargets(activeMembers,upstream).map(item=><LegalSetup key={item.id} target={item} rows={rows} policy={legal}
+          draft={{...draft,specialties:legal.specialties}} locked={locked} pending={pending} onSave={legal.onSave} onRemove={legal.onRemove}/>)}
         <div className="divider"/><h3>{active.sources?.length?"必要来源":"关联来源"}</h3>
-        {!active.sources?.length&&<p className="muted">暂无已关联候选，{activeEligible?'按本轮普通核验范围处理。':'当前主张仍待核。'}</p>}{(active.sources||[]).slice(0,2).map(sourceCard)}{active.sources?.length>2&&<details className="secondary"><summary>其他候选来源（{active.sources.length-2} 处）</summary>{active.sources.slice(2).map(sourceCard)}</details>}
+        {pending&&activeEligible&&!target&&active.claim&&!active.originalScope&&
+          !Object.values(draft.saleBindings||{}).some(bindings=>bindings[active.candidate_id])&&
+          <fieldset disabled={locked||activeDecision!=='pending'}>{renderChoiceEditor(active,checkValue(active),
+            values=>onSourceChange(active,values),setSource)}</fieldset>}
+        {!active.sources?.length&&<p className="muted">暂无已关联候选，{activeEligible?'可按本轮普通核验范围处理。':'当前主张仍待核。'}</p>}{(active.sources||[]).slice(0,2).map(sourceCard)}{active.sources?.length>2&&<details className="secondary"><summary>其他候选来源（{active.sources.length-2} 处）</summary>{active.sources.slice(2).map(sourceCard)}</details>}
         {activeMembers.some(row=>row.originalScope)&&<p className="warn">独立复核尚未完成，批准后按原文及必要来源进行核验。</p>}{!activeEligible?<p className="warn">{active.state==='UNRESOLVED'?'原文范围尚无法可靠绑定，当前主张保留待核。':'当前主张没有有效的原文与核验绑定，保留待核。'}</p>:pending?<>{location===false&&<p className="warn">无法唯一定位原文，可登记待核并继续下一项。</p>}{issue&&<p className="warn" role="status">{issue}</p>}</>:<p className="muted">{activeMembers.some(row=>checkValue(row).approved)?'已保存专项检查配置。':'已确认普通核验范围。'}</p>}
       </>:<div className="empty"><h3>{allHandled&&pending?'当前可批准主张均已处理':'当前筛选没有主张'}</h3><p>{totals.pending?'继续其他待批准项。':'未放行范围及实际核验结果将按现有规则呈现。'}</p></div>}
       {error&&<p role="alert" className="error">{error}</p>}</div>
@@ -145,7 +173,7 @@ export function ClaimPreparation({record,document,upstream,checks,selected,setSe
       </footer>
     </aside>
     <div className={'approval-commit flow-footer'+(pending&&!allHandled?' is-pending':'')}>
-      <div className="approval-commit-status" aria-live="polite"><b>{loadingPage?'正在读取主张':`已批准 ${totals.approved} / ${totals.eligible} 项`}</b><small>{pending&&!allHandled?'请处理当前文书的待批准主张':pending?'全部可核验事项已处理，可启动本份文书核验':'当前核验范围已确认'}</small></div>
+      <div className="approval-commit-status" aria-live="polite"><b>{loadingPage?'正在读取主张':`已批准 ${pending?totals.approved:document.reviewContext?.claimApprovalSummary?.approved??'—'} / ${totals.eligible} 项`}</b><small>{pending&&!allHandled?'请处理当前文书的待批准主张':pending?'全部可核验事项已处理，可启动本份文书核验':'当前核验范围已确认'}</small></div>
       <div className="actions"><Button onClick={onSettings} disabled={locked}>返回核验方案</Button>
         {showBulk&&<Button className="approval-bulk-action" icon="check" title="批准当前文书各页中可批准的待处理主张" disabled={locked||!totals.pending} onClick={handleApproveAll}>一键全部审批</Button>}
         <Button primary disabled={locked||pending&&!allHandled} onClick={pending?()=>onFinalize(rows,draft):onContinue}>{pending?(referenceOnly?'确认专项对照':adjustmentPending?'确认批准，预览定向重核':'开始智能核验'):(adjustmentPending?'确认定向重核':'继续办理')}<Icon name="right"/></Button>

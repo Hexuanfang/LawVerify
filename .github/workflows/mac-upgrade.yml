@@ -3,7 +3,7 @@ name: Verify Mac desktop upgrade and rollback
 on:
   push:
     branches:
-      - 'build/mac-desktop-0.4.1-harness-w606-upgrade-arm64'
+      - 'build/mac-desktop-0.4.1-harness-w606-upgrade-latest'
 
 permissions:
   actions: read
@@ -19,7 +19,7 @@ jobs:
         include:
           - arch: arm64
             run: "52080761962"
-            runner: macos-26
+            runner: macos-latest
             sha256: 8bbc58104121cf473dc47eaf7b73484a2c9a2e96d88a9b02bf4cd542aafc2e9f
     runs-on: ${{ matrix.runner }}
     env:

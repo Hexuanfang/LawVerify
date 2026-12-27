@@ -19,10 +19,10 @@ jobs:
         include:
           - arch: arm64
             runner: macos-15
-            sha256: 63a7b6da4b0a3291b25c86611347e43e61ca80e3fd0ef44a9b1d4fa84e8ca79f
+            sha256: 77b7fcab08eb353f03bdbdc6eede63c1a60c53f0c1207c74674af7c87a8c8708
           - arch: x64
             runner: macos-15-intel
-            sha256: 9e7e1f338c8dd4e8b3fddb83d24c99243f432a7adf2dc6e3355c02e9ab6fc6cc
+            sha256: 9074e45271f4bae9788e59b5e8ad0f5739cbc2b1a4a381261901118e45fd4eac
     runs-on: ${{ matrix.runner }}
     env:
       WORK: ${{ github.workspace }}/.work/app/mac-upgrade
@@ -34,14 +34,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '52053740486'
+          run-id: '52059662285'
           name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
           path: .work/app/mac-upgrade/previous
-      - name: Fetch current W509 test image
+      - name: Fetch current W532 test image
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '52059662285'
+          run-id: '52065909434'
           name: LawVerify-Mac-0.4.1-${{ matrix.arch }}
           path: .work/app/mac-upgrade/current
       - name: Verify isolated upgrade and rollback

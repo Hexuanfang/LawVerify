@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyMaterialDraft,materialStatus} from '../src/lib/material-scope.js';
+import {applyMaterialDraft,materialBlocksPlan,materialProgress,materialStatus} from '../src/lib/material-scope.js';
 import {defaultServicePermissions,migrateServicePermissions,sessionAllowsOnline} from '../src/lib/service-permissions.js';
 import {previewRegion} from '../src/lib/material-location.js';
 import {parseImportedMaterial} from '../src/lib/files.js';
@@ -22,6 +22,17 @@ test('locked original cannot be included; a changed similarity match requires ge
   const updated=applyMaterialDraft(record,{near:{evidenceScope:'include'}},[match]);
   assert.equal(updated.record.materials[1].evidenceScopeMatch,'current');assert.equal(updated.invalidates,true);
   assert.equal(applyMaterialDraft(updated.record,{near:{evidenceScope:'include'}},[match]).record,updated.record);
+});
+
+test('historical parsing without text remains visible but cannot satisfy the material gate',()=>{
+  const historical={status:'ready',parseRevision:1,regions:[]};
+  const current={...historical,regions:[{text:'付款原文'}]};
+  assert.deepEqual(materialProgress([historical,current,{status:'queued',parseRevision:0}]),{available:1,missing:1});
+  assert.equal(materialStatus(historical).label,'原文待恢复');
+  assert.equal(materialBlocksPlan(historical),true);
+  assert.equal(materialBlocksPlan({...historical,evidenceScope:'exclude'}),false);
+  assert.equal(materialBlocksPlan(current),false);
+  assert.deepEqual(materialProgress([current]),{available:1,missing:0});
 });
 
 test('only actual recognized content is complete and pending regions retain real preview anchors',()=>{

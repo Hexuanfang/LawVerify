@@ -18,6 +18,17 @@ export function intakeRole(file,role,path=file.name){
 export const hasUsableMaterial=material=>Boolean(material.parsedText?.trim()||material.regions?.some(row=>row.text?.trim())||Object.values(material.parsedByPage||{}).some(Boolean)||material.pages?.some(page=>page?.length));
 export const needsMaterialParsing=material=>material.evidenceScope!=='exclude'&&material.parseRevision===0&&['queued','error'].includes(material.status)&&!hasUsableMaterial(material);
 
+function missingParsedText(material){
+  return material.status==='ready'&&material.parseRevision>0&&!hasUsableMaterial(material);
+}
+
+export function materialProgress(materials){
+  return {
+    available:materials.filter(hasUsableMaterial).length,
+    missing:materials.filter(missingParsedText).length
+  };
+}
+
 export function materialStatus(material){
   const usable=hasUsableMaterial(material);
   if(usable){
@@ -25,6 +36,7 @@ export function materialStatus(material){
     return {label:'完整',tone:'ok'};
   }
   if(material.status==='error'&&material.parseRevision>0)return {label:'解析失败',tone:'error'};
+  if(missingParsedText(material))return {label:'原文待恢复',tone:'idle'};
   return {label:'待解析',tone:'idle'};
 }
 

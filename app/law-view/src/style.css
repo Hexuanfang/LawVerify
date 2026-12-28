@@ -1614,4 +1614,22 @@ body:has(.supplement-overview-modal)>.modal-overlay {background: transparent;}
   .law-workflow .workflow-source-drawer>header .top-actions {margin-left: auto;}
 }
 
-/* 案件行操作区预留空间，悬停、键盘聚焦时显示删除入口。 */
+.prototype-shell .prototype-case-actions { min-width: 120px; flex-wrap: nowrap; }
+.prototype-shell .prototype-case-actions .case-delete {
+  color: #b42318;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.prototype-case-row:hover .case-delete,
+.prototype-case-row:focus-within .case-delete {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .prototype-shell .prototype-case-actions .case-delete { opacity: 1; pointer-events: auto; }
+}
+body:has(.prototype-shell) .modal.case-delete-modal { width: min(430px, calc(100vw - 28px)); }
+.case-delete-modal p { overflow-wrap: anywhere; }
+.case-delete-modal .btn.confirm-case-delete { color: white; background: #b42318; border-color: #b42318; }
+.case-delete-modal .btn.confirm-case-delete:hover:not(:disabled) { background: #912018; }

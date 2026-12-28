@@ -57,6 +57,12 @@ export async function workspace(op, fields = {}) {
   }));
 }
 
+export async function deleteWorkspaceCase(caseId, revision) {
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('案卷版本不可用，请重新打开案件库。');
+  const deleted = await workspace('deleteWorkspaceCase', {caseId, revision});
+  if (deleted !== true) throw new Error('未能确认删除结果，请重新打开案件库核对。');
+}
+
 export async function storeBlob(file, caseId) {
   const hash = result(await invoke('store_workspace_blob', new Uint8Array(await file.arrayBuffer()),
     {headers:{'x-lawverify-case':caseId}}));

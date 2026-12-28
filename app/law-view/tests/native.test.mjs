@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {saveWord,fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable,loadCases,workspace,storeBlob} from '../src/lib/native.js';
+import {saveWord,fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable,loadCases,workspace,storeBlob,deleteWorkspaceCase} from '../src/lib/native.js';
+
+test('删除案件必须携带当前版本并收到明确的成功回执',async()=>{
+  const requests=[];
+  let response={result:true};
+  globalThis.__TAURI__={core:{invoke:async (_,args)=>{
+    requests.push(JSON.parse(args.payload));
+    return JSON.stringify(response);
+  }}};
+  try{
+    await assert.rejects(deleteWorkspaceCase('case-1',undefined),/版本不可用/);
+    assert.equal(requests.length,0);
+    await deleteWorkspaceCase('case-1',4);
+    assert.deepEqual(requests,[{protocolVersion:1,op:'deleteWorkspaceCase',caseId:'case-1',revision:4}]);
+    response={error:'VERSION_CONFLICT'};
+    await assert.rejects(deleteWorkspaceCase('case-1',4),/版本已变化/);
+    response={result:false};
+    await assert.rejects(deleteWorkspaceCase('case-1',4),/未能确认删除结果/);
+  }finally{delete globalThis.__TAURI__;}
+});
 
 test('one unreadable case leaves the other cases available and reports the failed ID',async()=>{
   const invalid=[];

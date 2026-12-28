@@ -151,8 +151,20 @@ function PointsBalanceWarning({balance,onClose}){
   </Modal>;
 }
 
-export function CaseLibrary({cases,active,onOpen,onCreate,busy=false,onAccount,onTasks,taskCount=0,notice,caseLoadError,pointsWarning,onDismissPointsWarning}){
+export function CaseLibrary({cases,active,onOpen,onCreate,onDelete,busy=false,onAccount,onTasks,taskCount=0,notice,caseLoadError,pointsWarning,onDismissPointsWarning}){
   const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[modal,setModal]=useState(false),[example,setExample]=useState(false);
+  const [target,setTarget]=useState(null),[deleting,setDeleting]=useState(false),[deleteError,setDeleteError]=useState('');
+  async function confirmDelete(){
+    if(deleting||busy||!target)return;
+    setDeleting(true);
+    setDeleteError('');
+    try{
+      await onDelete(target.id);
+      setTarget(null);
+    }catch(error){
+      setDeleteError(error.message||'删除失败，请稍后重试。');
+    }finally{setDeleting(false);}
+  }
   const entries=cases.map(record=>{const docs=caseDocuments(record,nativeAvailable());const count=progress(docs.filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items));const machine=docs.some(row=>row.state==='machine'),review=docs.some(row=>row.state==='review');return {record:{...record,type:reviewCaseCause(record)},count,state:machine||review?'pending':docs.some(row=>row.state==='complete')?'complete':'intake',label:machine?'待核验':review?'待复核':docs.some(row=>row.state==='complete')?'复核完成':record.documents.length?'专项对照':'待入卷'};});
   const filters=[['all','全部'],['pending','待处理'],['complete','已完成'],['intake','待入卷']];
   const shown=entries.filter(({record,state})=>(filter==='all'||state===filter)&&(record.title+' '+record.id+' '+record.type+' '+caseReferenceNumbers(record)).includes(query.trim())),activeItems=caseDocuments(active,nativeAvailable()).filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items),total=progress(activeItems),next=priorityItem(activeItems);
@@ -180,10 +192,25 @@ export function CaseLibrary({cases,active,onOpen,onCreate,busy=false,onAccount,o
           <td><div className="file"><span className="file-icon"><Icon name="folder" size={17}/></span><span><button className="link case-open" disabled={busy} onClick={()=>onOpen(record.id)}><b>{record.title}</b></button><small>{caseReferenceNumbers(record)||record.id} · {record.type}</small></span></div></td>
           <td>{caseProcedureLabel(record)}</td><td>{record.documents.length} / {record.materials.length} 份</td><td><span className={'status '+(state==='complete'?'green':state==='pending'?'blue':'amber')}>{label}</span></td>
           <td>{count.pending>0?`${count.pending} 项`:state==='intake'?'待入卷':state==='pending'?'待核验':'—'}</td>
-          <td><div className="actions prototype-case-actions"><Button className="light case-resume" icon="arrow" disabled={busy} onClick={()=>onOpen(record.id,undefined,true)}>{state==='complete'?'报告':'继续'}</Button></div></td>
+          <td><div className="actions prototype-case-actions">
+            <Button className="light case-resume" icon="arrow" disabled={busy} onClick={()=>onOpen(record.id,undefined,true)}>{state==='complete'?'报告':'继续'}</Button>
+            {!record.demo&&!record.sample&&<Button className="link case-delete" disabled={busy} aria-label={`删除案件 ${record.title}`}
+              onClick={()=>{setDeleteError('');setTarget(record);}}>删除</Button>}
+          </div></td>
         </tr>)}{!shown.length&&<tr><td className="empty" colSpan={6}>{cases.length?'没有找到匹配的案件。':'暂无案件，可新建案件开始办理。'}</td></tr>}</tbody></table></div></section>
       <p className="footer-note">案件原件及核验回执保存在本机，办理进度可随时恢复。</p>
     </main>
     <BatchIntakeDialog open={modal} create example={example} onSubmit={onCreate} onClose={()=>setModal(false)}/>
+    {target&&<Modal open title="确认删除案件" className="case-delete-modal" descriptionId="case-delete-description"
+      onClose={()=>{if(!deleting)setTarget(null);}}>
+      <div className="body">
+        <p id="case-delete-description">确定删除「{target.title}」？该案件的文书、材料和核验记录将一并删除，无法恢复。</p>
+        {deleteError&&<p role="alert" className="error">{deleteError}</p>}
+      </div>
+      <footer>
+        <Button disabled={deleting} onClick={()=>setTarget(null)}>取消</Button>
+        <Button className="confirm-case-delete" disabled={busy||deleting} onClick={confirmDelete}>{deleting?'正在删除…':'确认删除'}</Button>
+      </footer>
+    </Modal>}
     {pointsWarning!=null&&<PointsBalanceWarning balance={pointsWarning} onClose={onDismissPointsWarning}/>}</div>;
 }

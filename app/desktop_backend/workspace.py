@@ -406,6 +406,12 @@ class Workspace:
                 return True
             with self.lock():
                 return self.store_blob(name, case_id)
+        if op == "deleteWorkspaceCase":
+            with self.task_lock(case_id), self.lock():
+                revision = request.get("revision")
+                if type(revision) is not int or revision < 1:
+                    raise RequestError("VERSION_CONFLICT")
+                return self.delete(case_id, revision, self.latest(case_id))
         with self.lock():
             if op == "listWorkspaceCases":
                 for pending in self.cases("trash"):
@@ -419,8 +425,6 @@ class Workspace:
                 raise ValueError("invalid revision")
             if op == "saveDocumentProjection":
                 return self.save(case_id, revision, request["snapshot"], current)
-            if op == "deleteWorkspaceCase":
-                return self.delete(case_id, revision, current)
             if op in {"loadClaimApprovalDraft", "saveClaimApprovalDraft"}:
                 return self.approval_draft(case_id, current, request)
         raise ValueError("invalid workspace operation")

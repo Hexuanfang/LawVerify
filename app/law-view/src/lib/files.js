@@ -52,6 +52,21 @@ export async function saveWorkingFile(blob, name, caseId = '') {
   return id;
 }
 
+export async function removeLocalCaseFiles(record, remaining) {
+  const keys = row => [...row.documents, ...row.materials].flatMap(entry =>
+    [entry.fileId, entry.workingFileId].filter(id => typeof id === 'string' && id));
+  const unused = new Set(keys(record));
+  for (const other of remaining) {
+    for (const id of keys(other)) unused.delete(id);
+  }
+  if (!unused.size) return;
+  await fileStore('readwrite', store => {
+    let request;
+    for (const id of unused) request = store.delete(id);
+    return request;
+  });
+}
+
 export async function loadFile(entry, working = false) {
   if (!entry) return null;
   const ref=working?entry.workingFile||entry.file:entry.file;

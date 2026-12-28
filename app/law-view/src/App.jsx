@@ -14,7 +14,7 @@ import { HarnessRunContent, SavedVerificationPage, VerificationRunPage } from '.
 import { WorkflowShell, WorkflowEmpty } from './components/WorkflowShell.jsx';
 import { caseDocuments, documentWorkAction } from './lib/case-documents.js';
 import { firstAffectedReview, pendingEditReview } from './lib/claim-adjustment.js';
-import { registerFile, downloadFile, parseImportedMaterial, loadFile, sha256, isVisualOcr } from './lib/files.js';
+import { registerFile, downloadFile, parseImportedMaterial, loadFile, sha256, isVisualOcr, removeLocalCaseFiles } from './lib/files.js';
 import { parseMaterialQueue } from './lib/material-parse-queue.js';
 import { cloudAccessDenied, defaultServicePermissions, migrateServicePermissions, sessionAllowsOnline } from './lib/service-permissions.js';
 import { reviseWord, exportReviewedWord } from './lib/word.js';
@@ -23,7 +23,7 @@ import {caseReportLines} from './lib/case-findings.js';
 import { canPass, changeMaterial, closed, confirmMaterialChange, markReferences, needsSupply, priorityItem, registerSupplement, updateItem } from './lib/review.js';
 import { canResumeReview, claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
 import { finishHarnessProgress, mergeHarnessProgress } from './lib/harness-run.js';
-import { accountRequest, claimDecompositionPage, currentReview, editClaim, fromSnapshot, loadCases, nativeAvailable, preparationStatus, runPreparation, runReview, saveWord, toSnapshot, workspace } from './lib/native.js';
+import { accountRequest, claimDecompositionPage, currentReview, deleteWorkspaceCase, editClaim, fromSnapshot, loadCases, nativeAvailable, preparationStatus, runPreparation, runReview, saveWord, toSnapshot, workspace } from './lib/native.js';
 import { applyMaterialDraft, needsMaterialParsing, materialBlocksPlan, invalidateExcludedEvidence } from './lib/material-scope.js';
 import { pendingReportSupplements, pendingSupplementTasks, recordSupplementDecision, recordSupplementRun, registerSupplementTask, supplementReportLines, supplementTaskState, taskLocation, trackSupplementMaterialChanges } from './lib/supplement-tasks.js';
 import { claimDirectory, nextContinuousReview, rowClaimId } from './lib/claim-directory.js';
@@ -219,6 +219,43 @@ export function App(){
     return task;
   }
   function writeCase(next){setCases(previous=>previous.map(row=>row.id===next.id?next:row));return saveCase(next);}
+  async function deleteCase(id){
+    const target=cases.find(row=>row.id===id);
+    if(!target||target.demo||target.sample)throw new Error('该案件不可删除。');
+    if(busy||pending.current.has(id)||saveStates.has(id)||Object.values(taskRows.current).some(task=>
+      task.identity.caseId===id&&task.state==='running')){
+      throw new Error('案件仍有任务或保存操作未完成，请处理后再删除。');
+    }
+    const remaining=cases.filter(row=>row.id!==id);
+    let cleanupFailed=false;
+    if(native)await deleteWorkspaceCase(id,revisions.current.get(id));
+    else{
+      localStorage.setItem(keys.cases,JSON.stringify(remaining));
+      try{await removeLocalCaseFiles(target,remaining);}catch{cleanupFailed=true;}
+    }
+    revisions.current.delete(id);
+    materialScopeCache.current.delete(id);
+    const nextTasks=Object.fromEntries(Object.entries(taskRows.current).filter(([,task])=>task.identity.caseId!==id));
+    taskRows.current=nextTasks;
+    setTasks(nextTasks);
+    persistTasks(localStorage,nextTasks);
+    const active=read(localStorage,keys.activeDocuments,{});
+    delete active[id];
+    try{localStorage.setItem(keys.activeDocuments,JSON.stringify(active));}catch{}
+    setCases(remaining);
+    if(record.id===id){
+      setCaseId(remaining[0]?.id||'');
+      setSelection({itemId:'',documentId:'',citation:null});
+      setReviewRun(null);
+      setPreparation(null);
+      setMaterialLocation(null);
+      setUndo(null);
+      caseFlow.current=null;
+      autoReview.current=null;
+      approvedDocumentRun.current=null;
+    }
+    setNotice({message:'已删除案件「'+target.title+'」。'+(cleanupFailed?'部分本地文件未能清理。':'')});
+  }
   function selectItem(id,target=record,citation=null,claimId=null){
     const found=target.items.find(row=>row.id===id);
     setSelection({itemId:found?.id||'',documentId:found?.docId||target.documents[0]?.id||'',citation,claimId});
@@ -1170,7 +1207,7 @@ export function App(){
   const displayType=reviewCaseCause(record);
   const displayRecord=displayType!==record.type||displayItems.length!==record.items.length||displayItems.some((item,index)=>item!==record.items[index])?{...record,type:displayType,items:displayItems}:record;
   const activeTaskCount=Object.values(tasks).filter(task=>task.state!=='complete'&&cases.some(row=>row.id===task.identity.caseId)).length;
-  if(view==='library')return workSurface(<CaseLibrary cases={cases} active={displayRecord} onOpen={openCase} onCreate={createCase} busy={busy} onAccount={openAccountSettings} onTasks={()=>setTaskCenterOpen(true)} taskCount={activeTaskCount} notice={notice} caseLoadError={caseLoadError} pointsWarning={pointsWarning} onDismissPointsWarning={()=>setPointsWarning(null)}/>);
+  if(view==='library')return workSurface(<CaseLibrary cases={cases} active={displayRecord} onOpen={openCase} onCreate={createCase} onDelete={deleteCase} busy={busy} onAccount={openAccountSettings} onTasks={()=>setTaskCenterOpen(true)} taskCount={activeTaskCount} notice={notice} caseLoadError={caseLoadError} pointsWarning={pointsWarning} onDismissPointsWarning={()=>setPointsWarning(null)}/>);
   const workflowDocument=displayRecord.documents.find(doc=>doc.id===selection.documentId)||displayRecord.documents[0];
   const preparedCurrent=preparation?.caseId===record.id&&preparation?.key===prepKey&&preparation.state==='ready';
   const contexts=preparedCurrent?preparation.results?.filter(row=>row.result.document?.upstream)||[]:[];

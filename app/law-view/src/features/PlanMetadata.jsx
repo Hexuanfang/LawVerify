@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {Icon} from '../components/ui.jsx';
 import {DateInput} from '../components/DateInput.jsx';
 import {displayDate} from '../lib/date-input.js';
 import {WorkflowSourceDrawer} from '../components/WorkflowSourceDrawer.jsx';
@@ -42,7 +43,7 @@ function MaterialFields({row,value,types,change,show}){
   </details>;
 }
 
-export function PlanMetadata({record,document,upstream,state,patch,changeTemplate}){
+export function PlanMetadata({record,document,upstream,state,patch,changeTemplate,serviceDate}){
   const [source,setSource]=useState(null);
   const [materialId,setMaterialId]=useState('');
   const details=state.caseDetails||{};
@@ -60,7 +61,7 @@ export function PlanMetadata({record,document,upstream,state,patch,changeTemplat
   const factDates=dates.filter(item=>item.purpose!=='service');
   const material=upstream.materials.find(row=>row.id===materialId);
   return <details className="secondary plan-metadata">
-    <summary>案卷信息与材料出处</summary>
+    <summary>案卷信息与材料出处<Icon name="down" size={15}/></summary>
     <div className="field-grid">
       <label className="field">文书用途<select value={details.documentPurpose||''} onChange={event=>update({documentPurpose:event.target.value})}>
         <option value="">当前核验文书</option><option value="historical">历史文书，仅作对照</option><option value="opponent">对方文书，仅作对照</option>
@@ -72,7 +73,7 @@ export function PlanMetadata({record,document,upstream,state,patch,changeTemplat
         <label className="field">{label}（案卷信息）<input maxLength={160} value={details[key]||''} onChange={event=>update({[key]:event.target.value})}/></label>
         <Candidates items={candidates[key]} apply={row=>update({[key]:row.value})} show={show}/>
       </div>)}
-      <div><b>签收日出处</b>
+      <div>{serviceDate||<b>签收日出处</b>}
         {state.eventDateSource&&<p>{state.eventDateSource.source} · {state.eventDateSource.quote}</p>}
         <Candidates items={serviceDates} apply={row=>patch({eventDate:row.value,eventDateSource:row})} show={show}/>
       </div>

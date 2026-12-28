@@ -827,7 +827,7 @@ body:has(.prototype-shell) {
   overflow: auto;
   padding: 22px 24px 26px;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
   max-width: 760px;
   min-width: 0;
   width: 100%;
@@ -840,7 +840,7 @@ body:has(.prototype-shell) {
   line-height: 2.1;
   box-shadow: 0 2px 5px #00000010;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) h1 {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) h1 {
   text-align: center;
   font-family: inherit;
   font-size: 25px;
@@ -848,13 +848,13 @@ body:has(.prototype-shell) {
   margin: 6px 0 25px;
   letter-spacing: .08em;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) h3 {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) h3 {
   margin-top: 17px;
   margin-bottom: 4px;
   font-family: inherit;
   font-size: 16px;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) p {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) p {
   font-size: 15px;
   margin: 8px 0;
   text-indent: 2em;
@@ -1113,7 +1113,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .doc-workspace {
     grid-template-columns: 218px minmax(340px,1fr) 320px;
   }
-  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  :where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
     padding: 30px 28px;
   }
   :where(body:has(.prototype-shell)) .doc-scroll {
@@ -1180,7 +1180,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .finding-body {
     overflow: visible;
   }
-  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  :where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
     min-height: 660px;
   }
   :where(body:has(.prototype-shell)) .material-detail .preview {
@@ -1246,10 +1246,10 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .doc-area {
     height: 540px;
   }
-  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  :where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
     padding: 23px 20px;
   }
-  :where(body:has(.prototype-shell)) .document:not(.file-badge) p {
+  :where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) p {
     font-size: 14px;
   }
   :where(body:has(.prototype-shell)) .evidence-side {
@@ -1715,23 +1715,23 @@ body:has(.prototype-shell) {
 :where(body:has(.prototype-shell)) .doc-scroll {
   padding: 16px 18px;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
   padding: 31px 38px;
   min-height: 720px;
   line-height: 1.9;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) p {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) p {
   font-size: 15px;
   margin: 6px 0;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) h1 {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) h1 {
   font-size: 24px;
   margin: 3px 0 19px;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) h3 {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) h3 {
   margin-top: 13px;
 }
-:where(body:has(.prototype-shell)) .document:not(.file-badge) .anchor.active {
+:where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) .anchor.active {
   outline-offset: 2px;
 }
 :where(body:has(.prototype-shell)) .docfoot {
@@ -1936,7 +1936,7 @@ body:has(.prototype-shell) {
     grid-template-columns: 200px minmax(290px,1fr) 325px;
   }
 
-  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  :where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
     padding: 28px 24px;
   }
   :where(body:has(.prototype-shell)) .doc-scroll {
@@ -2122,7 +2122,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .table-wrap table {
     min-width: 620px;
   }
-  :where(body:has(.prototype-shell)) .document:not(.file-badge) {
+  :where(body:has(.prototype-shell)) .document:not(.file-badge,.superdoc__document) {
     padding: 20px;
   }
 
@@ -3254,7 +3254,7 @@ body:has(.prototype-shell) {
   :where(body:has(.prototype-shell)) .doc-workspace>.evidence-side>.pad {
     overflow: auto;
   }
-  :where(body:has(.prototype-shell)) .doc-workspace .document:not(.file-badge) {
+  :where(body:has(.prototype-shell)) .doc-workspace .document:not(.file-badge,.superdoc__document) {
     min-height: 660px;
   }
   :where(body:has(.prototype-shell)) .approval-workspace .approval-decision {

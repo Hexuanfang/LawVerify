@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LawVerify · 交稿前复核 | 场景原型</title>
+<style>
+:root{--ink:#172f37;--sub:#576e76;--faint:#eef3f3;--line:#dce4e5;--teal:#006e64;--mint:#e2f4ef;--rust:#a74a29;--sand:#fff0de;--paper: "Songti SC","SimSun","STSong",serif}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px/1.6 "PingFang SC","Microsoft YaHei",sans-serif;background:#eff3f4}
+button,textarea,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid transparent;border-radius:7px;background:transparent;cursor:pointer;padding:8px 13px;font-weight:500;transition:background .15s}
+button:hover{background:#e6eeee}
+button:disabled{cursor:not-allowed;opacity:.48}
+button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #409ddc;outline-offset:2px}
+svg{height:18px;width:18px;vertical-align:middle;flex-shrink:0}
+h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:.025em}h2{font-size:20px}h3{font-size:16px}
+small,.small{font-size:12px;color:var(--sub)}
+.row,.between,.stack{display:flex;align-items:center;gap:12px}.between{justify-content:space-between}.stack{flex-direction:column;align-items:stretch}
+.wrap{width:min(94%,1520px);margin:auto}
+#app{height:100dvh;min-height:590px;display:flex;flex-direction:column}
+nav{background:#16343f;color:white}
+nav .wrap{height:60px}
+.logo{font:650 21px/1.2 Georgia;letter-spacing:-.4px;gap:9px}.logo svg{width:30px;height:32px}
+nav button{font-size:13px;padding:7px 9px;color:#e2eded}nav button:hover{background:#2b4953}
+.case{font-size:14px}nav .row button{gap:6px}.divider{height:19px;width:1px;background:#ffffff38;margin:0 7px}
+.avatar{background:#d2e8df;color:#164b48;border-radius:50%;display:grid;place-items:center;width:30px;height:30px;font-weight:bold}
+.demo{color:#a8d4cd;border:1px solid #507578;border-radius:4px;padding:1px 6px;font-size:11px}
+main.wrap{flex:1;min-height:0;display:flex;flex-direction:column}
+.title{padding:20px 0 16px}.version,.tag{display:inline-flex;align-items:center;width:max-content;gap:5px;border-radius:5px;padding:3px 8px;font-size:12px;background:#e1e9eb;color:#49616b}
+.outline,.solid,.accent{background:white;border-color:#cbd7da}
+.accent{color:var(--teal);border-color:#abcac6}
+.solid,.solid:hover:disabled{background:var(--teal);color:white;border-color:transparent}
+.solid:hover{background:#00584e}
+.progress{display:flex;gap:3px}.progress i{height:5px;width:10px;border-radius:2px;background:#ccd7db}.progress .done{background:#309889}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px;gap:12px}
+.tab{position:relative;background:#f9fbfb;border:1px solid var(--line);text-align:left;justify-content:flex-start;gap:11px;padding:14px 16px;font-size:15px;min-width:0}
+.tab[aria-pressed=true]{background:white;border-color:#178579;box-shadow:inset 3px 0 #08786d,0 2px 6px #1238330a;font-weight:600}
+.tab:hover{background:white;border-color:#87ada8}.tab .tag{margin-left:auto;flex-shrink:0}
+.num{color:#728890;font:500 13px/1.3 Consolas,monospace}.tab[aria-pressed=true] .num{color:var(--teal)}
+.red{color:var(--rust);background:#ffebe2}.gold{color:#885411;background:#fff2d6}.green{color:var(--teal);background:var(--mint)}
+.desk{display:grid;grid-template-columns:1fr 1fr;gap:18px;min-height:0;flex:1;margin-bottom:18px}
+.pane{display:flex;flex-direction:column;background:white;border:1px solid #d9e2e4;box-shadow:0 2px 5px #14363d06;border-radius:10px;min-width:0;overflow:hidden}
+.toolbar{border-bottom:1px solid var(--line);padding:0 20px;min-height:52px;gap:6px}
+.toolbar .row{gap:8px}.toolbar b{font-weight:600}
+.compact{padding:5px 7px;font-size:13px;gap:5px}.icon{padding:6px;color:var(--sub)}
+.tools{display:flex;align-items:center;gap:5px;color:var(--sub);font-size:12px}
+.tools svg{width:16px}.source{padding:5px 7px;margin-left:-7px}
+.pdf{color:#b55437}.word{color:#416ca2}
+.sheet{overflow:auto;scrollbar-width:thin;scrollbar-color:#d5dfe1 transparent;flex:1}
+.paper{font:1.08em/2 var(--paper);max-width:740px;padding:2em 8% 3em;margin:auto;color:#20292c;overflow-wrap:anywhere}
+.paper h2{text-align:center;letter-spacing:.2em;font-size:1.52em;margin:0 0 .85em;line-height:1.5}
+.paper h3{font-size:1.1em;margin:.68em 0 .25em;font-weight:700}
+.paper p{margin:.26em 0;text-indent:2em;text-align:justify}
+.paper p.party{text-indent:0}.paper .party b{margin-right:.3em}
+mark{color:inherit;background:none;border-bottom:1px dashed #b48239;cursor:pointer}
+.hot,.match{background:#ffe1c6;box-shadow:0 0 0 2px #ffe1c6;border-bottom:2px solid #cc6635;color:#842f10;font-weight:bold}
+.match{background:#ccefe4;box-shadow:0 0 0 2px #ccefe4;border-color:#239578;color:#05574c}
+.paper .quiet{text-indent:0;color:#667070;font-size:.86em;text-align:center;letter-spacing:.08em}
+
+table{width:100%;border-collapse:collapse;font-size:.95em;margin:1em 0;line-height:1.6}
+td,th{border:1px solid #9ba9a9;padding:.62em .8em;text-align:left}th{background:#f3f6f5}td:last-child,th:last-child{text-align:right}
+.sign{display:flex;justify-content:space-between;margin-top:1.7em;font-size:.91em}
+.receipt{background:#fafbf9}.receipt .paper{padding-top:2em}
+nav .icon{color:#c6d7d9}
+.summary p{overflow-wrap:anywhere}
+mark{white-space:nowrap}
+@media(max-height:780px) and (min-width:900px){table{margin:.75em 0}td,th{padding:.45em .72em}.paper h2{margin-bottom:.55em}}
+.missing{border:1px dashed #cfb686;border-radius:6px;padding:18px;background:#fffaf1;color:#77521f;font:14px/1.8 "Microsoft YaHei",sans-serif;margin:1.8em 0}
+.foot{border-top:1px solid #e9eeef;padding:9px 20px;color:var(--sub);font-size:12px}
+.foot svg{height:15px;width:15px}.link{color:var(--teal);padding:3px 5px;font-size:13px}
+footer{background:white;border-top:1px solid #d7e1e3;box-shadow:0 -1px 6px #17383d04}
+footer .wrap{min-height:94px;padding:14px 0;gap:16px}
+.summary{min-width:0;gap:14px}.summary p{font-size:13px;color:var(--sub);margin-top:3px}
+.badge{display:grid;place-items:center;width:42px;height:42px;border-radius:11px;flex-shrink:0}.badge svg{height:22px;width:22px}
+.actions{flex-shrink:0;gap:8px}.actions button{padding:10px 17px}
+dialog{border:0;border-radius:15px;width:min(530px,94vw);max-height:90dvh;padding:0;color:var(--ink);box-shadow:0 22px 80px #001f2c33}
+dialog::backdrop{background:#102c3861}
+.dialog-title,.dialog-footer{padding:18px 24px}.dialog-title{border-bottom:1px solid var(--line)}
+.dialog-body{padding:22px 24px;gap:16px;overflow-wrap:anywhere}
+.dialog-footer{border-top:1px solid var(--line);justify-content:flex-end}
+.panel{padding:14px 16px;background:#f2f6f6;border-radius:8px}
+.panel p,.hint{font-size:13px;color:var(--sub);margin-top:4px}
+.choice{width:100%;text-align:left;justify-content:flex-start;gap:13px;padding:14px;border:1px solid var(--line)}
+.choice span:not(.tag){flex:1}.choice small{display:block;margin-top:2px}.choice svg:first-child,.teal{color:var(--teal)}
+.choice:hover{background:#f4faf8;border-color:#91bab2}
+.diff{line-height:2}.diff del{background:#ffe7dc;text-decoration-color:#ac4420;color:#945333}.diff ins{background:#d8f2e9;color:#087366;text-decoration:none;font-weight:bold}
+textarea{border:1px solid #bfcdd1;border-radius:6px;display:block;width:100%;margin-top:7px;padding:10px 12px;resize:vertical}
+label.check{display:flex;align-items:flex-start;gap:8px;font-size:13px}input[type=checkbox]{width:16px;height:16px;accent-color:var(--teal);flex-shrink:0}
+.event{padding-left:15px;border-left:2px solid #aed1cb}.event p{font-size:13px}
+dialog.large{width:min(860px,96vw)}dialog.large .paper{padding-top:1em}dialog.large .sheet{max-height:73dvh}
+#notice{position:fixed;bottom:118px;background:var(--ink);color:white;left:50%;transform:translateX(-50%);border-radius:6px;padding:10px 18px;z-index:3}
+@media(max-height:820px){.title{padding:12px 0}.tab{padding:10px 13px}.tabs,.desk{margin-bottom:12px}nav .wrap{height:52px}footer .wrap{min-height:80px}.paper,.receipt .paper{padding-top:1.2em}.toolbar{min-height:45px}.foot{padding:6px 16px}}
+@media(max-width:1120px){.wrap{width:96%}.tab{font-size:14px;padding:10px;gap:7px}.toolbar{padding:0 12px}.title .small,.progress,.optional{display:none}.paper{padding:1.6em 6%}.desk{gap:12px}nav .row{gap:5px}.actions button{padding:9px 12px}}
+@media(max-width:900px){.wrap{width:94%}#app{min-height:640px}.tabs{gap:6px}.tab{flex-wrap:wrap;font-size:13px}.num,.wide,.divider{display:none}.tab .tag{margin-left:0}.toolbar .tools span,.tools button:not(:last-child){display:none}footer .wrap{align-items:stretch;flex-direction:column;gap:8px}.actions{justify-content:flex-end}.summary .badge{display:none}.title{padding:12px 0}h1{font-size:21px}.paper{font-size:1em}.case{max-width:190px}nav button{padding:5px}.logo{font-size:17px}}
+@media(max-width:690px){#app{height:auto;min-height:100dvh}nav .wrap{height:auto;min-height:55px}.logo span,.avatar,.version,.tab .tag,.title .tools,.toolbar small{display:none}.case{max-width:145px;font-size:12px}.desk{display:flex;flex-direction:column}.pane{height:43vh;min-height:300px}.tab{padding:8px;font-size:12px}.tabs{margin-bottom:10px}.toolbar{min-height:42px}.actions{flex-wrap:wrap}.actions button{padding:7px 10px;font-size:13px}.title button{font-size:12px;padding:7px}.title .row{gap:4px}h1{font-size:18px}.dialog-body,.dialog-title,.dialog-footer{padding:16px}.summary h3{font-size:14px}.summary p{font-size:12px}footer{position:relative}footer .wrap{padding:9px 0}.paper{padding-top:1em}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog>
+<div role="status" id="notice" hidden></div>
+<script>
+'use strict';
+const paths={
+ folder:'M3 7V4h7l2 3h9v13H3z M3 10h18',
+ arrow:'M4 12h16m-6-6 6 6-6 6', down:'m6 9 6 6 6-6', next:'m9 6 6 6-6 6',
+ files:'M8 3h9l4 4v11H8z M16 3v5h5 M4 7v14h12',
+ file:'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4',
+ history:'M3 12a9 9 0 1 0 2-6L3 9m0-6v6h6m3-2v5l3 2',
+ reset:'M4 10a8 8 0 1 1 1 7 M4 4v6h6',
+ plus:'M5 12h14M12 5v14',minus:'M5 12h14',
+ expand:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
+ close:'m6 6 12 12M6 18 18 6',check:'m4 12 5 5L20 6',
+ edit:'m4 16 12-12 4 4L8 20H4zM13 7l4 4M13 20h8',
+ list:'M9 5h6V3H9zM8 4H5v17h14V4h-3M8 13l3 3 5-6',
+ pin:'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12z M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ compare:'M4 7h16l-4-4M20 17H4l4 4', alert:'M12 3 2 21h20z M12 10v4m0 3v.4',
+ circle:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0m-13 0 3 3 5-6',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 5v2',
+ book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
+};
+function ico(k){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'}
+const by=id=>document.getElementById(id), modal=by('modal');
+const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const btn=(cmd,label,cls='',title='')=>`<button type="button" class="${cls}" data-cmd="${cmd}" ${title?'title="'+title+'" aria-label="'+title+'"':''}>${label}</button>`;
+const iconBtn=(cmd,icon,title)=>btn(cmd,ico(icon),'icon',title);
+const tag=(s,c='')=>`<span class="tag ${c}">${s}</span>`;
+const choice=(cmd,icon,label,sub,tail=ico('next'))=>btn(cmd,ico(icon)+'<span><b>'+label+'</b><small>'+sub+'</small></span>'+tail,'choice');
+const names=['往来款对账单','送货单','设备采购合同','签收回执','银行电子回单'];
+const questions=['尚欠货款是多少？','何时签收货物？','合同编号是否一致？'];
+const titles=['欠款金额','签收日期','合同编号'];
+let occurrence=0, doubts=['','',''], active=0, source=0, revised=false, supplement='', attached=false, pending='', confirmed=[false,false,false], deferred=[false,false,false], zoom=[100,100], log=[], noticeTimer;
+const version=()=>revised?'V4':'V3';
+const remaining=()=>confirmed.filter(v=>!v).length;
+const supported=i=>[revised&&pending!=='edit',attached&&pending!=='attach',true][i];
+const defaultSource=i=>[0,attached?3:1,2][i];
+function status(i){
+ if(confirmed[i])return tag('已确认','green');
+ if(i===0&&pending==='edit'||i===1&&pending==='attach')return tag('待重核','gold');
+ if(doubts[i])return tag('有疑问','gold');
+ if(deferred[i])return tag('稍后处理');
+ if(supported(i))return tag('待确认');
+ if(i===1)return tag(supplement?'待补证':'缺凭据','gold');
+ return tag('金额冲突','red');
+}
+function focusText(i,txt){
+ return `<mark tabindex="0" role="button" data-cmd="go-${i}" class="${i===active?(supported(i)?'match':'hot'):''}">${txt}</mark>`;
+}
+function draft(){
+ const amount=revised?'90,000':'120,000';
+ return `<article class="paper">
+ <h2>民事起诉状</h2>
+ <p class="party"><b>原告</b>　澄海智能设备有限公司</p>
+ <p class="party"><b>被告</b>　远舟商贸有限公司</p>
+ <h3>诉讼请求</h3>
+ <p>一、判令被告向原告支付尚欠货款${focusText(0,'人民币 '+amount+' 元')}。</p>
+ <p>二、本案诉讼费用由被告承担。</p>
+ <h3>事实与理由</h3>
+ <p>2025 年 3 月 6 日，原、被告签订《设备采购合同》（编号${focusText(2,' CH-2025-031 ')}），约定由原告向被告供应一批包装设备，合同总价款为人民币 120,000 元。</p>
+ <p>原告按约发货，被告于${focusText(1,'2025 年 3 月 18 日')}签收全部货物。${revised?'此后被告已支付货款 30,000 元。':''}截至 2025 年 5 月 31 日，被告尚欠货款${focusText(0,amount+' 元')}。</p>
+ <p>经原告多次催告，被告仍未付清余款。为此，原告提起诉讼，请支持上述诉讼请求。</p>
+ <br><p>此致</p><p>某市某区人民法院</p>
+ <div class="sign"><span>示例工作稿 · ${version()}</span>具状人　澄海智能设备有限公司</div></article>`;
+}
+function proof(id){
+ const hi=(s)=>'<strong class="match">'+s+'</strong>';
+ const rows=(lines)=>'<table>'+lines.map((line,i)=>'<tr>'+line.map(t=>i?'<td>'+t+'</td>':'<th>'+t+'</th>').join('')+'</tr>').join('')+'</table>';
+ const contents=[
+ `<p class="party">致　远舟商贸有限公司</p><p>截至 2025 年 5 月 31 日，合同 CH-2025-031 项下往来如下。</p>
+ ${rows([['对账项目','金额（人民币元）'],['合同总金额','120,000.00'],['已收货款','30,000.00'],['<b>期末应收余额</b>',hi('90,000.00')]])}
+ <p>双方确认，截至上述日期，贵司尚应支付货款人民币玖万元整。</p>
+ <div class="sign"><span>供货方　澄海智能设备</span>采购方　远舟商贸</div>`,
+ `<p class="party">收货单位　远舟商贸有限公司</p>${rows([['项目','记录'],['合同编号','CH-2025-031'],['货物','包装设备一批'],['发货日期','2025 年 3 月 16 日'],['签收日期','__________'],['收货人','__________']])}<div class="missing">送货单只有发货日期，签收栏为空。${attached?'请切换到签收回执查看收货日期。':'现有记录无法证明 3 月 18 日签收。'}</div>`,
+ `<p class="party">合同编号　${hi('CH-2025-031')}</p><p class="party">甲方（采购方）　远舟商贸有限公司</p><p class="party">乙方（供货方）　澄海智能设备有限公司</p><h3>第一条　标的与价款</h3><p>甲方向乙方采购包装设备一批，合同总价为人民币壹拾贰万元整（¥ 120,000.00）。</p><h3>第二条　交付</h3><p>乙方送货至甲方指定仓库，甲方清点货物并签收。</p><div class="sign"><span>签订日期　2025 年 3 月 6 日</span></div>`,
+ `<p>本单位已收到澄海智能设备有限公司交付的下列货物，经清点数量无误。</p>${rows([['项目','记录'],['合同编号','CH-2025-031'],['货物','包装设备一批'],['收货单位','远舟商贸有限公司'],['签收日期',hi('2025 年 3 月 18 日')],['签收人','周某']])}`,
+ `<p class="party">交易日期　2025 年 4 月 10 日</p>${rows([['项目','交易明细'],['付款人','远舟商贸有限公司'],['收款人','澄海智能设备有限公司'],['金额（元）',hi('30,000.00')],['用途','CH-2025-031 设备款'],['交易状态','交易成功']])}`
+ ];
+ return `<article class="paper"><h2>${names[id]}</h2>${contents[id]}<br><p class="quiet">示例材料 · 仅供交互演示</p></article>`;
+}
+function pane(i){
+ const right=i===1;
+ return `<section class="pane" aria-label="${right?'案卷材料':'工作稿'}">
+ <div class="between toolbar"><div class="row">${right?
+ btn('files','<span class="pdf">'+ico('file')+'</span><b>'+names[source]+'.pdf</b>'+ico('down'),'source'):
+ '<span class="word">'+ico('file')+'</span><b>民事起诉状.docx</b>'}</div>
+ <div class="tools">${iconBtn('out-'+i,'minus','缩小')}<span>${zoom[i]}%</span>${iconBtn('in-'+i,'plus','放大')}${iconBtn('expand-'+i,'expand','展开阅读')}</div></div>
+ <div class="sheet ${right?'receipt':''}" id="sheet${i}" style="font-size:${zoom[i]}%">${right?proof(source):draft()}</div>
+ <div class="between foot"><div class="row">${ico('pin')}${right?'第 1 页 · '+['余额栏','签收栏','合同首页','签收日期','交易金额'][source]:['诉讼请求、事实与理由 · 2 处','事实与理由 · 第 2 段','事实与理由 · 第 1 段'][active]}</div>
+ ${right?btn('files',ico('files')+' 切换材料','link'):btn('locate',active===0?'跳至第 '+(2-occurrence)+' 处':'定位原文','link')}</div></section>`;
+}
+function bottom(){
+ const i=active;
+ let headline,desc,action,label,kind='green',icon='circle';
+ if(!remaining()){
+  headline='本稿 12 项已确认';desc='交付前再核对一次工作稿版本、材料和复核记录。';action='delivery';label='查看交付检查';
+ }else if(pending){
+  headline=pending==='edit'?'欠款金额已修订，需重新核验':'签收回执已入卷，需重新核验';
+  desc='新的核验结果返回前，旧结论不能用于交付。';action='scope';label='确认重核范围';kind='gold';icon='history';
+ }else if(confirmed[i]){
+  headline=titles[i]+'已确认';desc='本次决定已列入复核记录。';action='next';label='下一项';
+ }else if(!supported(i)){
+  headline=i===0?'文书比对账单多写了 30,000 元':supplement?'等待补充签收凭据':'发货日期不能证明签收日期';
+  desc=i===0?'合同总价 120,000 元，已付 30,000 元。诉讼请求和事实与理由中有 2 处待核对。':supplement||'送货单上没有签收日期。请补充能证明 3 月 18 日收货的材料。';
+  action=i===0?'edit':supplement?'attach':'need';label=i===0?'修订工作稿':supplement?'补入回执':'列入补证清单';kind=i===0?'red':'gold';icon=i===0?'compare':'alert';
+ }else{
+  headline=['两处欠款金额均与对账单一致','签收回执记载的日期与文书一致','合同编号与原件一致'][i];
+  desc=['重核结果支持尚欠 90,000 元。请核对对账截止日和已付款。','重核结果支持 2025 年 3 月 18 日签收。请核对签收主体。','两处均为 CH-2025-031。请核对合同双方和编号。'][i];action='confirm';label='记录确认';
+ }
+ if(!pending&&!confirmed[i]&&doubts[i])desc='复核疑问　'+doubts[i];
+ return `<div class="wrap between"><div class="row summary"><span class="badge ${kind}">${ico(icon)}</span><div><h3>${headline}</h3><p>${escapeText(desc)}</p></div></div>
+ <div class="actions row">${!pending&&!confirmed[i]&&remaining()?btn('doubt',doubts[i]?'查看疑问':'有疑问')+(remaining()>1?btn('later',deferred[i]?'下一项':'稍后处理'):'')+(i===0&&!revised?btn('open-4','查看付款回单','outline'):i===1&&supplement&&!attached?btn('need','编辑清单','outline'):''):''}
+ ${btn(action,(action==='edit'?ico('edit'):'')+label+(action!=='edit'?ico('arrow'):''),'solid')}</div></div>`;
+}
+function render(){
+ by('app').innerHTML=`<nav><div class="wrap between"><div class="row">
+ <div class="logo row"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path fill="#f5ffff" d="M3 4h6v19h10l-3 5H3z"/><path fill="#73d6bf" d="m12 11 5 6L26 4h6L17 26l-5-6z"/></svg><span>LawVerify</span></div>
+ <span class="divider"></span>${btn('cases',ico('folder')+'澄海设备诉远舟商贸'+ico('down'),'case')}<span class="demo wide">场景演示</span></div>
+ <div class="row">${btn('files',ico('files')+'<span><span class="wide">案卷</span>材料</span>')}${btn('log',ico('history')+'<span><span class="wide">复核</span>记录</span>')}<span class="divider"></span>${iconBtn('reset','reset','重置演示')}<span title="林律师 · 演示身份" class="avatar">林</span></div></div></nav>
+ <main class="wrap"><div class="between title"><div class="row"><h1>民事起诉状</h1><span class="version">工作稿 ${version()}</span><span class="small">买卖合同纠纷　/　一审</span></div>
+ <div class="row"><div class="progress" aria-hidden="true">${Array.from({length:12},(_,i)=>'<i class="'+(i<12-remaining()?'done':'')+'"></i>').join('')}</div>
+ <div class="tools">已确认 ${12-remaining()} / 12</div>
+ ${btn('delivery',ico(remaining()?'lock':'list')+'交付检查',remaining()?'outline':'solid')}</div></div>
+ <div class="tabs" aria-label="需关注的事项">${questions.map((q,i)=>`<button type="button" class="tab" data-cmd="go-${i}" aria-pressed="${i===active}"><span class="num">0${i+1}</span>${q}${status(i)}</button>`).join('')}</div>
+ <div class="desk">${pane(0)}${pane(1)}</div></main><footer>${bottom()}</footer>`;
+ locate();
+}
+function locate(){
+ const sheet=by('sheet0'), el=sheet.querySelectorAll('mark.hot,mark.match')[occurrence];
+ const proofSheet=by('sheet1');
+ for(const [paper,target] of [[sheet,el],[proofSheet,proofSheet.querySelector('.match,.missing')]]){
+  if(!target)continue;
+  const y=target.getBoundingClientRect().top-paper.getBoundingClientRect().top+paper.scrollTop;
+  paper.scrollTop=y+target.offsetHeight+12<paper.clientHeight?0:y-paper.clientHeight*.49;
+ }
+}
+function show(title,body,buttons='',large=false){
+ modal.className=large?'large':'';
+ modal.innerHTML=`<div class="between dialog-title"><h2 id="modalTitle">${title}</h2>${iconBtn('close','close','关闭')}</div><div class="stack dialog-body">${body}</div>${buttons?'<div class="dialog-footer row">'+buttons+'</div>':''}`;
+ if(!modal.open)modal.showModal();modal.scrollTop=0;
+}
+function ok(cmd,label,back='close'){return btn(back,'返回')+btn(cmd,label,'solid')}
+function toast(s){clearTimeout(noticeTimer);by('notice').textContent=s;by('notice').hidden=false;noticeTimer=setTimeout(()=>by('notice').hidden=true,2900)}
+function record(t,d){log.unshift([t,d,version()])}
+function go(i){modal.close();occurrence=0;active=i;source=defaultSource(i);render()}
+function next(){
+ const candidates=[1,2,3].map(n=>(active+n)%3).filter(i=>!confirmed[i]);
+ go(candidates.find(i=>!deferred[i])??candidates[0]??active);
+}
+function delivery(){
+ const count=remaining();
+ show('交付检查',`<div class="panel"><h3>${count?'还有 '+count+' 项需要处理':'当前工作稿已满足演示交付条件'}</h3><p>民事起诉状 · ${version()}　已确认 ${12-count} / 12 项</p></div>`+
+ questions.map((q,i)=>choice('go-'+i,confirmed[i]?'circle':'pin',q,['诉讼请求、事实与理由','签收事实','交易合同'][i],status(i))).join('')+
+ '<div class="hint">另 9 项已确认。'+(count?'修订、补证和暂缓均不能代替复核确认。':'模拟检查通过，当前版本、全稿回执和复核记录匹配，无未完成项。')+'</div>',
+ count?btn('close','返回')+btn('go-'+confirmed.findIndex(v=>!v),'继续处理','solid'):ok('preview','预览交付内容'));
+}
+function signOff(){
+ const reason=['已核对对账单及付款回单，截止日余额为 90,000 元。','已核对远舟商贸签收回执，签收日为 2025 年 3 月 18 日。','已核对采购合同首页，双方名称及合同编号相符。'][active];
+ show('确认'+titles[active],`<p>复核人　林律师　·　民事起诉状 ${version()}</p><label>复核理由<textarea id="reason" rows="3" maxlength="500" placeholder="${reason}"></textarea></label>
+ ${btn('fill','使用示例理由','accent')}<small>请核实理由与材料一致。本次决定将写入演示记录。</small>`,ok('sign','确认并继续'));
+ if(doubts[active]){by('reason').placeholder='请写明疑问如何解决。';modal.querySelector('[data-cmd="fill"]').remove();by('reason').closest('label').insertAdjacentHTML('beforebegin','<div class="panel">原疑问　'+escapeText(doubts[active])+'</div>')}
+ by('reason').focus();
+}
+function requireValue(el){if(!el.value.trim()){el.setCustomValidity('请填写具体内容');el.reportValidity();el.oninput=()=>el.setCustomValidity('');return false}return true}
+function start(withDoc){
+ show(withDoc?'我有一份起诉状要交':'先收下客户发来的材料',
+ '<p>演示使用虚构文件，无需选择本机案卷。</p><div class="panel stack">'+
+ (withDoc?'<b>工作稿　民事起诉状.docx</b>':'')+'<b>案卷材料</b>设备采购合同、送货单、银行电子回单、往来款对账单<p>4 份示例材料均已有可读文本。起诉状单独保存，不纳入普通证据。</p></div>'+
+ (withDoc?'<p>代理原告 · 买卖合同纠纷 · 一审</p>':'<p>可以先在本机整理材料，收到工作稿后再确认核验范围。</p>'),
+ ok(withDoc?'prepare':'stored',withDoc?'查看核验范围':'整理示例材料','cases'));
+}
+function handle(cmd){
+ const [op,n]=cmd.split('-'),i=Number(n);
+ switch(op){
+ case 'close':modal.close();break;
+ case 'go':go(i);break;
+ case 'next':next();break;
+ case 'doubt':show('保留疑问 · '+titles[active],'<label>还需要核实什么？<textarea rows="3" id="note" maxlength="100" placeholder="例如，核实这笔付款是否属于本合同。">'+escapeText(doubts[active])+'</textarea></label><small>事项仍待复核，疑问随记录保留。完成后续核实再确认。</small>',ok('note','记录疑问'));break;
+ case 'note':if(!requireValue(by('note')))break;doubts[active]=by('note').value.trim();record('需复核 · '+titles[active],doubts[active]);go(active);break;
+ case 'later':if(!deferred[active]){deferred[active]=true;record('暂缓 · '+titles[active],'保留在交付检查中')}next();break;
+ case 'locate':if(active===0){occurrence=1-occurrence;render()}else locate();break;
+ case 'in':case 'out':
+ zoom[i]=Math.max(70,Math.min(170,zoom[i]+(op==='in'?10:-10)));render();break;
+ case 'expand':show(i?names[source]+' · 第 1 页':'民事起诉状 · '+version(),'<div class="sheet" style="font-size:'+zoom[i]+'%">'+(i?proof(source):draft())+'</div>','',true);break;
+ case 'cases':show('案卷与场景','<small>继续当前案卷</small>'+choice('close','folder','澄海设备诉远舟商贸','民事起诉状 '+version()+' · '+remaining()+' 项待处理',tag('当前','green'))+
+ (supplement&&!attached?choice('go-1','plus','客户发回了签收凭据','接着办理补证 · '+escapeText(supplement)):'')+'<small>从收件开始体验同一示例案卷</small>'+choice('new','file','已有文书，交稿前核一遍','一起收下工作稿和证据，确认要核对的内容')+
+ choice('only','files','客户只发来了材料','先整理入卷，稍后再添加工作稿')+
+ '<small>所有操作只在此页面模拟，刷新后恢复初始场景。</small>');break;
+ case 'only':start(false);break;
+ case 'new':start(true);break;
+ case 'stored':show('材料已整理','<div class="panel"><b>4 份可用材料 · 尚无工作稿</b><p>原件与解析结果分开保留。未发起文书核验。</p></div>'+names.filter((_,j)=>j!==3).map(t=>'<div class="between">'+t+'.pdf'+tag('可检索','green')+'</div>').join(''),btn('cases','返回场景')+btn('new','加入示例工作稿','solid'));break;
+ case 'prepare':show('本次要核对什么？',
+ '<div class="panel"><h3>民事起诉状 V3 · 原告 · 一审</h3><p>本地准备完成，4 份材料可用。以下为示例案卷已拆出的 12 项核验内容。</p></div>'+
+ '<b>交易主体与合同　4 项</b><p>原告名称、被告名称、签订日期、合同编号</p><b>履行情况　4 项</b><p>设备名称、数量、发货情况、签收日期</p><b>货款与诉请　4 项</b><p>合同总价、已付金额、对账截止日、尚欠金额</p>'+
+ '<label class="check"><input id="approve" type="checkbox">确认上述范围。演示将载入首轮核验和 9 项已有复核记录，替换当前演示进度。无网络请求或扣费。</label>',ok('load','载入首轮结果','new'));break;
+ case 'load':if(!by('approve').checked){by('approve').required=true;by('approve').reportValidity();break}location.reload();break;
+ case 'reset':show('重置演示？','清除本页的模拟操作，回到首轮核验后的 3 个问题。',ok('reload','重置'));break;
+ case 'reload':location.reload();break;
+ case 'log':show('复核记录',log.map(([t,d,v])=>`<div class="event"><b>${t}</b><p>${escapeText(d)}</p><small>林律师 · ${v}</small></div>`).join('')+
+ '<div class="event"><b>首轮复核 · 9 项已确认</b><p>原被告名称、签订日期、设备名称、数量、发货情况、合同总价、已付金额、对账截止日。</p><small>林律师 · V3</small></div><div class="event"><b>首轮核验完成</b><p>工作稿 V3 · 4 份材料 · 12 项</p></div><small>示例记录仅在本页保留，按操作倒序排列。</small>');break;
+ case 'files':show('案卷材料','<small>选择一份原件，与当前文书并排查看。</small>'+
+ names.map((t,j)=>j===3&&!attached?'':choice('open-'+j,'file',t+'.pdf',['对账余额','发货情况','合同与价款','补充材料','已付货款'][j]+' · 1 页',source===j?tag('正在查看','green'):ico('next'))).join('')+
+ (supplement&&!attached?choice('go-1','plus','待补证 · 签收凭据',escapeText(supplement)):'')+'<small>工作稿独立保存，不作为证明自身内容的材料。</small>');break;
+ case 'open':modal.close();source=i;render();break;
+ case 'delivery':delivery();break;
+ case 'preview':if(!remaining())show('交付预览 · '+version(),'<div class="panel">民事起诉状 · 清洁版<p>演示到此结束。以下仅展示正文节选，不生成或发送真实文件。</p></div><div class="sheet">'+draft().replace(/<mark[^>]*>|<\/mark>/g,'')+'</div>',btn('close','完成','solid'),true);break;
+ case 'edit':show('修订两处欠款金额',
+ '<p>按 5 月 31 日的对账余额修订工作稿，保留原稿 V3。</p><div class="panel diff"><b>诉讼请求 · 第一项</b><p>支付尚欠货款人民币 <del>120,000</del> <ins>90,000</ins> 元。</p></div>'+
+ '<div class="panel diff"><b>事实与理由 · 第二段</b><p><ins>此后被告已支付货款 30,000 元。</ins>截至 2025 年 5 月 31 日，被告尚欠货款 <del>120,000</del> <ins>90,000</ins> 元。</p></div>'+
+ '<p class="hint">合同总价仍为 120,000 元。保存后，受影响内容须重新核验。</p>',ok('save','保存为 V4'));break;
+ case 'save':revised=true;pending='edit';deferred[0]=false;record('修订工作稿','两处欠款改为 90,000 元，补记已付款。合同总价未改。');go(0);handle('scope');break;
+ case 'need':show('补证清单 · 签收日期','<label>需要向客户补取什么？<textarea id="request" rows="4" maxlength="120">'+escapeText(supplement||'请提供远舟商贸于 2025 年 3 月 18 日签收这批设备的签收回执。')+'</textarea></label><small>关联到事实与理由第 2 段。仅记录在本案，不会发消息给客户。</small>',ok('request','保存到清单'));break;
+ case 'request':if(!requireValue(by('request')))break;supplement=by('request').value.trim();deferred[1]=false;record('登记补证需求',supplement);go(1);break;
+ case 'attach':show('收到客户补件','<div class="panel"><b>签收回执.pdf</b><p>示例附件 · 1 页 · 已提取文字</p></div><p>补证需求　'+escapeText(supplement)+'</p><p>将此回执加入案卷，关联到当前文书的签收日期。是否充分仍需复核。</p>',ok('added','入卷并查看影响'));break;
+ case 'added':attached=true;pending='attach';deferred[1]=false;record('补入签收回执','关联签收日期，示例材料已纳入索引。');go(1);handle('scope');break;
+ case 'scope':show('确认重核范围',
+ '<div class="panel"><b>'+ (pending==='edit'?'修订后重核 · 民事起诉状 V4':'补证后重核 · 签收回执.pdf')+'</b><p>'+(pending==='edit'?'核对尚欠金额、已付款及合同总价。涉及诉讼请求和事实与理由。':'核对签收日期及关联的发货情况。涉及事实与理由。')+'</p></div><p>其余内容逐项校验能否沿用，最终检查全稿。若需扩大范围，先停下来请你确认。</p><small>演示采用可复用的成功回执，不调用在线服务，不产生费用。</small>',ok('run','确认并模拟重核'));break;
+ case 'run':{const target=pending==='edit'?0:1;pending='';record('重核完成 · '+titles[target],'已获得支持，等待律师确认。其他原有决定经校验沿用。');go(target);toast('重核完成，请对照原件确认');break}
+ case 'confirm':if(supported(active)&&!pending)signOff();break;
+ case 'fill':by('reason').value=by('reason').placeholder;by('reason').focus();break;
+ case 'sign':if(!requireValue(by('reason')))break;record('确认 · '+titles[active],by('reason').value.trim());confirmed[active]=true;next();if(!remaining())delivery();else toast('已记录复核理由');break;
+ }
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-cmd]');if(b)handle(b.dataset.cmd)});
+document.addEventListener('keydown',e=>{if(e.target.matches('mark')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}});
+render();
+</script>
+</body>
+</html>

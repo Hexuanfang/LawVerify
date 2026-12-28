@@ -6,7 +6,8 @@ export function ClaimRecheckDialog({prompt,onClose,onConfirm}){
   const {scope,documentTitle,planBinding}=prompt;
   const required=scope.required_fragment_ids.length,total=scope.max_fragment_ids.length;
   const canExpand=required<total;
-  const confirmLabel=scope.full_scope_required?'确认全文重核':'确认定向重核';
+  const confirmLabel=scope.full_scope_required||!canExpand?'确认全文重核':
+    prompt.intent==='complete'?'确认补充核验':prompt.intent==='retry'?'确认重试核验':'确认定向重核';
   return <Modal open title={confirmLabel} onClose={onClose} className="claim-edit-modal claim-recheck-modal">
     <div className="claim-edit-content">
       <div className="recheck-document-summary"><Icon name="file" size={20}/><div><h3>{documentTitle}</h3><p className="muted">当前工作稿 · {planBinding.edit_revision?`主张编辑版本 ${planBinding.edit_revision}`:'当前拆解版本'}</p></div></div>

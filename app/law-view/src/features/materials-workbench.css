@@ -29,7 +29,7 @@
 
 
 .material-state {display:inline-flex;align-items:center;padding:2px 5px;border-radius:4px;font-size:10.5px;font-weight:650;white-space:nowrap;}
-.material-state.ok {background:var(--success-soft);color:var(--success);}.material-state.warn {background:var(--warning-soft);color:var(--warning);}.material-state.error {background:#fae8e7;color:#a52e28;}.material-state.idle {background:#e9edf3;color:#52627a;}
+.material-state[data-tone=ok] {background:var(--success-soft);color:var(--success);}.material-state[data-tone=warn] {background:var(--warning-soft);color:var(--warning);}.material-state[data-tone=error] {background:#fae8e7;color:#a52e28;}.material-state[data-tone=idle] {background:#e9edf3;color:#52627a;}
 .materials-workbench .pane-heading {min-height:54px;gap:8px;padding:10px 12px;flex:none;}
 .materials-workbench .pane-heading>div:first-child {min-width:0;}
 .material-preview-heading p {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(52vw,500px);}
@@ -54,7 +54,11 @@
 .materials-workbench .locator-status {padding:8px 12px;min-height:0;}
 .materials-workbench .parsed-footer {gap:7px;padding:8px 10px;flex-wrap:wrap;}
 .material-pending-regions {flex:none;padding:8px 12px;background:var(--warning-soft);color:var(--warning);font-size:12px;max-height:148px;overflow:auto;border-bottom:1px solid #ead5a4;}
-.material-pending-regions p {margin:0 0 4px;}.material-pending-regions summary {cursor:pointer;font-weight:600;}.material-pending-regions .link {display:flex;align-items:center;gap:4px;padding:5px 0;font-size:12px;}
+.material-directory .material-file .file small.material-reason {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;color:var(--warning);line-height:1.5;font-weight:400;margin-top:4px;}
+.material-directory .material-file .file small.material-reason[data-tone=error] {color:#a52e28;}
+.material-pending-regions p,.material-gap {margin:4px 0 0;line-height:1.6;overflow-wrap:anywhere;}
+.material-gap .link {display:inline-flex;align-items:center;gap:3px;padding:0;margin-right:4px;font-size:12px;}
+.materials-workbench .material-error {overflow-wrap:anywhere;max-height:90px;overflow:auto;}
 .preview-controls {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 8px;flex:none;background:white;border-top:1px solid var(--line);padding:8px 12px;font-size:12px;}
 .preview-pagination,.preview-zoom {display:flex;align-items:center;gap:5px;white-space:nowrap;}.preview-pagination input {width:48px;min-width:0;text-align:center;padding:5px 2px;font-size:12px;}.preview-controls .btn {min-height:30px;min-width:30px;padding:4px 7px;font-size:11px;}.preview-zoom .icon-btn {width:28px;height:28px;}.preview-zoom>span {min-width:33px;text-align:center;}
 .materials-workbench .focus-original {grid-template-columns:minmax(0,1fr);}.materials-workbench .focus-original .material-sidebar,.materials-workbench .focus-original .material-parsed {display:none;}.materials-workbench .focus-original .original-scroll {padding:14px max(16px,calc((100% - 980px)/2));}

@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {Button} from '../components/ui.jsx';
 import {DateInput} from '../components/DateInput.jsx';
 import {displayDate} from '../lib/date-input.js';
-import {factOptions,legalLabels} from '../lib/legal-specialties.js';
+import {factOptions,legalDraft,newLegalElement} from '../lib/legal-specialties.js';
 
 function Fields({form,fields,change}){
   return <div className="field-grid">{fields.map(([key,label,type])=><label key={key} className="field">{label}
@@ -61,10 +61,10 @@ function RuleForm({form,patch,facts}){
   </>;
 }
 
-function ArgumentForm({form,patch,facts,checks,template,sources}){
+function ArgumentForm({form,patch,facts,checks,template,sources,checkId}){
   return <>
     <Fields form={form} change={patch} fields={[[ 'allowedEffects','允许的法律效果（顿号分隔）'],...(['sale','loan'].includes(template)?[['matter','合同或借款事项']]:[])]}/>
-    <List items={form.elements} change={elements=>patch({elements})} label="要件" create={()=>({facts:[]})} limit={25}>
+    <List items={form.elements} change={elements=>patch({elements})} label="要件" create={()=>newLegalElement(form.elements,checkId)} limit={25}>
       {(item,change)=><>
         <Fields form={item} change={change} fields={[[ 'id','要件标识'],['name','要件名称'],['burden','举证责任'],['standard','证明标准']]}/>
         <Select label="分析原文" options={checks} value={item.analysisCheckId} change={analysisCheckId=>change({analysisCheckId})}/>
@@ -120,36 +120,59 @@ function ComparisonForm({form,patch,facts,policy}){
   </>;
 }
 
-export function LegalSetup({target,rows,draft,policy,locked,pending,onSave,onRemove}){
+const legalActions={
+  rule_applicability:'核对法条版本和适用条件',
+  structured_argument:'核对诉请和抗辩的事实依据',
+  case_comparison:'比较支持和反对的类案',
+};
+
+export function LegalSetup({target,rows,draft,policy,locked,pending,onSave,onRemove,children}){
   const saved=draft.specialties?.[target.id];
-  const label=legalLabels[target.kind];
+  const [opened,setOpened]=useState(false);
+  return <details className="sale-balance legal-option" onToggle={event=>{if(event.currentTarget.open)setOpened(true);}}>
+    <summary>{legalActions[target.kind]}{saved?.approved?' · 已确认':saved?.requested?' · 需复核':''}</summary>
+    {opened&&<LegalEditor {...{target,rows,draft,policy,locked,pending,onSave,onRemove,saved}}/>}
+    {opened&&children}
+  </details>;
+}
+
+function LegalEditor({target,rows,draft,policy,locked,pending,onSave,onRemove,saved}){
   const facts=factOptions(rows).map(item=>({...item,text:(item.ref.field==='date'?displayDate(item.value):item.value)+' · '+item.row.statement}));
   const checks=rows.filter(row=>!row.originalScope).map(row=>({id:row.candidate_id,text:row.statement}));
   const sources=[...new Map(rows.flatMap(row=>row.sources||[]).filter(item=>item.text).map(item=>[item.id,item])).values()];
   const rules=Object.entries(draft.specialties||{}).filter(([,item])=>item.kind==='rule_applicability'&&item.approved)
     .map(([id,item])=>({id,text:item.rule.citation.name+' · '+item.rule.citation.provision}));
   const [editing,setEditing]=useState(!saved?.approved);
-  const [form,setForm]=useState(()=>({issue:target.row.issue||'',citation:{},elements:[{facts:[]}],facts:[],sources:{},
-    ruleSpecialtyId:rules.length===1?rules[0].id:'',...(saved?.form||{})}));
+  const [form,setForm]=useState(()=>legalDraft(target,draft));
+  const isRule=target.kind==='rule_applicability';
+  const missing=!isRule&&!rules.length?'先确认同一争点适用的法条，才能办理此项。':
+    isRule&&!facts.some(item=>item.ref.field==='date')?'原文中还没有可选的事实日期，暂时无法核对法条适用时间。':
+    !facts.length?'没有可关联的事实，暂时无法办理此项。':
+    !target.row.sources?.some(item=>{
+      const kind=policy.materials[item.materialId]?.kind;
+      return kind&&kind!=='未分类';
+    })?'当前主张缺少已分类的证据，暂时无法办理此项。':'';
+  if(missing&&!saved?.form)return <><p className="muted">{missing}普通核验可直接继续。</p>
+    {saved&&pending&&<Button disabled={locked} onClick={()=>onRemove(target,false)}>撤销专项</Button>}</>;
   const patch=changes=>setForm(previous=>({...previous,...changes,...(target.kind==='rule_applicability'&&!('sourceReviewed' in changes)?{sourceReviewed:false}:{}),
     ...(target.kind==='case_comparison'&&!('authorized' in changes)?{authorized:false,reviewDetails:false}:{})}));
-  const props={form,patch,facts,checks,sources,template:policy.template,policy};
+  const props={form,patch,facts,checks,sources,checkId:target.row.candidate_id,template:policy.template,policy};
   const Form=target.kind==='rule_applicability'?RuleForm:target.kind==='structured_argument'?ArgumentForm:ComparisonForm;
-  return <details className="sale-balance">
-    <summary>{label} · {saved?.approved?'已确认配置':'待确认'}</summary>
+  return <>
+    {missing&&<p className="warn">{missing}</p>}
     <fieldset disabled={!editing||locked||!pending}>
       {target.kind!=='rule_applicability'&&<Select label="同争点法条" options={rules} value={form.ruleSpecialtyId} change={ruleSpecialtyId=>patch({ruleSpecialtyId})}/>}
       <Form {...props}/>
-      <details className="secondary"><summary>关联主张的主要来源</summary>
+      {rows.some(row=>row.sources?.length>1)&&<details className="secondary"><summary>指定关联主张的证据</summary>
         {rows.filter(row=>row.sources?.length>1).map(row=><Select key={row.candidate_id} label={row.statement} value={form.sources[row.candidate_id]}
           options={row.sources.map(item=>({id:item.id,text:policy.materials[item.materialId]?.name+' · '+item.text}))}
           change={id=>patch({sources:{...form.sources,[row.candidate_id]:id}})}/>)}
-      </details>
+      </details>}
     </fieldset>
     {pending&&<div className="sale-actions">
-      {editing?<Button disabled={locked} onClick={async()=>{if(await onSave(target,form,rows))setEditing(false);}}>批准{label}</Button>:
+      {editing?<Button disabled={locked||Boolean(missing)} onClick={async()=>{if(await onSave(target,form,rows))setEditing(false);}}>批准此专项</Button>:
         <Button disabled={locked} onClick={()=>setEditing(true)}>调整配置</Button>}
       {saved&&<Button disabled={locked} onClick={async()=>{if(await onRemove(target,false))setEditing(true);}}>撤销专项</Button>}
     </div>}
-  </details>;
+  </>;
 }

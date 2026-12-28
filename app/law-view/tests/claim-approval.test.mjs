@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {subjectRegistration} from '../src/lib/claim-approval.js';
+import {batchCandidates,selectedBatchEntries,savedApprovalProgress,savedGroupDecision,subjectRegistration} from '../src/lib/claim-approval.js';
 import {approvalIdentity,approvalStorageKey,readApprovalDraft,saveApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,canApproveClaim,approvalIssue,approvalTotals,bulkApprovalEntries,finalizeClaimChoices,loadClaimRows,originalApprovalBindings,claimApprovalBindings,groupClaimRows,approvalGroupDecision,approvalGroupTotals} from '../src/lib/claim-approval.js';
 
 const row=(id='one',changes={})=>({candidate_id:id,statement:'已支付100元',anchors:[{start:3,end:10,quote:'已支付100元'}],claim:{binding:'binding-'+id},fragmentId:'fragment-'+id,state:'VERIFIED',sources:[{id:'source',version:'v1'}],...changes});
@@ -20,6 +20,29 @@ test('补证后仅预选唯一对应的申请人登记行，不能混用标题�
   const plaintiff={...claim,statement:'原告：甲',sources:[{id:'p',materialId:'reg',text:'原告：甲'}]};
   assert.equal(subjectRegistration(plaintiff,materials).evidenceId,'p');
   assert.equal(subjectRegistration({...plaintiff,statement:'被告：甲'},materials),null);
+});
+test('分批仅纳入当前范围内未办理的普通整组，保留专项、人工调整和已有决定',()=>{
+  const ordinary=row('ordinary'),mixed=groupClaimRows([row('left'),row('right')])[0];
+  const draft=state({right:entry(mixed.members[1],'deferred'),editing:entry(row('editing'),'editing'),done:entry(row('done'),'approved')});
+  draft.saleBindings={sale:{bound:{}}};
+  const groups=[mixed,row('done'),row('editing'),ordinary,row('bound'),row('target'),row('special'),row('edit',{manualEditId:'e'}),
+    row('original',{originalScope:true}),row('missing',{anchors:[]}),row('manual',{manualOnly:true})];
+  assert.deepEqual(batchCandidates(groups,draft,r=>({approved:r.candidate_id==='special'}),{specialtyCandidates:[{checkId:'target'}]}),[ordinary]);
+});
+test('分批按每组的所有核验项保存，拒绝超限、重复、绑定变化或部分已处理的提交',()=>{
+  const rows=Array.from({length:7},(_,i)=>row('id'+i,{anchors:[{start:i*10,end:i*10+7,quote:'已支付100元'}]}));
+  const extra=row('extra',{anchors:rows[0].anchors});
+  rows.push(extra);
+  const groups=groupClaimRows(rows),draft=state({});
+  const submit=(selected,current=rows,previous=draft)=>selectedBatchEntries(current,selected,previous,()=>({approved:false}),validation,{});
+  const selected=[groups[0],groups[3]];
+  assert.deepEqual(Object.keys(submit(selected)),['id0','extra','id3']);
+  assert.equal(Object.keys(submit(groups.slice(0,5))).length,6);
+  for(const invalid of [[],groups.slice(0,6),[groups[0],groups[0]]])assert.throws(()=>submit(invalid),/请选择/);
+  assert.throws(()=>submit(selected,rows.slice(0,-1)),/变化/);
+  assert.throws(()=>submit(selected,[{...rows[0],sources:[]},...rows.slice(1)]),/变化/);
+  assert.throws(()=>submit(selected,rows,state({extra:entry(extra,'approved')})),/变化/);
+  assert.deepEqual(draft.entries,{});
 });
 test('真实分页超过 200 项，无重复、遗漏或预览截断',async()=>{
   const binding={planDigest:'p',documentVersion:'v',indexGeneration:'g'},all=Array.from({length:237},(_,i)=>({check_id:'c'+i}));
@@ -135,6 +158,28 @@ test('同一原文仅边缘标点不同的候选合并办理，保留所有绑�
   assert.equal(approvalGroupDecision(groups[0],draft),'approved');
   assert.deepEqual(approvalGroupTotals(groups,draft),{total:3,eligible:3,approved:1,deferred:0,unavailable:0,pending:2});
   assert.equal(Object.keys(claimApprovalBindings([a,b],draft)).length,2);
+});
+test('已保存的审批范围按原文分组，新增候选不自动标为已确认',()=>{
+  const original=row('a',{claim:null});
+  const separate=row('b',{anchors:[{start:30,end:37,quote:'已支付100元'}]});
+  const groups=groupClaimRows([original,row('new'),separate]);
+  const context={originalApproval:{a:{binding:approvalRowIdentity(original),decision:'approved'}},claimApproval:{}};
+  assert.equal(savedGroupDecision(groups[0],context),'confirmed');
+  assert.equal(savedGroupDecision(groups[1],context),'unconfirmed');
+  context.originalApproval.a.binding='old';
+  assert.equal(savedGroupDecision(groups[0],context),'unconfirmed');
+});
+test('批准进度按原文分组，核验项保留各自绑定，旧案卷按核验项显示',()=>{
+  const rows=Array.from({length:57},(_,index)=>{
+    const start=(index%42)*20;
+    return row(String(index),{anchors:[{start,end:start+7,quote:'已支付100元'}]});
+  });
+  const draft=state(Object.fromEntries(rows.map(r=>[r.candidate_id,entry(r,'approved',boundCheckChoice(r,{}))])));
+  const claimApproval=claimApprovalBindings(rows,draft);
+  const claimApprovalSummary=approvalGroupTotals(groupClaimRows(rows),draft);
+  assert.deepEqual(savedApprovalProgress({claimApproval,claimApprovalSummary}),{done:42,total:42,grouped:true,approvedChecks:57});
+  assert.deepEqual(savedApprovalProgress({claimApproval}),{done:57,total:57,grouped:false,approvedChecks:57});
+  assert.equal(savedApprovalProgress({claimApproval,claimApprovalSummary,claimConfirmationPending:true}),null);
 });
 test('原文、绑定及专项必要信息校验保留',()=>{
   const r=row();

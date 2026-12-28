@@ -2,17 +2,15 @@ import {useEffect,useRef,useState} from 'react';
 import {Button,Icon} from '../components/ui.jsx';
 import {DateInput} from '../components/DateInput.jsx';
 import {displayDate} from '../lib/date-input.js';
-import {businessLabel,reviewDisplayMessage} from '../lib/harness.js';
-import {workingDocumentLabel} from '../lib/case-documents.js';
-import {materialStatus} from '../lib/material-scope.js';
+import {reviewDisplayMessage} from '../lib/harness.js';
 import {defaultServicePermissions} from '../lib/service-permissions.js';
-import {approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,bulkApprovalEntries,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals,subjectRegistration} from '../lib/claim-approval.js';
+import {sourcePosition,approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,selectedBatchEntries,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals,subjectRegistration} from '../lib/claim-approval.js';
 import {nativeAvailable,workspace} from '../lib/native.js';
 import {ClaimPreparation} from './ClaimPreparation.jsx';
 import {calculationLabels,saleConfigurations,saveSale,removeSale} from '../lib/sale-balance.js';
 import {bindComparison} from '../lib/appeal.js';
 import {bindArbitration} from '../lib/arbitration.js';
-import {bindLegal,legalLabels} from '../lib/legal-specialties.js';
+import {bindLegal,draftCitation,legalLabels} from '../lib/legal-specialties.js';
 import {PlanMetadata} from './PlanMetadata.jsx';
 import './review-setup-summary.css';
 
@@ -51,7 +49,8 @@ function initialContext(record,document,upstream){
     materials:Object.fromEntries(upstream.materials.map(row=>[row.id,prior.materials?.[row.id]||{kind:row.kind,...row.fields,...Object.fromEntries(sourceFields.map(([key])=>[key,uniqueValue(row.metadataCandidates?.[key])||(!setOf(row.metadataCandidates?.[key]).length?row.fields?.[key]||'':'')])),
       evidenceNo:uniqueValue(row.metadataCandidates?.evidenceNo),proofPurpose:uniqueValue(row.metadataCandidates?.proofPurpose)}])),
     modelTransfer:previous.modelTransfer,
-    legal:{statutes:previous.legal?.statutes,guidingCases:previous.legal?.guidingCases,externalCases:prior.legal?.externalCases||[]},
+    legal:{statutes:previous.legal?.statutes,guidingCases:previous.legal?.guidingCases,externalCases:prior.legal?.externalCases||[],
+      relatedCases:previous.legal?.relatedCases??(previous.legal?.guidingCases!==false),automaticResearch:prior.legal?.automaticResearch},
     checks:Object.fromEntries(Object.entries(prior.checks||{}).filter(([id,value])=>{
       const row=upstream.checks.find(candidate=>candidate.candidate_id===id);
       return !row||currentCheckChoice(row,value);
@@ -67,32 +66,33 @@ function FilingSources({row,value,caseInfo,sources,materials,onChange,onSource})
     matter:ids.length?value.matter||'':'',evidenceId:'',kinds:[],facts:{},eventKind:'',
     completePeriod:false,first:'',last:'',account:'',channel:'',caseSearch:false
   });
-  return <details className="secondary" open={active||undefined}>
-    <summary>一审文书对照{active&&' · 已选 '+selected.length+' 处'}</summary>
-    <p>原告 {caseInfo.plaintiff||'待确认'} · 被告 {caseInfo.defendant||'待确认'} · 己方 {caseInfo.side}</p>
-    <p className="muted">选择原文后，此项按专项文书对照核验。改选主要来源会取消对照。</p>
+  return <section>
+    <b>对照一审文书</b>
+    <p>想检查这条主张与起诉状、答辩状等文书的说法是否一致时，勾选对应段落。{value.evidenceId&&'勾选后会取消已指定的证据。'}</p>
     {active&&<>
-      <label className="field">对照事项<input maxLength={160} value={value.matter||''} onChange={event=>onChange({matter:event.target.value})}/></label>
+      <p>原告 {caseInfo.plaintiff||'待确认'} · 被告 {caseInfo.defendant||'待确认'} · 己方 {caseInfo.side}</p>
+      <label className="field">对照事项<input placeholder="例如，答辩状中的被告姓名与起诉状是否一致" maxLength={160} value={value.matter||''} onChange={event=>onChange({matter:event.target.value})}/></label>
       <label className="field">核验争点<input maxLength={500} value={value.issue||''} onChange={event=>onChange({issue:event.target.value})}/></label>
-      <button type="button" className="link" onClick={()=>changeSelection([])}>取消文书对照</button>
+      <button type="button" className="link" onClick={()=>changeSelection([])}>取消对照，恢复自动匹配</button>
     </>}
-    {sources.map(source=>{
+    <div className="filing-choices">{sources.map(source=>{
       const checked=selected.includes(source.id);
       const material=materials.find(item=>item.id===source.materialId);
       return <div key={source.id} className="claim-source-card">
         <label className="checkline"><input type="checkbox" checked={checked} disabled={!checked&&selected.length>=10}
           onChange={()=>changeSelection(checked?selected.filter(id=>id!==source.id):[...selected,source.id])}/>
-          <span>{source.kind} · {material?.title||material?.name||source.materialId} · {source.locator?.location?.position||'原文片段'}</span>
+          <span>{source.kind} · {material?.title||material?.name||source.materialId} · {sourcePosition(source)}</span>
         </label>
         <p>{source.text}</p>
         {material&&onSource&&<button type="button" className="link" onClick={()=>onSource(source)}>并排查看原件</button>}
       </div>;
-    })}
-  </details>;
+    })}</div>
+  </section>;
 }
 
-function PrimarySource({row,value,materials,materialRows,onChange}){
-  const choices=row.sources.filter(source=>{
+function SourcePreference({row,value,materials,materialRows,caseInfo,filings,record,onChange,onSource,readOnly,legalOptions=[],statuteLookup,researchLabel}){
+  const [adjusting,setAdjusting]=useState(false);
+  const choices=setOf(row.sources).filter(source=>{
     const kind=materials[source.materialId]?.kind;
     return kind&&kind!=='未分类';
   });
@@ -102,56 +102,81 @@ function PrimarySource({row,value,materials,materialRows,onChange}){
   const name=source=>materialRows.find(item=>item.id===source.materialId)?.name||'关联材料';
   const events={PAYMENT:'付款',DELIVERY:'交付',CONTRACT:'合同',LOAN_DRAW:'放款',PRINCIPAL_REPAYMENT:'归还本金',REFUND:'退款',REVERSAL:'冲正',SERVICE:'送达',DECISION:'裁判',CLAIM:'请求',OTHER:'其他'};
   const facts={date:'日期',amount:'金额',identifier:'编号',currency:'币种',subject:'主体',counterparty:'相对方',matter:'事项',case_number:'案号',rate:'利率'};
-  return <><label className="field">主要来源<select aria-label="主要来源" value={value.evidenceId||''} disabled={group.length>0&&!!selected} onChange={event=>{
-    const evidenceId=event.target.value;
-    const source=choices.find(item=>item.id===evidenceId);
-    onChange({evidenceId,approved:Boolean(source),kinds:source?[materials[source.materialId].kind]:[],procedureSourceIds:[],requiredSources:[],
-      completePeriod:false,eventKind:'',caseSearch:false,first:'',last:'',account:'',channel:'',matter:'',purpose:''});
-  }}><option value="">待系统查找</option>{choices.map(source=><option value={source.id} key={source.id}>{name(source)} · {source.locator?.location?.position||'原文'}</option>)}</select></label>
-    {selected&&group.length>0&&<small>更换主要来源前，请先取消其他必要来源。</small>}
-    {selected&&<details className="secondary">
-      <summary>必要证据组与事实字段{group.length>0&&' · '+(group.length+1)+' 处来源'}</summary>
-      <p>{name(selected)} · {selected.locator?.location?.position||'位置待核'} · {selected.text}</p>
-      <label className="field">主要来源证明目的<input maxLength={500} value={value.purpose||''} onChange={event=>onChange({purpose:event.target.value})}/></label>
-      {choices.filter(item=>item.id!==selected.id).map(source=>{
-        const entry=group.find(item=>item.evidenceId===source.id);
-        return <div className="claim-source-card" key={source.id}>
-          <label className="checkline"><input type="checkbox" checked={!!entry} disabled={!entry&&group.length>=10}
-            onChange={event=>onChange({requiredSources:event.target.checked?[...group,{evidenceId:source.id,purpose:''}]:group.filter(item=>item!==entry)})}/>
-            {name(source)} · {source.locator?.location?.position||'位置待核'} · {source.text}</label>
-          {entry&&<label className="field">证明目的<input maxLength={500} value={entry.purpose} onChange={event=>onChange({
-            requiredSources:group.map(item=>item===entry?{...item,purpose:event.target.value}:item)})}/></label>}
-        </div>;
-      })}
-      <div className="field-grid">
-        <label className="field">核验争点<input value={value.issue||''} onChange={event=>onChange({issue:event.target.value})}/></label>
-        <label className="field">交易事项或编号<input value={value.matter||''} onChange={event=>onChange({matter:event.target.value})}/></label>
-        <label className="field">事件类型<select value={value.eventKind||''} onChange={event=>onChange({eventKind:event.target.value})}>
-          <option value="">不登记事件</option>{Object.entries(events).map(([key,label])=><option key={key} value={key}>{label}</option>)}
-        </select></label>
-        {Object.entries(facts).filter(([key])=>row.factCandidates?.[key]?.length||value.facts?.[key]).map(([key,label])=>
-          <label className="field" key={key}>{label}<select value={value.facts?.[key]||''} onChange={event=>onChange({facts:{...value.facts,[key]:event.target.value}})}>
-            <option value="">待确认</option>{setOf(row.factCandidates?.[key]).filter(item=>row.statement.includes(item)).map(item=><option key={item} value={item}>{key==='date'?displayDate(item):item}</option>)}
-          </select></label>)}
-      </div>
-      <label className="checkline"><input type="checkbox" checked={!!value.completePeriod} onChange={event=>onChange(event.target.checked?
-        {completePeriod:true,first:material.first||'',last:material.last||'',account:material.account||'',channel:material.channel||''}:
-        {completePeriod:false,first:'',last:'',account:'',channel:''})}/>核对完整期间</label>
-      {value.completePeriod&&<div className="field-grid">
-        {[[ 'account','账户'],['channel','渠道'],['first','起日'],['last','截止日']].map(([key,label])=>
-          <label key={key} className="field">{label}
-            {['first','last'].includes(key)?<DateInput value={value[key]} onChange={date=>onChange({[key]:date})}/>:
-              <input value={value[key]||''} onChange={event=>onChange({[key]:event.target.value})}/>}
-          </label>)}
-      </div>}
-    </details>}
-  </>;
+  const comparing=Boolean(value.procedureSourceIds?.length);
+  const automatic=!comparing&&!value.evidenceId&&!value.approved;
+  const citation=automatic&&statuteLookup!==undefined?draftCitation(row.statement):{};
+  const title=comparing?'对照一审文书':automatic?'自动匹配证据':value.evidenceId?'已指定核验证据':'已设置专项核验';
+  const description=comparing?`已选 ${value.procedureSourceIds.length} 处原文，核对文书中的说法是否一致。`:
+    selected?`${name(selected)} · ${sourcePosition(selected)}`:
+    automatic&&researchLabel&&legalOptions.length?`${citation.name?'已识别《'+citation.name+'》'+citation.provision+'。':''}智能核验时按争点检索${researchLabel}，无需手填。`:
+    citation.name?`已识别《${citation.name}》${citation.provision}。${statuteLookup?'核验时自动查询法条。':'本次未开启在线法条查询。'}`:
+    automatic?'系统会从本案材料中查找证据，无需手动选择。':
+    value.evidenceId?'原指定证据已不可用，请重新选择。':'将按已确认的核验条件检查。';
+  const summary=<><Icon name={automatic?'search':comparing?'book':'file'} size={17}/><span><b>{title}</b><small>{description}</small></span></>;
+  if(!choices.length&&!filings.length&&!comparing&&!value.evidenceId)return <div className="source-mode"><div>{summary}</div></div>;
+  return <details className="source-mode" onToggle={event=>{if(event.currentTarget.open)setAdjusting(true);}}>
+    <summary>{summary}<span className="source-mode-action">{readOnly?'查看':'调整'}<Icon name="down" size={14}/></span></summary>
+    {(choices.length>0||value.evidenceId)&&<section>
+      <b>指定核验证据</b>
+      <p>明确要用哪份材料核对这条主张时，选择材料和段落。{comparing&&'选定后会取消文书对照。'}</p>
+      <select aria-label="指定核验证据" value={value.evidenceId||''} disabled={group.length>0&&!!selected} onChange={event=>{
+        const evidenceId=event.target.value;
+        const source=choices.find(item=>item.id===evidenceId);
+        onChange({evidenceId,approved:Boolean(source),kinds:source?[materials[source.materialId].kind]:[],procedureSourceIds:[],requiredSources:[],
+          completePeriod:false,eventKind:'',caseSearch:false,first:'',last:'',account:'',channel:'',matter:'',purpose:''});
+      }}>
+        <option value="">{comparing?'未指定（正在对照文书）':'自动匹配证据'}</option>
+        {value.evidenceId&&!selected&&<option value={value.evidenceId} disabled>原指定证据已不可用</option>}
+        {choices.map(source=><option value={source.id} key={source.id}>{name(source)} · {sourcePosition(source)}</option>)}
+      </select>
+      {selected&&group.length>0&&<small>更换证据前，请先取消勾选下方的其他证据。</small>}
+      {selected&&<details className="secondary">
+        <summary>补充其他证据和核验细节{group.length>0&&' · '+(group.length+1)+' 处来源'}</summary>
+        <p>{name(selected)} · {selected.locator?.location?.position||'位置待核'} · {selected.text}</p>
+        <label className="field">这份证据要证明什么<input maxLength={500} value={value.purpose||''} onChange={event=>onChange({purpose:event.target.value})}/></label>
+        {choices.filter(item=>item.id!==selected.id).map(source=>{
+          const entry=group.find(item=>item.evidenceId===source.id);
+          return <div className="claim-source-card" key={source.id}>
+            <label className="checkline"><input type="checkbox" checked={!!entry} disabled={!entry&&group.length>=10}
+              onChange={event=>onChange({requiredSources:event.target.checked?[...group,{evidenceId:source.id,purpose:''}]:group.filter(item=>item!==entry)})}/>
+              {name(source)} · {sourcePosition(source)} · {source.text}</label>
+            {entry&&<label className="field">证明目的<input maxLength={500} value={entry.purpose} onChange={event=>onChange({
+              requiredSources:group.map(item=>item===entry?{...item,purpose:event.target.value}:item)})}/></label>}
+          </div>;
+        })}
+        <div className="field-grid">
+          <label className="field">核验争点<input value={value.issue||''} onChange={event=>onChange({issue:event.target.value})}/></label>
+          <label className="field">交易事项或编号<input value={value.matter||''} onChange={event=>onChange({matter:event.target.value})}/></label>
+          <label className="field">事件类型<select value={value.eventKind||''} onChange={event=>onChange({eventKind:event.target.value})}>
+            <option value="">不登记事件</option>{Object.entries(events).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+          </select></label>
+          {Object.entries(facts).filter(([key])=>row.factCandidates?.[key]?.length||value.facts?.[key]).map(([key,label])=>
+            <label className="field" key={key}>{label}<select value={value.facts?.[key]||''} onChange={event=>onChange({facts:{...value.facts,[key]:event.target.value}})}>
+              <option value="">待确认</option>{setOf(row.factCandidates?.[key]).filter(item=>row.statement.includes(item)).map(item=><option key={item} value={item}>{key==='date'?displayDate(item):item}</option>)}
+            </select></label>)}
+        </div>
+        <label className="checkline"><input type="checkbox" checked={!!value.completePeriod} onChange={event=>onChange(event.target.checked?
+          {completePeriod:true,first:material.first||'',last:material.last||'',account:material.account||'',channel:material.channel||''}:
+          {completePeriod:false,first:'',last:'',account:'',channel:''})}/>核对完整期间</label>
+        {value.completePeriod&&<div className="field-grid">
+          {[[ 'account','账户'],['channel','渠道'],['first','起日'],['last','截止日']].map(([key,label])=>
+            <label key={key} className="field">{label}
+              {['first','last'].includes(key)?<DateInput value={value[key]} onChange={date=>onChange({[key]:date})}/>:
+                <input value={value[key]||''} onChange={event=>onChange({[key]:event.target.value})}/>}
+            </label>)}
+        </div>}
+      </details>}
+    </section>}
+    {(filings.length>0||comparing)&&<FilingSources row={row} value={value} caseInfo={caseInfo} sources={filings} materials={record.materials} onChange={onChange} onSource={onSource}/>}
+    {adjusting&&!researchLabel&&choices.length>0&&legalOptions.length>0&&<section className="legal-options">
+      <p>专项核验（可选）</p>{legalOptions}
+    </section>}
+  </details>;
 }
 
 export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onApplySettings,online,busy,stage=2,onStage,onContinue,onDraftChange,onClaimPage,onClaimEdit,reviewer}){
   const [state,setState]=useState(()=>initialContext(record,document,upstream));
   const [budget,setBudget]=useState('');
-  const [advancedOpen,setAdvancedOpen]=useState(()=>!state.checkCategories.length);
   const baseline=useRef(JSON.stringify(state));
   const draftIdentity=approvalIdentity(record,document,upstream),draftKey=approvalStorageKey(record.id,document.id);
   const pending=document.reviewContext?.claimConfirmationPending===true&&document.reviewContext.sourceKey===upstream.sourceKey;
@@ -211,10 +236,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
   const finalizing=useRef(false);
   const invalidFact=upstream.checks.some(row=>state.checks[row.candidate_id]?.approved&&Object.values(state.checks[row.candidate_id].facts||{}).some(value=>typeof value==='string'&&value.trim()&&!row.statement.includes(value.trim())));
   const referenceOnly=['historical','opponent'].includes(state.caseDetails?.documentPurpose);
-  const scopeIds=new Set(upstream.materials.map(row=>row.id));
-  const pendingMaterials=record.materials.filter(row=>scopeIds.has(row.id)&&materialStatus(row).tone==='warn').length;
   const settingsDirty=JSON.stringify(state)!==baseline.current;
-  const confirmed=document.reviewContext?.confirmed===true&&document.reviewContext.sourceKey===upstream.sourceKey&&!settingsDirty;
   const choiceIssue=row=>approvalIssue(row,boundCheckChoice(row,checkValue(row)),validation);
   function remember(id){setSelectedCandidate(id);if(pending)persistDraft(previous=>({...previous,lastSelected:id}));}
   function configureSale(target,selected,parameters){
@@ -254,16 +276,14 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
     }
     return persistDraft(previous=>({...previous,lastSelected:row.candidate_id,entries:{...previous.entries,...updates}}));
   }
-  async function approveAll(rows){
-    if(!pending||referenceOnly||busy||saving||draftLoading||draftSaving||settingsDirty||finalizing.current)return null;
-    let batch;
-    const saved=await persistDraft(previous=>{
+  function approveBatch(rows,selected){
+    if(!pending||referenceOnly||busy||saving||draftLoading||draftSaving||settingsDirty||finalizing.current)return false;
+    return persistDraft(previous=>{
       if(previous.identity!==draftIdentity)throw new Error('主张清单已变化，请重新读取。');
       const current=effectiveApprovalDraft(rows,previous,document,upstream,checkValue,choiceIssue);
-      batch=bulkApprovalEntries(rows,current,row=>approvalEntry(previous,row)?.choice||checkValue(row),validation);
-      return batch.approved?{...previous,entries:{...previous.entries,...batch.entries}}:previous;
+      const entries=selectedBatchEntries(rows,selected,current,checkValue,validation,upstream);
+      return {...previous,entries:{...previous.entries,...entries}};
     });
-    return saved?batch:null;
   }
   async function finalize(rows,effectiveDraft=draft){
     if(!pending||saving||busy||draftLoading||draftSaving||settingsDirty||finalizing.current)return false;
@@ -289,11 +309,12 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
         throw new Error('请核对材料覆盖起止日期。');
       const prior=document.reviewContext;
       const permissionsCurrent=defaultServicePermissions(prior)===prior;
-      if(!force&&!budget&&prior?.confirmed&&prior.sourceKey===upstream.sourceKey&&permissionsCurrent&&JSON.stringify(state)===baseline.current){onStage(3);return;}
+      if(!force&&!budget&&confirmed&&permissionsCurrent){onStage(3);return;}
       const configured=defaultServicePermissions(state);
       const selected=referenceOnly?{...configured,checks:Object.fromEntries(Object.entries(state.checks).map(([key,value])=>[key,{...value,approved:false}])),
       specialties:Object.fromEntries(Object.entries(state.specialties).map(([key,value])=>[key,{...value,requested:false,approved:false}]))}:configured;
-      const savedState={...selected,legal:{...selected.legal,externalCases:setOf(selected.legal.externalCases).filter(number=>!blockedNumbers.has(caseNumber(number)))}};
+      const savedState={...selected,legal:{...selected.legal,automaticResearch:researchEnabled?'public-topics-v1':undefined,
+        externalCases:setOf(selected.legal.externalCases).filter(number=>!blockedNumbers.has(caseNumber(number)))}};
       const limit=budget===''?record.maxPoints:Number(budget);
       if((budget&&!/^[0-9]+$/.test(budget))||limit!==undefined&&(!Number.isInteger(limit)||limit<0||limit>2147483648)){
         throw new Error('全案积分上限须为 0 至 2147483648 的整数。');
@@ -317,24 +338,23 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
     ?{...setup,template:state.template,online,privateValues:[...blockedNumbers,state.case.plaintiff,state.case.defendant,
       ...Object.values(state.materials).map(row=>row.account),...upstream.materials.flatMap(row=>row.numbers||[]),
       ...[...setOf(state.caseDetails?.parties),...setOf(upstream.caseDetailsCandidates?.parties)].flatMap(row=>[row.name,...setOf(row.aliases)])]}:null;
-  if(stage===3)return <form className="claim-preparation-form" onSubmit={event=>event.preventDefault()}><ClaimPreparation legal={legal} arbitration={arbitration} appeal={appeal} sale={sale} record={record} document={document} upstream={upstream} checks={referenceOnly?[]:visibleChecks} selected={selectedCandidate} setSelected={remember} checkValue={checkValue} draft={draft} pending={pending} referenceOnly={referenceOnly} onDecide={decide} onSourceChange={changeSource} onApproveAll={approveAll} onFinalize={finalize} onReopen={()=>save(null,true)} choiceIssue={choiceIssue} renderChoiceEditor={(row,value,onChange,onSource)=><>
-    {row.sources?.length>0&&<PrimarySource row={row} value={value} materials={state.materials} materialRows={upstream.materials} onChange={onChange}/>}
-    {procedureSources.length>0&&<FilingSources key={row.candidate_id} row={row} value={value} caseInfo={state.case}
-      sources={procedureSources} materials={record.materials} onChange={onChange} onSource={onSource}/>}
-  </>} validateChoice={(row,value)=>approvalIssue(row,boundCheckChoice(row,value),validation)} busy={busy||draftLoading} saving={saving||draftSaving} error={error} onContinue={onContinue} onSettings={()=>onStage(2)} onClaimPage={referenceOnly?null:onClaimPage} onClaimEdit={referenceOnly?null:onClaimEdit} reviewer={reviewer}/></form>;
-  const previewGroups=groupClaimRows(visibleChecks),previewRows=referenceOnly?[]:previewGroups.slice(0,6);
-  const memberApproved=row=>{const entry=row.claim?document.reviewContext?.claimApproval?.[row.candidate_id]:document.reviewContext?.originalApproval?.[row.candidate_id];return pending?approvalEntry(draft,row)?.decision==='approved':entry?.binding===(row.claim?.binding||approvalRowIdentity(row))&&['approved','confirmed'].includes(entry?.decision);};
-  const hasApproval=row=>approvalGroupMembers(row).every(memberApproved);
-  const approvedCount=previewGroups.filter(hasApproval).length;
-  const unresolved=upstream.decomposition?.unresolvedRangeCount;
-  const preview=<section className="plan-claim-preview panel"><header className="panel-head between"><div><h3>待核主张</h3>{(referenceOnly||upstream.decomposition?.unresolvedCount>0)&&<p>{referenceOnly?'当前仅作专项对照。':upstream.decomposition?`${upstream.decomposition.mappedCount??0} 项已关联原文 · ${unresolved==null?`${upstream.decomposition.unresolvedCount??0} 条待解析记录`:`${unresolved} 处待解析`}`:`当前准备预览 ${previewGroups.length} 项候选`}</p>}</div><span className={"status "+(approvedCount&&approvedCount===previewGroups.length?"green":"blue")}>{approvedCount} / {previewGroups.length} 已批准</span></header>
-    {previewRows.length>0?<div className="plan-preview-list">{previewRows.map(row=><article key={row.candidate_id}><div className="between"><small>{row.position||businessLabel(row.kind,'文书内容')}</small><span className={"status "+(hasApproval(row)?"green":"amber")}>{hasApproval(row)?"已批准":"待批准"}</span></div><b title={row.statement}>{row.statement}</b></article>)}</div>:<p className="empty">{referenceOnly?'无需批准本份文书的核验主张。':'当前准备结果暂无可显示的主张，确认方案后读取实际拆解结果。'}</p>}
-  </section>;
-  return <form className="review-setup settings-form plan-settings" onSubmit={save}>
-    <div className="settings-body"><div className="settings-columns cols"><div className="settings-main">
-      <section className="plan-card panel"><header className="panel-head between"><div><h3>系统推荐方案</h3><p className="muted">根据案卷和文书用途确认关键设置，其他项目可展开修改。</p></div><span className={"status "+(confirmed?"green":"blue")}>{confirmed?"已确认":"待确认"}</span></header><div className="pad">
+  const researchEnabled=Boolean(online&&legal&&!upstream.managedPolicy&&state.modelTransfer&&(state.legal.statutes||state.legal.relatedCases));
+  const researchLabel=[state.legal.statutes&&'相关法条',state.legal.relatedCases&&'正反类案'].filter(Boolean).join('和');
+  const researchConfirmed=researchEnabled&&state.legal.automaticResearch==='public-topics-v1';
+  const showServiceDate=Boolean(state.stage==='second_instance'||state.stage==='final_award'||document.reviewContext?.eventDate||setOf(upstream.dates).some(row=>row.purpose==='service'));
+  const serviceDate=<label className="field">签收日候选<DateInput aria-label="签收日候选" value={state.eventDate} onChange={eventDate=>patch({eventDate,eventDateSource:null})}/><span className="muted">请对照文书和送达凭证核实</span></label>;
+  const confirmed=document.reviewContext?.confirmed===true&&document.reviewContext.sourceKey===upstream.sourceKey
+    &&!settingsDirty&&(!researchEnabled||researchConfirmed);
+  const settings=stage===2?<aside className="claim-preparation-inspector plan-settings inline-plan">
+    <header className="settings-actions">
+      <h2>核验方案</h2><span className={'status '+(confirmed?'green':'blue')}>{confirmed?'已确认':'待确认'}</span>
+      <Button type="submit" primary disabled={busy||saving||!state.documentType||!state.checkCategories.length} icon="arrow">{saving?'正在应用核验方案…':confirmed?'继续核对主张':'确认方案，核对主张'}</Button>
+      {!referenceOnly&&invalidFact&&<p className="warn" role="status">已填写的事实未能在对应检查项原文中找到，请更正或清空该字段。</p>}{error&&<p role="alert" className="warn">{reviewDisplayMessage(error)}</p>}
+    </header>
+    <div className="settings-body"><div className="settings-main">
+      <section className="plan-card panel"><div className="pad">
         {!!upstream.unmappedApprovals?.length&&<p className="warn">{upstream.unmappedApprovals.length} 项已选检查因原文、范围或条件变化未能绑定当前文书，请重新确认。</p>}
-        {sale&&state.template==='sale'&&setOf(upstream.specialtyCandidates).some(row=>row.kind==='sale_balance')&&<p className="notice">已识别货款余额。确认方案后，在对应主张中核对合同、流水及复算方法。</p>}
+        {sale&&state.template==='sale'&&setOf(upstream.specialtyCandidates).some(row=>row.kind==='sale_balance')&&<p className="notice">已识别货款余额，校对主张时可确认复算依据。</p>}
         {sale&&state.template==='loan'&&setOf(upstream.specialtyCandidates).filter(row=>['loan_balance','loan_interest'].includes(row.kind)).map(row=>
           <p className="notice" key={row.id}>{calculationLabels[row.kind]} · {row.quote}。确认方案后，在对应主张中核对合同、流水及规则。</p>)}
         {setOf(upstream.specialtyStatus).filter(row=>['sale_balance','loan_balance','loan_interest'].includes(row.kind)&&row.reason).map(row=><p className="warn" key={row.id}>{calculationLabels[row.kind]} · {row.reason}</p>)}
@@ -342,28 +362,32 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
           {select('案由',state.case.type,options([...new Set([state.case.type,...caseTypes,...(upstream.suggestedCase?.type?[upstream.suggestedCase.type]:[])])]),value=>{patchCase('type',value);changeTemplate(templateFor(value));})}
           {select('文书类型',state.documentType,[...(documentTypes.some(([id])=>id===state.documentType)?[]:[[state.documentType,state.documentType||'请选择']]),...documentTypes],documentType=>patch({documentType}))}
           {select('程序阶段',state.stage,stages,changeStage)}
+          {select('己方诉讼地位',state.case.side,options(sides.includes(state.case.side)?sides:[state.case.side,...sides]),side=>patchCase('side',side))}
           {appeal&&<label className="field">原审案号<input maxLength={160} value={appeal.originalNumber||''} onChange={event=>patch({caseDetails:{...state.caseDetails,originalNumber:event.target.value}})}/></label>}
           {arbitration&&<label className="field">仲裁案号<input maxLength={160} value={arbitration.arbitrationNumber||''} onChange={event=>patch({caseDetails:{...state.caseDetails,arbitrationNumber:event.target.value}})}/></label>}
-          {select('己方诉讼地位',state.case.side,options(sides.includes(state.case.side)?sides:[state.case.side,...sides]),side=>patchCase('side',side))}
-          <label className="field">签收日候选 <span className="muted">需结合当前文书及法定证据核对</span><DateInput aria-label="签收日候选" value={state.eventDate} onChange={eventDate=>patch({eventDate,eventDateSource:null})}/></label>
-          {select('核验范围',state.scope,[...reviewScopes,...(legacyScopes[state.scope]?[[state.scope,legacyScopes[state.scope]]]:[])],scope=>patch({scope}))}
+          {showServiceDate&&serviceDate}
         </div>
-        <PlanMetadata record={record} document={document} upstream={upstream} state={state} patch={patch} changeTemplate={changeTemplate}/>
-        <details className="plan-advanced options" open={advancedOpen} onToggle={event=>setAdvancedOpen(event.currentTarget.open)}><summary>检查项与专项设置 <small>已选 {state.checkCategories.length} 项</small><Icon name="down" size={15}/></summary><div>
+        <PlanMetadata record={record} document={document} upstream={upstream} state={state} patch={patch} changeTemplate={changeTemplate} serviceDate={!showServiceDate&&serviceDate}/>
+        <section className="plan-scope">
+          {select('核验范围',state.scope,[...reviewScopes,...(legacyScopes[state.scope]?[[state.scope,legacyScopes[state.scope]]]:[])],scope=>patch({scope}))}
+          <div className="plan-categories" role="group" aria-label="核验检查项">
           {planCategories.map(([id,label])=><label className="checkline" key={id}><input type="checkbox" checked={state.checkCategories.includes(id)} onChange={event=>patch({checkCategories:planCategories.map(([key])=>key).filter(key=>key===id?event.target.checked:state.checkCategories.includes(key))})}/><span>{label}</span></label>)}
-        </div></details></div>
+          </div>
+          {!state.checkCategories.length&&<small role="status" className="warn">请至少选择一项检查内容。</small>}
+        </section></div>
       </section>
-    </div><aside className="settings-aside stack"><section className="plan-card plan-summary panel"><header className="panel-head"><h3>方案摘要</h3></header><div className="pad">
-      <div className="list-row"><div><b>当前工作稿</b><p>{workingDocumentLabel(document)}</p></div><span className="status green">已入卷</span></div>
-      <div className="list-row"><div><b>证据范围</b><p>{upstream.materials.length} 份 · {pendingMaterials} 份待补录</p></div></div>
-    </div></section><section className="panel plan-usage"><header className="panel-head"><h3>本轮用量</h3></header><div className="pad"><div className="between"><span>实际用量</span><b>{online?'以云端实际用量为准':'本机资料'}</b></div>
-      {online&&<>
+    </div>{online&&<aside className="settings-aside stack"><section className="panel"><header className="panel-head between"><h3>在线核验设置</h3><small>按实际用量计费</small></header><div className="pad">
+        <div className="plan-permissions">
         <label className="checkline"><input type="checkbox" checked={state.modelTransfer===true}
           onChange={event=>patch({modelTransfer:event.target.checked})} disabled={saving||busy}/>允许模型核验</label>
         <label className="checkline"><input type="checkbox" checked={state.legal.statutes===true}
           onChange={event=>patch({legal:{...state.legal,statutes:event.target.checked}})} disabled={saving||busy}/>允许法条查询</label>
         <label className="checkline"><input type="checkbox" checked={state.legal.guidingCases===true}
           onChange={event=>patch({legal:{...state.legal,guidingCases:event.target.checked}})} disabled={saving||busy}/>允许指导案例查询</label>
+        {legal&&!upstream.managedPolicy&&state.modelTransfer&&<label className="checkline"><input type="checkbox" checked={state.legal.relatedCases===true}
+          onChange={event=>patch({legal:{...state.legal,relatedCases:event.target.checked}})} disabled={saving||busy}/>允许自动检索正反类案</label>}
+        </div>
+        {researchEnabled&&<p className="research-hint">文书未引用也会按通用法律词检索{researchLabel}{state.legal.statutes?'，分析要件':''}。每份最多 4 个争点。</p>}
         {legal&&externalNumbers.length>0&&<details className="secondary">
           <summary>外部案号查询授权</summary>
           {externalNumbers.map(number=><label className="checkline" key={number}>
@@ -378,9 +402,12 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
             <input id="case-max-points" type="text" inputMode="numeric" pattern="[0-9]+" maxLength={10} value={budget}
               onChange={event=>setBudget(event.target.value)} placeholder="留空不限额" disabled={saving||busy}/>:
             <output id="case-max-points">{record.maxPoints} 积分</output>}
-          <small>{record.maxPoints===undefined?'首次设定后固定，适用于后续准备、核验及重核。已有未核价请求时无法设定。':'在案件工作台的「案卷积分」中查看累计上限和追加记录。'}</small>
+          <small>{record.maxPoints===undefined?'上限涵盖准备、核验和重核，首次设定后固定。有未核价请求时暂不可设。':'在案件工作台的「案卷积分」中查看累计上限和追加记录。'}</small>
         </div>
-      </>}
-    </div></section></aside>{preview}</div></div><footer className="settings-actions flow-footer"><div className="plan-footer-label"><b>{confirmed?'当前方案已确认':'当前方案待确认'}</b><small>下一步为同屏逐项批准主张</small></div><div className="plan-footer-action">{!referenceOnly&&invalidFact&&<p className="warn" role="status">已填写的事实未能在对应检查项原文中找到，请更正或清空该字段。</p>}{error&&<p role="alert" className="warn">{reviewDisplayMessage(error)}</p>}<Button type="submit" primary disabled={busy||saving||!state.documentType||!state.checkCategories.length} icon="arrow">{saving?'正在应用核验方案…':confirmed?'继续核对主张':'确认方案，核对主张'}</Button></div></footer>
-  </form>;
+    </div></section></aside>}</div>
+  </aside>:null;
+  return <form className="claim-preparation-form" onSubmit={stage===2?save:event=>event.preventDefault()}><ClaimPreparation settings={settings} legal={legal} arbitration={arbitration} appeal={appeal} sale={sale} record={record} document={document} upstream={upstream} checks={referenceOnly?[]:visibleChecks} selected={selectedCandidate} setSelected={remember} checkValue={checkValue} draft={draft} pending={pending} referenceOnly={referenceOnly} onDecide={decide} onSourceChange={changeSource} onApproveBatch={approveBatch} onFinalize={finalize} onReopen={()=>save(null,true)} choiceIssue={choiceIssue} renderChoiceEditor={(row,value,onChange,onSource,readOnly=false,legalOptions)=>
+    <SourcePreference key={row.candidate_id} readOnly={readOnly} legalOptions={legalOptions} row={row} value={value} materials={state.materials} materialRows={upstream.materials}
+      statuteLookup={legal?Boolean(online&&state.legal.statutes):undefined} researchLabel={researchConfirmed?researchLabel:''}
+      caseInfo={state.case} filings={procedureSources} record={record} onChange={onChange} onSource={onSource}/>} validateChoice={(row,value)=>approvalIssue(row,boundCheckChoice(row,value),validation)} busy={busy||draftLoading} saving={saving||draftSaving} error={error} onContinue={onContinue} onSettings={()=>onStage(2)} onClaimPage={referenceOnly?null:onClaimPage} onClaimEdit={referenceOnly?null:onClaimEdit} reviewer={reviewer}/></form>;
 }

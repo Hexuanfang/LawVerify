@@ -62,7 +62,7 @@ function CandidateLookup({record,document,items,revision,canQuery}){
   </section>;
 }
 
-export function ReportPage({workflow,record:sourceRecord,revision,selection,onDocument,onGo,onExport,onGate,onFieldReview,onTask}){
+export function ReportPage({embedded=false,onBusyChange,workflow,record:sourceRecord,revision,selection,onDocument,onGo,onExport,onGate,onFieldReview,onTask}){
   const documents=sourceRecord.documents.filter(isReviewTarget),record={...sourceRecord,documents,items:sourceRecord.items.filter(item=>documents.some(doc=>doc.id===item.docId))};
   const versionReady=documents.length>0&&(!nativeAvailable()||currentReview(sourceRecord));
   const documentRows=caseDocuments(record,nativeAvailable());
@@ -89,7 +89,8 @@ export function ReportPage({workflow,record:sourceRecord,revision,selection,onDo
   const pendingPublication=new Set((checking?runs:issues).map(row=>row.documentId));
   const allowed=ready&&!checking&&!issue&&!supplements.length;
   const claimReports=documentRows.map(({document:doc,stale})=>({doc,stale,receipt:record.harnessReceipts?.[doc.id]})).filter(row=>row.receipt?.claimReview);
-  const [docId,setDocId]=useState(record.documents.find(doc=>doc.id===selection?.documentId)?.id||record.documents[0]?.id||''),[format,setFormat]=useState('annotated'),[busy,setBusy]=useState(false),[feedback,setFeedback]=useState(''),[exportOpen,setExportOpen]=useState(false);
+  const [docId,setDocId]=useState(record.documents.find(doc=>doc.id===selection?.documentId)?.id||record.documents[0]?.id||''),[format,setFormat]=useState('annotated'),[busy,setBusy]=useState(false),[feedback,setFeedback]=useState('');
+  useEffect(()=>{onBusyChange?.(busy);return ()=>onBusyChange?.(false);},[busy,onBusyChange]);
   const [fieldReview,setFieldReview]=useState(null);
   const fields=claimReports.flatMap(({doc,receipt,stale})=>stale||!sourceCoverageReady(receipt)?[]:
     (receipt.claimReview.diagnostics||[]).filter(field=>field.kind==='MISSING_FIELD'&&field.field_id&&field.field).map(field=>({doc,receipt,field,confirmed:fieldReviewCurrent(receipt,field)})));
@@ -121,6 +122,14 @@ export function ReportPage({workflow,record:sourceRecord,revision,selection,onDo
     return [name,Object.entries(counts).map(([value,count])=>`${count} 项${value}`).join(' · ')||'未返回',description];
   });
   const firstBlock=checks.findIndex(([,passed])=>!passed);
+  const nextStep=[
+    '请检查工作稿、索引和核验回执是否对应当前版本。',
+    '请检查尚未覆盖的原文。',
+    pendingFields?'请复核文书缺项是否适用。':'请核对主张所需的来源。',
+    pendingFields?'请复核文书缺项是否适用。':'请补齐尚未完成的律师复核记录。',
+    totals.pending?`还有 ${totals.pending} 项正文及引用需要复核。`:'请完成正文及引用复核。',
+    '请处理尚未完成的补证事项。'
+  ][firstBlock];
   function handleGate(index){
     if(index===5&&supplements.length){onTask(supplements[0]);return;}
     if(index===0&&issue){onGate({documentId:issue.documentId,stage:3});return;}
@@ -134,12 +143,42 @@ export function ReportPage({workflow,record:sourceRecord,revision,selection,onDo
     catch(error){setFeedback(error.message);}
     finally{setBusy(false);}
   }
-  async function exportFormat(format){setBusy(true);setFeedback('');try{const path=await onExport(docId,format,coverage);setFeedback(path?'Word 已保存至 '+path:'Word 已生成，请查看浏览器下载。');setExportOpen(false);}catch(error){setFeedback('导出失败，'+error.message);}finally{setBusy(false);}}
-  return <WorkflowShell {...workflow} busy={busy}>
-    <div className="prototype-report-layout page report-page"><main className="prototype-report-content">
-      <header className="prototype-report-heading"><div><h1>核验报告</h1><p>{record.title} · {record.documents.length} 份待核文书</p></div></header>{feedback&&<p className="notice report-export-feedback" role="status">{feedback}</p>}
-      <div className={'workflow-risk-banner report-gate-banner '+(allowed?'success':'')} role="status"><Icon name={allowed?'check':'warning'} size={18}/><div><b>{checking?'正在核对核验任务的发布状态':allowed?'全部待核文书均满足正式导出条件':'当前案卷仍有正式导出阻断项'}</b><p>{issue?.message||(allowed?'可选择带批注版或清洁版 Word。':checking?'核对完成后显示导出条件。':'查看各文书待处理风险和未满足的导出条件，完成后开放 Word 导出。')}</p></div></div>
-      <section className="library-summary report-metrics"><span><b>{documentRows.length}</b> 份文书</span><span><b>{documentRows.filter(row=>row.state==='complete'&&!pendingPublication.has(row.document.id)).length}</b> 份完成</span><span><b>{reviewRows.length-processedReviews+pendingFields}</b> 项当前待复核</span><span><b>{processedReviews+fields.length-pendingFields}</b> 项律师已处理</span></section>
+  async function exportFormat(format){setBusy(true);setFeedback('');try{const path=await onExport(docId,format,coverage);setFeedback(path?'Word 已保存至 '+path:'Word 已生成，请查看浏览器下载。');}catch(error){setFeedback('导出失败，'+error.message);}finally{setBusy(false);}}
+  const content=<div className="prototype-report-layout page report-page">
+      <header className="prototype-report-heading">
+        <h1>核验报告</h1>
+        <div className="report-counts">
+          <span>已完成 {documentRows.filter(row=>row.state==='complete'&&!pendingPublication.has(row.document.id)).length} / {documentRows.length} 份文书</span>
+          <span>律师已处理 {processedReviews+fields.length-pendingFields} 项</span>
+          <span>待复核 {reviewRows.length-processedReviews+pendingFields} 项</span>
+        </div>
+        <div className="report-action-bar">
+          {allowed?<div className="inline-export">
+            {documents.length>1&&<label className="export-document">导出文书<select aria-label="选择导出的文书" value={docId} disabled={busy} onChange={event=>setDocId(event.target.value)}>
+              {documents.map(doc=><option value={doc.id} key={doc.id}>{workingDocumentLabel(doc)}</option>)}
+            </select></label>}
+            <div className="export-choice">
+              <div className="word-options" role="radiogroup" aria-label="选择 Word 导出格式">
+                {Object.entries({annotated:'带批注 Word',clean:'清洁版 Word'}).map(([value,title])=>
+                  <label key={value}><input type="radio" name="export-format" value={value} checked={format===value} disabled={busy} onChange={()=>setFormat(value)}/><span>{title}</span></label>)}
+              </div>
+              <Button primary icon="download" disabled={busy||!docId} onClick={()=>exportFormat(format)}>{busy?'生成中…':'导出 Word'}</Button>
+            </div>
+            <small className="muted">{format==='clean'?'保存当前工作稿并附报告。':'保留核验意见、来源与人工记录。'}</small>
+          </div>:<>
+            <div className="report-footer-status"><b>{checking?'正在核对导出条件':'满足全部条件后可导出 Word'}</b></div>
+            {!checking&&firstBlock>=0&&<Button primary icon="arrow" disabled={busy} onClick={()=>handleGate(firstBlock)}>继续处理</Button>}
+          </>}
+        </div>
+      </header>
+      <main className="prototype-report-content">
+      {feedback&&<p className="notice report-export-feedback" role="status">{feedback}</p>}
+      <div className={'workflow-risk-banner report-gate-banner '+(allowed?'success':'')} role="status">
+        <Icon name={allowed?'check':'warning'} size={18}/>
+        <div><b>{checking?'正在核对核验任务的发布状态':allowed?'全部待核文书均满足正式导出条件':'当前案卷仍有正式导出阻断项'}</b>
+          {issue?.message?<p>{issue.message}</p>:!checking&&!allowed&&nextStep&&<p>{nextStep}</p>}
+        </div>
+      </div>
       {fields.length>0&&onFieldReview&&<section className="panel"><header className="panel-head"><h2>缺项适用性复核</h2></header>
         {fields.map(row=><div className="report-row" key={row.doc.id+row.field.field_id}><div><b>{workingDocumentLabel(row.doc)} · {row.field.field}</b><p>{displayMessageDates(row.confirmed?row.receipt.fieldDecisions[row.field.field_id].reason:row.field.reason)}</p></div>
           <Button disabled={busy} onClick={()=>setFieldReview({...row,reason:''})}>{row.confirmed?'撤销不适用':'复核缺项'}</Button></div>)}</section>}
@@ -161,8 +200,7 @@ export function ReportPage({workflow,record:sourceRecord,revision,selection,onDo
         }}/>)}
       {currentRows.map(({document,items})=><SaleComparison key={document.id} caseId={record.id} document={document} items={items} receipt={record.harnessReceipts?.[document.id]}/>)}
       <ReviewFindings findings={findings} title={allowed?'核验发现及处置结果':'风险与待办'} onGo={onGo} onDocument={onDocument}/></div><aside className="stack"><section className="export-conditions panel sticky-gates"><header className="panel-head"><h2>正式导出条件</h2><p>{checks.filter(([,passed])=>passed).length} / {checks.length} 项满足</p></header><div className="pad">{checks.map(([title,passed],index)=><div className={'gate '+(passed?'':'blocked')} key={title}><Icon name={passed?'check':'warning'} className={passed?'ok':'warn'} size={17}/><div><b>{title}</b><small className="muted">{passed?'已满足':gateCounts[index]?`${gateCounts[index]} 项待处理`:'待当前版本有效回执'}</small></div>{!passed&&!checking&&<button className="link" onClick={()=>handleGate(index)}>处理</button>}</div>)}</div></section><section className="panel"><header className="panel-head"><h2>用量与记录</h2></header><div className="pad"><div className="between"><span>案卷索引</span><b>{indexLabel}</b></div><div className="between"><span>实际费用</span><b>{record.demo?'0（演示）':'以云端实际用量为准'}</b></div></div></section></aside></div>
-</main>
-      <footer className="report-action-bar flow-footer"><div className="report-footer-status"><div><b>{allowed?'全部导出条件已满足':'正式导出条件待满足'}</b><small>须以当前有效回执、必要来源及完整律师复核记录为准</small></div></div><div className="top-actions">{!allowed&&!checking&&firstBlock>=0?<Button primary icon="arrow" disabled={busy} onClick={()=>handleGate(firstBlock)}>处理下一阻断项</Button>:allowed&&<Button primary icon="download" disabled={busy} onClick={()=>setExportOpen(true)}>导出 Word</Button>}</div></footer>
-    {exportOpen&&<Modal open title="选择 Word 导出格式" onClose={()=>{if(!busy)setExportOpen(false);}}><div className="body"><p>当前案卷全部待核工作稿及律师复核满足导出条件。</p><label className="field">选择导出的文书<select value={docId} onChange={event=>setDocId(event.target.value)}>{record.documents.map(doc=><option value={doc.id} key={doc.id}>{workingDocumentLabel(doc)}</option>)}</select></label><label className="checkline"><input type="radio" name="export-format" value="annotated" checked={format==='annotated'} onChange={()=>setFormat('annotated')}/><span><strong>带批注 Word</strong><small>保留核验意见、来源与人工记录。</small></span></label><label className="checkline"><input type="radio" name="export-format" value="clean" checked={format==='clean'} onChange={()=>setFormat('clean')}/><span><strong>清洁版 Word</strong><small>保存当前工作稿并附报告。</small></span></label></div><footer><Button disabled={busy} onClick={()=>setExportOpen(false)}>取消</Button><Button primary disabled={!allowed||busy||!docId} onClick={()=>exportFormat(format)}>{busy?'生成中…':'导出 Word'}</Button></footer></Modal>}
-  </div></WorkflowShell>;
+      </main>
+    </div>;
+  return embedded?content:<WorkflowShell {...workflow} busy={busy}>{content}</WorkflowShell>;
 }

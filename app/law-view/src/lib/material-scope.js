@@ -32,7 +32,9 @@ export function materialProgress(materials){
 export function materialStatus(material){
   const usable=hasUsableMaterial(material);
   if(usable){
-    if(material.status==='error'||material.requiresManualInput||material.unparsedRegions?.length)return {label:'可用 · 待补录',tone:'warn'};
+    if(material.status==='error'||material.requiresManualInput||material.unparsedRegions?.length||
+      material.warnings?.includes('部分内容解析失败，请核对原件。')||
+      material.coverage?.gaps?.some(gap=>!material.parsedByPage?.[gap.page]?.trim()))return {label:'可用 · 待补录',tone:'warn'};
     return {label:'完整',tone:'ok'};
   }
   if(material.status==='error'&&material.parseRevision>0)return {label:'解析失败',tone:'error'};

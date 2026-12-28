@@ -62,13 +62,21 @@ test('workbench routes each document to its existing unfinished operation',()=>{
   assert.equal(documentWorkAction(record,row).view,'review');
 });
 
-test('five visible stages retain the internal settings and claim targets',()=>{
+test('办案流程合并核验与报告，保留内部阶段和批准进度',()=>{
   const states=['done','done','warning','pending','pending','pending'];
-  assert.deepEqual(workflowSteps(3,states,3).map(step=>step.target),[1,3,4,5,6]);
-  assert.equal(workflowSteps(3,states,3).filter(step=>step.current).length,1);
+  assert.deepEqual(workflowSteps(3,states,3).map(step=>step.target),[1,3,5]);
+  assert.deepEqual(workflowSteps(2,states,2).map(step=>step.label),['材料整理','确认核验','律师复核']);
+  for(const [stage,current] of [[0,2],[1,0],[2,1],[3,1],[4,1],[5,2],[6,2]]){
+    const steps=workflowSteps(stage,states,2);
+    assert.equal(steps.filter(step=>step.current).length,1);
+    assert.equal(steps[current].current,true);
+  }
   assert.equal(workflowSteps(3,states,3)[1].state,'warning');
   states[2]='done';
-  assert.equal(workflowSteps(2,states,2)[1].state,'done');
-  assert.equal(workflowSteps(2,states,2)[1].current,true);
-  assert.equal(workflowSteps(5,states,2)[3].current,true);
+  assert.equal(workflowSteps(4,states)[1].state,'warning','完成批准不能算作完成核验');
+  states[3]='done';
+  assert.equal(workflowSteps(5,states)[1].state,'done');
+  assert.equal(workflowSteps(6,states)[2].state,'pending','查看报告不代表复核通过');
+  states[4]='done';
+  assert.equal(workflowSteps(6,states)[2].state,'done');
 });

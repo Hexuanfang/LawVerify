@@ -77,6 +77,9 @@ function occurrenceIdentity(row){
   return stable([row.originalOnly===true,row.manualEditId||null,occurrences]);
 }
 
+// 仅在显示时省略段落后的内部编号，原始定位数据保持不变。
+export const sourcePosition=source=>text(source.locator?.location?.position).replace(/\s*·\s*evidence-\d+$/i,'')||'原文片段';
+
 export const approvalGroupMembers=row=>row?.members||[row].filter(Boolean);
 
 export function groupClaimRows(rows){
@@ -103,10 +106,34 @@ export function approvalGroupDecision(row,draft,pending=true){
   return decisions.includes('deferred')?'deferred':'approved';
 }
 
+export function savedGroupDecision(group,context){
+  const members=approvalGroupMembers(group).filter(canApproveClaim);
+  if(!members.length)return 'unavailable';
+  if(!context?.originalApproval&&!context?.claimApproval)return 'confirmed';
+  const decisions=members.map(row=>{
+    const original=!row.claim||row.originalScope;
+    const entry=(original?context.originalApproval:context.claimApproval)?.[row.candidate_id];
+    return entry?.binding===(original?approvalRowIdentity(row):row.claim.binding)?entry?.decision:null;
+  });
+  if(decisions.includes('deferred'))return 'deferred';
+  return decisions.some(value=>value==='approved'||value==='confirmed')?'confirmed':'unconfirmed';
+}
+
 export function approvalGroupTotals(rows,draft){
   const counts={approved:0,deferred:0,unavailable:0,pending:0};
   for(const row of rows)counts[approvalGroupDecision(row,draft)]++;
   return {total:rows.length,eligible:rows.length-counts.unavailable,...counts};
+}
+
+// 方案按原文位置合并办理，回执和审批绑定仍按每个检查 ID 保存。
+export function savedApprovalProgress(context){
+  if(!context||context.claimConfirmationPending)return null;
+  const entries=Object.values({...context.claimApproval,...context.originalApproval});
+  const approved=entries.filter(row=>['approved','confirmed'].includes(row.decision)).length;
+  const summary=context.claimApprovalSummary;
+  if(summary?.eligible>0)return {done:summary.approved,total:summary.eligible,grouped:true,approvedChecks:approved};
+  // 旧案卷只保存逐项绑定，无法从绑定恢复原文分组。
+  return entries.length?{done:approved,total:entries.length,grouped:false,approvedChecks:approved}:null;
 }
 
 export function boundCheckChoice(row,choice){
@@ -183,6 +210,35 @@ export function approvalIssue(row,choice,{materialTypes,caseInfo,procedureSource
   }
   if(Object.values(choice.facts||{}).some(value=>text(value)&&!row.statement.includes(text(value))))return '已填写的事实未能在对应检查项原文中找到，请更正或清空。';
   return '';
+}
+
+export const APPROVAL_BATCH_SIZE=5;
+
+// 只纳入整组尚未办理的普通主张。已撤销、改过来源或配置专项的主张留给逐项核对。
+export function batchCandidates(groups,draft,checkValue,upstream){
+  const individual=new Set(asList(upstream.specialtyCandidates).flatMap(item=>[item.checkId,...asList(item.requiredCheckIds)]));
+  for(const bindings of Object.values(draft.saleBindings||{})){
+    for(const id of Object.keys(bindings))individual.add(id);
+  }
+  return groups.filter(group=>approvalGroupMembers(group).every(row=>
+    canApproveClaim(row)&&!row.originalScope&&!row.originalOnly&&!row.manualEditId&&
+    !individual.has(row.candidate_id)&&!draft.entries[row.candidate_id]&&!checkValue(row).approved
+  ));
+}
+
+export function selectedBatchEntries(rows,selected,draft,checkValue,validation,upstream){
+  const ids=new Set(selected.map(row=>row.candidate_id));
+  if(!ids.size||ids.size!==selected.length||ids.size>APPROVAL_BATCH_SIZE)throw new Error('请选择 1 至 5 组主张。');
+  const groups=groupClaimRows(rows).filter(row=>ids.has(row.candidate_id));
+  const current=batchCandidates(groups,draft,checkValue,upstream);
+  const signature=group=>stable(approvalGroupMembers(group).map(row=>[approvalRowIdentity(row),row.statement,row.kind]));
+  const displayed=new Map(selected.map(group=>[group.candidate_id,signature(group)]));
+  if(current.length!==selected.length||current.some(group=>signature(group)!==displayed.get(group.candidate_id)))
+    throw new Error('主张或来源已变化，请重新核对本批。');
+  const members=current.flatMap(approvalGroupMembers);
+  const batch=bulkApprovalEntries(members,draft,checkValue,validation);
+  if(batch.approved!==members.length)throw new Error('本批有项目需要单独核对，请返回逐项处理。');
+  return batch.entries;
 }
 
 export function bulkApprovalEntries(rows,draft,checkValue,validation){

@@ -4,6 +4,57 @@ import {applyMaterialDraft,materialBlocksPlan,materialProgress,materialStatus} f
 import {defaultServicePermissions,migrateServicePermissions,sessionAllowsOnline} from '../src/lib/service-permissions.js';
 import {previewRegion} from '../src/lib/material-location.js';
 import {parseImportedMaterial} from '../src/lib/files.js';
+import {materialIssues} from '../src/lib/material-issues.js';
+import {fromSnapshot,toSnapshot} from '../src/lib/native.js';
+
+test('material directory and detail use real reasons after reopening, with one link per area or uncovered page',()=>{
+  const material={id:'a',name:'原件.pdf',parseRevision:1,status:'ready',regions:[{text:'已识别'}],
+    requiresManualInput:true,unparsedRegions:[
+      {id:'a1',locator:{page:2},reason:'云端解析未完成（rejected）'},
+      {id:'a2',locator:{page:2},reason:'云端页面布局或坐标无法核验'}],
+    coverage:{pageCount:3,gaps:[{page:2,reason:'未定位到可检索文字'},{page:3,reason:'页面内容为空'}]},
+    warnings:['GLM-OCR 存在待补录区域，已识别内容可检索，可自行选择补录。','请核查表格','请核查表格']};
+  const record=fromSnapshot({documents:[],materials:[material]});
+  const result=materialIssues(record.materials[0]);
+  assert.match(result.summary,/第 2 页.*拒绝/);
+  assert.deepEqual(result.notes,['请核查表格']);
+  assert.deepEqual(result.locations.map(row=>[row.regionId,row.page,row.reason]),[
+    ['a1',2,'云端拒绝了识别请求。'],['a2',2,'云端页面布局或坐标无法核验'],[undefined,3,'页面内容为空']]);
+  assert.equal(materialBlocksPlan(record.materials[0]),false);
+  assert.deepEqual(toSnapshot(record).materials[0],material);
+  const gapsOnly={...material,requiresManualInput:false,unparsedRegions:[],warnings:[]};
+  assert.equal(materialStatus(gapsOnly).tone,'warn');
+  assert.match(materialIssues(gapsOnly).summary,/第 2 页.*未定位/);
+  assert.equal(materialIssues({...gapsOnly,parsedByPage:{2:'补录',3:'补录'}}).summary,'');
+});
+
+test('failed files prefer concrete diagnostics and distinguish absent text, queued and restored states',()=>{
+  const failed={status:'error',parseRevision:1,error:'材料需要补充识别或补录。'};
+  assert.match(materialIssues(failed).summary,/未提取到可检索文字/);
+  assert.match(materialIssues({...failed,unparsedRegions:[{id:'r',locator:{page:4},reason:'识别结果冲突'}]}).summary,/第 4 页.*冲突/);
+  assert.equal(materialIssues({...failed,warnings:['文件缺少正文']}).summary,'文件缺少正文');
+  assert.match(materialIssues({...failed,error:'POINTS_INSUFFICIENT'}).summary,/积分不足/);
+  assert.match(materialIssues({status:'ready',parseRevision:2}).summary,/缺少原文/);
+  assert.equal(materialIssues({status:'queued',parseRevision:0}).summary,'');
+  const ready={status:'ready',parsedText:'已识别'};
+  assert.match(materialIssues({...ready,warnings:['部分内容解析失败，请核对原件。']}).summary,/部分内容解析失败/);
+  assert.equal(materialIssues(ready,'未能读取原件').summary,'未能读取原件');
+  assert.equal(materialIssues(ready).summary,'');
+});
+
+test('native parsing keeps account denial meaningful and clears it after a successful retry',async()=>{
+  const previous=globalThis.__TAURI__;
+  const file=new File(['pdf bytes'],'原件.pdf');
+  let reply={error:'FORBIDDEN'};
+  globalThis.__TAURI__={core:{invoke:async()=>JSON.stringify(reply)}};
+  try{
+    const failed=await parseImportedMaterial(file,{id:'a'},'case',false,()=>{},true);
+    assert.match(materialIssues(failed).summary,/没有在线核验权限/);
+    reply={result:{segments:[{text:'成功',locator:{page:1}}],coverage:{pageCount:1}}};
+    const next=await parseImportedMaterial(file,failed,'case',true,()=>{},true);
+    assert.equal(materialIssues(next).summary,'');
+  }finally{if(previous===undefined)delete globalThis.__TAURI__;else globalThis.__TAURI__=previous;}
+});
 
 test('scope drafts preserve original material and only actual changes invalidate existing results',()=>{
   const record={documents:[{id:'draft',phase:'complete'}],items:[{docId:'draft'}],materials:[{id:'a',type:'evidence',group:'案件证据',file:{hash:'abc'},evidenceScope:'include',evidenceExcludedPages:[2]}, {id:'b',type:'evidence'}]};

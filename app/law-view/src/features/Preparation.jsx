@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Button, Icon } from '../components/ui.jsx';
+import { Button } from '../components/ui.jsx';
 import { preparationPhaseName, preparationPhaseAmount, preparationPhaseDetail } from '../components/TaskProgress.jsx';
+import { TaskHeading } from '../components/TaskHeading.jsx';
 import { ReviewSetup } from './ReviewSetup.jsx';
-import {materialStatus} from '../lib/material-scope.js';
 import { workingDocumentLabel } from '../lib/case-documents.js';
 import { reviewDisplayMessage } from '../lib/harness.js';
 
@@ -30,8 +30,7 @@ function ContextList({contexts,record,online,onConfirm,onApplySettings,running,s
     if(current&&settingsApplied(selected)&&current.reviewContext?.claimConfirmationPending!==true&&!['historical','opponent'].includes(current.reviewContext?.caseDetails?.documentPurpose)){onContinue(selected);return;}
     const next=awaiting[0];if(next){onDocumentPick(next.result.documentId);onStage(settingsApplied(next.result.documentId)?3:2);}else onContinue();
   }
-  return <div className={effectiveStage===3?'prep-contexts claims-context':'prep-contexts settings-context page setup-plan-page'}>
-    {effectiveStage===2&&<header className="settings-heading"><div><h1>核验方案</h1><p className="muted">{workingDocumentLabel(documents.find(doc=>doc.id===selected)||{})}</p></div></header>}
+  return <div className="prep-contexts claims-context">
     {contexts.map(({result})=>{
       const document=documents.find(row=>row.id===result.documentId),upstream=result.document.upstream;
       const decomposition=upstream.decomposition;
@@ -57,20 +56,32 @@ export function PreparationPage({record,task,online,busy,onConfirm,onApplySettin
   const preview=task.progress?.riskPreview;
   const workingHash=document?.workingFile?.hash||document?.file?.hash;
   const risks=task.caseId===record.id&&preview?.documentId===document?.id&&preview?.documentVersion===workingHash?preview?.items||[]:[];
-  const heading=stage===3?'主张批准':'核验方案';
-  const status=task.state==='error'?'处理未完成':task.state==='paused'?'已暂停':phase?preparationPhaseName(phase.stage):stage===3?'正在读取主张':'正在生成系统推荐方案';
-  const materials=record.materials.filter(row=>row.evidenceScope!=='exclude');
-  const gaps=materials.filter(row=>materialStatus(row).tone==='warn').length;
-  return <div className="prep-contexts settings-context page setup-plan-page">
-    <header className="settings-heading"><div><h1>{heading}</h1><p className="muted">{workingDocumentLabel(document||{})}</p></div></header>
-    <section className="prep-context-document"><div className="review-setup settings-form plan-settings">
-      <div className="settings-body"><div className="settings-columns cols"><div className="settings-main">
-        <section className="plan-card panel"><header className="panel-head between"><div><h3>{stage===3?'待核主张':'系统推荐方案'}</h3><p>{stage===3?'读取已确认方案的待核主张。':'根据案卷和文书用途确认关键设置。'}</p></div><span className={'status '+(running?'blue':'amber')}>{running?'处理中':'待确认'}</span></header>
-          <div className="pad stack" role={task.state==='error'?'alert':'status'}><b>{status}</b>{task.error?<p className="warn">{reviewDisplayMessage(task.error)}</p>:phase&&<p className="muted">{preparationPhaseDetail(phase.stage)}</p>}{running&&(amount?<progress className="prototype-native-progress" aria-label="当前阶段进度" value={amount.done} max={amount.total||1}/>:<progress className="prototype-native-progress" aria-label="当前阶段进行中"/>)}{amount&&<small>{amount.done} / {amount.total} {amount.label}</small>}</div>
-          {risks.length>0&&<div className="pad stack" role="region" aria-label="首批风险线索"><div><b>首批风险线索</b><p className="muted">来自当前工作稿，待证据核验。</p></div>{risks.map((risk,index)=><div className="list-row" key={`${risk.blockId}-${index}`}><div><b>{risk.label}</b>{risk.section&&<small> · {risk.section}</small>}<p>{risk.quote}</p></div></div>)}</div>}
-        </section>
-      </div><aside className="settings-aside stack"><section className="plan-card plan-summary panel"><header className="panel-head"><h3>方案摘要</h3></header><div className="pad"><div className="list-row"><div><b>当前工作稿</b><p>{workingDocumentLabel(document||{})}</p></div>{document&&<span className="status green">已入卷</span>}</div><div className="list-row"><div><b>证据范围</b><p>{materials.length} 份 · {gaps} 份待补录</p></div></div></div></section><section className="plan-usage panel"><header className="panel-head"><h3>本轮用量</h3></header><div className="pad"><div className="between"><span>实际用量</span><b>{online?'以云端实际用量为准':'本机资料'}</b></div></div></section></aside></div></div>
-      <footer className="settings-actions flow-footer"><div className="plan-footer-label"><b>{stage===3?'核对主张':'当前方案待确认'}</b><small>{document&&workingDocumentLabel(document)}</small></div><div className="plan-footer-action">{running?<Button disabled={!task.cancellable||task.state==='pausing'} onClick={onCancel}>{task.state==='pausing'?'正在暂停…':'暂停'}</Button>:<><Button disabled={busy} onClick={onMaterials}>整理材料</Button><Button primary disabled={busy} icon="arrow" onClick={onRetry}>继续办理</Button></>}</div></footer>
-    </div></section>
-  </div>;
+  const heading=stage===3?'待核主张':'核验方案';
+  const status=task.state==='error'?'处理未完成':task.state==='paused'?'已暂停':task.waitingForService?'已保存完成的批次，正在等待云端服务恢复':phase?preparationPhaseName(phase.stage):stage===3?'正在读取主张':'正在生成系统推荐方案';
+  const actions=running?<Button disabled={!task.cancellable||task.state==='pausing'} onClick={onCancel}>{task.state==='pausing'?'正在暂停…':'暂停'}</Button>:<><Button disabled={busy} onClick={onMaterials}>整理材料</Button><Button primary disabled={busy} icon="arrow" onClick={onRetry}>继续办理</Button></>;
+  const progress=running&&(amount?<progress className="prototype-native-progress" aria-label="当前阶段进度" value={amount.done} max={amount.total||1}/>:<progress className="prototype-native-progress" aria-label="当前阶段进行中"/>);
+  const name=workingDocumentLabel(document||{});
+  const state=task.state==='pausing'?'正在暂停':task.state==='paused'?'已暂停':task.waitingForService?'等待服务':running?'处理中':'待处理';
+  return <section className="claim-reading" aria-label={stage===3?'主张批准':'核验方案'}>
+    <TaskHeading title={heading} status={state} tone={running&&!task.waitingForService?'blue':'amber'} documentName={name}>
+      {actions}
+    </TaskHeading>
+    <div className="claim-reading-body">
+      <section className="claim-reading-progress" aria-label="处理进度">
+        <div role={task.state==='error'?'alert':'status'}>
+          <div className="claim-reading-phase"><b>{status}</b>{amount&&<span>{amount.done} / {amount.total} {amount.label}</span>}</div>
+          {progress}
+          {task.error?<p className="warn">{reviewDisplayMessage(task.error)}</p>:phase&&running&&!task.waitingForService&&<p>{preparationPhaseDetail(phase.stage)}</p>}
+        </div>
+      </section>
+      {risks.length>0&&<section className="claim-reading-risks" aria-label="首批风险线索">
+        <header><h2>首批风险线索</h2><span>{risks.length} 条</span></header>
+        <p>来自当前工作稿，待证据核验。</p>
+        <ol>{risks.map((risk,index)=><li key={`${risk.blockId}-${index}`}>
+          <div><b>{risk.label}</b>{risk.section&&<small>{risk.section}</small>}</div>
+          <p>{risk.quote}</p>
+        </li>)}</ol>
+      </section>}
+    </div>
+  </section>;
 }

@@ -8,7 +8,7 @@ import { Icon } from './ui.jsx';
 import { matchingItems } from '../lib/material-location.js';
 import { intersects, useBoxSelection } from './useBoxSelection.jsx';
 
-const CITATION_HEIGHT=24;
+const CITATION_HEIGHT=28;
 const EMPTY_ITEMS=[];
 const citationIcons={evidence:'file',law:'book',case:'court',note:'edit'};
 
@@ -51,14 +51,14 @@ function reserveRows(host,pages,rows,showReferences) {
   for(const [index,page] of pages.entries()){
     const pageIndex=Number(page.dataset.pageIndex??index), box=page.getBoundingClientRect();
     const height=page.offsetHeight, scale=box.width/page.offsetWidth;
-    if(!Number.isFinite(scale)||scale<=0) continue;
+    if(!Number.isFinite(scale)||scale<=0||!height) continue;
     const children=[...page.children], bands=new Map(),tableBands=new Map();
     for(const row of rows){
       const last=row.rects.at(-1);
       const referenceCount=showReferences?row.groups.length:0;
       const count=referenceCount+Number(Boolean(row.note));
       if(!last||last.pageIndex!==pageIndex||(!count&&!row.issue))continue;
-      const width=count?referenceCount*66+(row.note?64:0)+(count-1)*4:0;
+      const width=count?count*84+(count-1)*4:0;
       if(!row.issue&&last.right+width+8<box.right-12)continue;
       let anchor=page.querySelector(`[data-block-id="${CSS.escape(anchorBlockId(row.target))}"]`);
       const cell=anchor?.closest('[data-row-index]'),table=cell?.closest('[data-table-id]');
@@ -103,7 +103,7 @@ function reserveRows(host,pages,rows,showReferences) {
     page.dataset.reviewCitationPage='';page.style.setProperty('--citation-offset',`${pageOffset/scale}px`);page.style.setProperty('--citation-height',`${height+offset/scale}px`);changed.push(page);
     pageOffset+=offset;
     for(const [child,band] of pending){
-      let top=child.getBoundingClientRect().bottom+3;
+      let top=child.getBoundingClientRect().bottom+2;
       for(const row of band){placed.set(row.id,{left:row.left,top,maxWidth:row.maxWidth});top+=row.height;}
     }
   }
@@ -128,7 +128,8 @@ export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitati
   const [focusGeometry,setFocusGeometry]=useState({targets:EMPTY_ITEMS,rects:EMPTY_ITEMS});
   const focusLayout=focusGeometry.targets===focusTargets?focusGeometry.rects:EMPTY_ITEMS;
   const navigation=useRef(null);
-  const markers=useMemo(()=>items.map(item=>({id:item.id,title:item.title,text:item.text,locator:item.locator,groups:referenceGroups(item),issue:documentTaskLabel(item),note:item.note?.trim()})),[items]);
+  const markers=useMemo(()=>items.map(item=>({id:item.id,title:item.title,text:item.text,locator:item.locator,groups:referenceGroups(item),
+    issue:documentTaskLabel(item),incomplete:['INCOMPLETE','INVALID_INPUT'].includes(item.harnessResult?.conclusion?.status),note:item.note?.trim()})),[items]);
   const activeText=markers.find(row=>row.id===activeId)?.text;
   useEffect(()=>{
     if(!file)return;
@@ -211,7 +212,7 @@ export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitati
         const origin=surface.current.getBoundingClientRect();
         const measured=rows.map(row=>{
           const band=spacing.placed.get(row.id);
-          return {id:row.id,title:row.title,groups:row.groups,issue:row.issue,note:row.note,rects:row.rects.map(rect=>({left:rect.left-origin.left,top:rect.top-origin.top,width:rect.width,height:rect.height})),
+          return {id:row.id,title:row.title,groups:row.groups,issue:row.issue,incomplete:row.incomplete,note:row.note,rects:row.rects.map(rect=>({left:rect.left-origin.left,top:rect.top-origin.top,width:rect.width,height:rect.height})),
             tag:band?{left:band.left-origin.left,top:band.top-origin.top,maxWidth:band.maxWidth,below:true}:null};
         });
         setLayout(measured);
@@ -324,7 +325,7 @@ export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitati
             </HoverCard.Root>)}
           </div>}
           {row.issue&&row.tag&&<button type="button" className="document-task-label" aria-label={`${row.title||row.id} ${row.issue}`} title={row.issue}
-            style={{left:row.tag.left,top:row.tag.top+(hasTags?CITATION_HEIGHT:0),maxWidth:row.tag.maxWidth}} onClick={()=>{setHover(null);callback.current.onPick?.(row.id);}}><Icon name="issue" size={15}/><span>{row.issue}</span><Icon name="right" size={14}/></button>}
+            style={{left:row.tag.left,top:row.tag.top+(hasTags?CITATION_HEIGHT:0),maxWidth:row.tag.maxWidth}} onClick={()=>{setHover(null);callback.current.onPick?.(row.id);}}><Icon name="issue" size={15}/><span>{row.incomplete?'核验未完成':row.issue}</span><Icon name="right" size={14}/></button>}
         </div>;
       })}
       {focusLayout.map((rect,index)=><div key={index} className={`claim-selection ${focusTone}`} style={rect}/>)}

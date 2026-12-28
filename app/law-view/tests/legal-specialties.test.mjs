@@ -1,8 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bindLegal,factOptions,legalResults,legalTargets} from '../src/lib/legal-specialties.js';
-import {removeSale,saleConfigurations} from '../src/lib/sale-balance.js';
+import {automaticResults,bindLegal,draftCitation,factOptions,legalDraft,legalResults,legalTargets,newLegalElement} from '../src/lib/legal-specialties.js';
+import {removeSale,saleConfigurations,saleReportLines} from '../src/lib/sale-balance.js';
 import {sourceUrl,sourceUrls} from '../src/lib/source-url.js';
+
+test('自动争点分析关联原文和来源，双向命中不推断立场，未核实事实不写成要件成立',()=>{
+  const check={check_id:'a',statement:'赔偿扩大损失',fragment_id:'f'};
+  const receipt={claimReview:{checks:[check]},caseReview:{automatic_research:{topics:[{
+    topic:'减损义务',check_ids:['a'],searches:{statutes:{complete:true},supporting:{complete:true},adverse:{complete:false}},
+    laws:[{name:'示例规则',article:'第一条',text:'合理措施',url:'https://example.org/rule'}],
+    cases:[{case_number:'示例案号',directions:['supporting','adverse']}],
+    elements:[{law:0,quote:'合理措施',fact:'扩大损失',evidence:'unverified',relation:'match',reason:'需核对事实'}]
+  }]}}};
+  const [row]=automaticResults(receipt);
+  assert.equal(row.target,check);
+  assert.equal(row.sourceLinks[0].url,'https://example.org/rule');
+  assert.deepEqual(row.gaps,['反对方向检索未完成。']);
+  const [line]=saleReportLines(receipt);
+  assert.match(line,/双向检索候选/);
+  assert.match(line,/事实待核 · 待核实/);
+  assert.doesNotMatch(line,/可能符合/);
+  assert.deepEqual(automaticResults({}),[]);
+});
 
 test('原文链接适用于不同法源，保留查询参数与定位符，排除非网页地址',()=>{
   const first='https://court.example.org/doc?id=23&view=full#part';
@@ -24,6 +43,34 @@ const policy={template:'generic',materials:{material:{kind:'合同'}},privateVal
 const law={issue:'货款',version:'v1',sourceUrl:'https://example.invalid/law',from:'2025-01-01',until:'2026-01-01',start:fact,
   citation:{lawId:'rule',name:'合成规则',provision:'第一条',version:'v1',text:'合成规则条文'},sourceReviewed:true};
 const compare={ruleSpecialtyId:rule.id,scope:'公开裁判',question:'合同履行',supporting:'货款支付',adverse:'拒付抗辩',facts:[fact],authorized:true};
+test('仅带入唯一明确的法条引用，不猜测版本、法条原文或审批结论',()=>{
+  const statement='依据《民法典》第九百六十七条，合伙核心在于“共同出资”';
+  const target={kind:'rule_applicability',id:'law',row:{candidate_id:'a',statement,issue:'法律提及'}};
+  const form=legalDraft(target,{});
+  assert.deepEqual(form.citation,{name:'中华人民共和国民法典',provision:'第九百六十七条'});
+  assert.equal(form.issue,'');
+  assert.equal(form.sourceReviewed,undefined);
+  assert.equal(form.authorized,undefined);
+  assert.deepEqual(draftCitation('依据民法典第967条第一款'),{name:'中华人民共和国民法典',provision:'第967条第一款'});
+  for(const text of ['请求驳回赔偿扩大损失73509元的诉讼请求','《民法典》第一条、第二条','《民法典》和《合同法》第一条','第123条']){
+    assert.deepEqual(draftCitation(text),{});
+  }
+  const saved={citation:{name:'已核对的名称'}};
+  assert.deepEqual(legalDraft(target,{specialties:{law:{form:saved}}}).citation,saved.citation);
+});
+test('只关联当前主张唯一已确认的法条，不自动生成公开检索词或授权',()=>{
+  const target={kind:'case_comparison',row:{candidate_id:'a'}};
+  const rule={kind:'rule_applicability',approved:true,checkId:'a'};
+  const other={...rule,checkId:'b'};
+  const form=legalDraft(target,{specialties:{rule,other}});
+  assert.equal(form.ruleSpecialtyId,'rule');
+  assert.equal(form.authorized,undefined);
+  assert.equal(form.supporting,undefined);
+  assert.equal(form.adverse,undefined);
+  assert.equal(legalDraft(target,{specialties:{other}}).ruleSpecialtyId,'');
+  assert.equal(legalDraft(target,{specialties:{rule,second:rule}}).ruleSpecialtyId,'');
+  assert.deepEqual(newLegalElement(form.elements,'a'),{id:'element-2',analysisCheckId:'a',facts:[]});
+});
 test('一审诉请可从同一原文配置三类法律专项，未放行的原文不能配置',()=>{
   const row={...rows[0],statement:'请求被告返还货款',claim:{binding:'a',element_type:'E-CLAIM'}};
   const upstream={stage:'first_instance'};

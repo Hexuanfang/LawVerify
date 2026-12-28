@@ -1,5 +1,6 @@
 import { isReviewTarget, restoreCoverage, reviewDisplayMessage, referencePage } from './harness.js';
 import { authorizationOnly } from './review.js';
+import { materialMessage } from './material-issues.js';
 
 export const nativeAvailable = () => typeof globalThis.__TAURI__?.core?.invoke === 'function';
 export const nativeImportPickerAvailable = () => nativeAvailable() && /^Win/i.test(globalThis.navigator?.platform || '');
@@ -41,13 +42,13 @@ function bridgeReply(raw) {
   return response;
 }
 
-function result(raw) {
+function result(raw,displayError=reviewDisplayMessage) {
   const response = bridgeReply(raw);
   if(('error' in response)===('result' in response)||('error' in response&&(typeof response.error!=='string'||!response.error.trim())))
     throw new Error('本机服务回执无效，请重试。');
   if (response.error === 'VERSION_CONFLICT') throw new Error('案卷版本已变化，请重新打开已保存的最新版本。');
   if (response.error === 'DUPLICATE_CASE_NAME') throw new Error('已经存在同名案卷。');
-  if (response.error) throw new Error(reviewDisplayMessage(response.error));
+  if (response.error) throw new Error(displayError(response.error));
   return response.result;
 }
 
@@ -117,7 +118,7 @@ export async function parseMaterial(file, entry, caseId, supplement = false, upd
       'x-lawverify-ocr-authorized':String(cloudAuthorized),
       ...(companion?{'x-lawverify-import-lane':'small'}:{}),
     },
-  })); }
+  }),materialMessage); }
   finally { globalThis.removeEventListener?.('lawverify:parse-progress', listener); }
   const pageCount=parsed?.coverage?.pageCount;
   if(!Array.isArray(parsed?.segments)||('materialId' in parsed&&parsed.materialId!==entry.id)
@@ -202,9 +203,10 @@ function reviewInput(document,stage,allowOnline){
     stage,forceFull:true,allowOnline};
 }
 
-export function preparationStatus(caseId,revision,document,stage,allowOnline,retryIncomplete){
+export function preparationStatus(caseId,revision,document,stage,allowOnline,retryIncomplete,viewSaved=false){
   const review=reviewInput(document,stage,allowOnline);
   if(retryIncomplete)review.retryIncomplete=retryIncomplete;
+  if(viewSaved)review.viewSaved=true;
   return workspace('getEvidencePreparation',{caseId,revision,review});
 }
 
@@ -244,7 +246,9 @@ async function runEvidenceTask(op,caseId,revision,review,{update=()=>{},active=(
         after=reply.progress.version;update(reply.progress);
       }
       if(reply.done){
-        if(reply.error) throw new Error(reviewDisplayMessage(reply.error));
+        if(reply.error) throw Object.assign(new Error(reviewDisplayMessage(reply.error)),{
+          recoverable:reply.recoverable===true,runId:started.identity?.runId
+        });
         return reply.result;
       }
       await new Promise(resolve=>setTimeout(resolve,500));
@@ -258,7 +262,27 @@ async function runEvidenceTask(op,caseId,revision,review,{update=()=>{},active=(
 export async function runPreparation(caseId,revision,document,stage,{allowOnline=false,retryDecomposition=false,maxPoints,...options}={}){
   const review={...reviewInput(document,stage,allowOnline),...(retryDecomposition?{retryDecomposition:true}:{})};
   if(maxPoints!==undefined)review.maxPoints=maxPoints;
-  const prepared=await runEvidenceTask('startEvidencePreparation',caseId,revision,review,options);
+  let prepared;
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      prepared=await runEvidenceTask('startEvidencePreparation',caseId,revision,review,options);
+      break;
+    }catch(error){
+      if(!allowOnline||!error.recoverable||!error.runId||attempt===2)throw error;
+      options.onWaiting?.();
+      let delay=2000;
+      while(options.active?.()!==false){
+        await new Promise(resolve=>setTimeout(resolve,delay));
+        if(options.active?.()===false)break;
+        const status=await checkReviewRecovery(caseId,revision,document?.id,error.runId,true);
+        if(status.state==='ready')break;
+        if(status.state!=='waiting')throw error;
+        delay=Math.min(delay*2,30000);
+      }
+      if(options.active?.()===false)throw new Error('当前任务已取消。');
+      options={...options,resumeJob:null};
+    }
+  }
   if(!prepared?.ready||prepared.revision!==revision||prepared.documentId!==(document?.id||null))
     throw new Error('准备产物已过期或与当前文书不符。');
   return prepared;
@@ -286,6 +310,10 @@ export function reconcileEvidenceTaskCharge(caseId,runId,requestId){
 
 export function evidenceTaskAudit(caseId,runId,{stateOnly=false}={}){
   return workspace('getEvidenceTaskAudit',{caseId,review:{runId,stateOnly}});
+}
+
+export function checkReviewRecovery(caseId,revision,documentId,runId,preparation=false){
+  return workspace('getEvidenceTaskAudit',{caseId,revision,review:{runId,documentId,checkRecovery:true,preparation}});
 }
 
 export async function previousReview(caseId,documentId,receipt){

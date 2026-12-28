@@ -11,7 +11,7 @@ import { materialText, originalMaterialText } from '../lib/review.js';
 import { pageRegions, parsedRange, selectedRegions, selectionFromParsed } from '../lib/material-location.js';
 import { chatPreviewRows } from '../lib/chat-preview.js';
 import demo from '../data/demo.json';
-import {reviewDisplayMessage} from '../lib/harness.js';
+import {materialIssues} from '../lib/material-issues.js';
 import {applyMaterialDraft,materialStatus} from '../lib/material-scope.js';
 import './materials-workbench.css';
 
@@ -23,10 +23,14 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   const [autoText,setAutoText]=useState(''),[draft,setDraft]=useState(''),[saved,setSaved]=useState(''),[message,setMessage]=useState(locatorHint);
   const [count,setCount]=useState(1),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [taskProgress,setTaskProgress]=useState(null);
+  const [attemptErrors,setAttemptErrors]=useState({});
+  const issues=useMemo(()=>new Map(record.materials.map(row=>[row.id,materialIssues(row,attemptErrors[row.id])])),[record.materials,attemptErrors]);
+  const currentIssue=issues.get(selected);
   const [intake,setIntake]=useState(false);
   const [editing,setEditing]=useState(false);
   const [changes,setChanges]=useState({}),[bulkOpen,setBulkOpen]=useState(false),[category,setCategory]=useState('其他证据'),[statusFilter,setStatusFilter]=useState('all'),[zoom,setZoom]=useState(100),[focusOriginal,setFocusOriginal]=useState(false),[mobilePane,setMobilePane]=useState(initial?.material?'original':'directory');
   const textarea=useRef(null),formKey=useRef('');
+  useEffect(()=>{if(editing)textarea.current?.focus({preventScroll:true});},[editing]);
   const entry=record.materials.find(value=>value.id===selected);
   useEffect(()=>{if(!entry&&record.materials.length)setSelected(record.materials[0].id);},[entry,record.materials]);
   const material=useMemo(()=>{
@@ -55,6 +59,9 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   const available=draftMaterials.filter(value=>`${numberFor(value.id)} ${value.title} ${value.group||''} ${value.name}`.toLowerCase().includes(query.trim().toLowerCase())&&(statusFilter==='all'||statusFilter==='excluded'&&rangeFor(value).excluded||statusFilter==='idle'&&materialStatus(value).tone==='error'||materialStatus(value).tone===statusFilter));
   const dirty=draft!==saved;
   const scopeDirty=draftResult.record!==record;
+  const classificationOnly=scopeDirty&&!draftResult.invalidates&&Object.values(changes).every(change=>
+    change.evidenceScope===undefined&&change.evidenceExcludedPages===undefined);
+  const needsParsing=draftMaterials.some(row=>!rangeFor(row).excluded&&['idle','error'].includes(materialStatus(row).tone));
   const changedCount=draftMaterials.filter((row,index)=>row!==record.materials[index]).length;
   const pageCount=Math.max(1,count,material?.coverage?.pageCount||0,material?.pages?.length||0);
   const counts=draftMaterials.reduce((result,row)=>{const tone=materialStatus(row).tone;result[tone]=(result[tone]||0)+1;return result;},{});
@@ -94,14 +101,29 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
     try{await onApplyScope(changes,{continueToScheme});setChanges({});setMessage('材料调整已保存。');}
     catch(issue){setError(issue.message||String(issue));}finally{setBusy(false);}
   }
-  function pickUnparsed(region){
-    const target=region.locator?.page||1;
+  function pickUnparsed({page:target,regionId}){
     if(target!==page&&!allowLeave())return;
     if(target!==page){setPage(target);setAutoText('');}
-    setFocusOriginal(false);setMobilePane('original');setSelection({unparsedRegionId:region.id,origin:'unparsed'});
-    setMessage(`待补录区域 · 第 ${target} 页`);
+    setFocusOriginal(false);setMobilePane('original');setSelection(regionId?{unparsedRegionId:regionId,origin:'unparsed'}:null);
+    setMessage(`待补录 · 第 ${target} 页`);
   }
-  function choose(id){if(id===selected){setMobilePane('original');return;}if(!allowLeave())return;setSelected(id);setPage(1);setSelection(null);setAutoText('');setMobilePane('original');}
+  function choose(id){
+    if(id!==selected){
+      if(!allowLeave())return false;
+      setSelected(id);setPage(1);setSelection(null);setAutoText('');
+    }
+    setMobilePane('original');
+    return true;
+  }
+  function moveFile(event,index){
+    if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||busy||scopeBusy)return;
+    if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+    event.preventDefault();
+    const next=index+(event.key==='ArrowDown'?1:-1);
+    if(!available[next]||!choose(available[next].id))return;
+    const file=event.currentTarget.closest('tbody').querySelectorAll('.material-file')[next];
+    file?.focus({preventScroll:true});file?.scrollIntoView({block:'nearest'});
+  }
   function goPage(value){if(value<1||value>pageCount||value===page||!allowLeave())return;setAutoText('');setPage(value);setSelection(null);}
   function locate(target,focus=true){
     if(showChat&&selectedRegions(regions,target).length){
@@ -154,20 +176,27 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
     catch(issue){setError(issue.message);}finally{setBusy(false);}
   }
   async function importBatch(_data,batch,progress){const result=await onImportBatch(batch,progress);setMessage(result.message);return result;}
+  function onUnavailable(id,reason){setAttemptErrors(previous=>({...previous,[id]:reason}));}
   async function reparse(){
     if(!material||busy||!allowLeave())return;
     setBusy(true);setError('');
     const task={done:0,total:1,name:material.name,phase:'parse'};
     setTaskProgress(task);
-    try{await onReparse(material.id,page=>setTaskProgress({...task,page}));setSelection(null);setMessage('补充识别已完成，请核对解析内容。');}
+    onUnavailable(material.id,'');
+    try{
+      const next=await onReparse(material.id,page=>setTaskProgress({...task,page}),{onUnavailable});
+      const parsed=next.materials.find(row=>row.id===material.id);
+      setSelection(null);setMessage(materialStatus(parsed).tone==='warn'?'部分内容仍需补录，请核对上方原因。':'补充识别已完成，请核对解析内容。');
+    }
     catch(issue){setError(issue.message);}finally{setBusy(false);setTaskProgress(null);}
   }
   async function parsePending(){
     if(busy||scopeBusy||scopeDirty||!allowLeave())return;
     const pending=draftMaterials.filter(row=>['idle','error'].includes(materialStatus(row).tone)&&!rangeFor(row).excluded);
     setBusy(true);setError('');
+    setAttemptErrors(previous=>({...previous,...Object.fromEntries(pending.map(row=>[row.id,'']))}));
     try{
-      await onReparse(pending.map(row=>row.id),(page,entry,done,total)=>setTaskProgress({done,total,name:entry.name,phase:'parse',page}),{advance:true});
+      await onReparse(pending.map(row=>row.id),(page,entry,done,total)=>setTaskProgress({done,total,name:entry.name,phase:'parse',page}),{advance:true,onUnavailable});
       setMessage(`已处理 ${pending.length} 份材料。`);
     }catch(issue){setError(issue.message||String(issue));}
     finally{setBusy(false);setTaskProgress(null);}
@@ -178,7 +207,27 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
     void parsePending();
   },[autoParse,busy,scopeBusy,scopeDirty,dirty]);
   return <div className="materials-screen materials-workbench page material-page">
-    <header className="surface-top materials-heading material-page-top"><div className="surface-title"><h1>材料与案卷</h1><div className="material-overview-metrics library-summary"><span><b>{record.documents.length}</b> 份文书</span><span><b>{draftMaterials.length}</b> 份材料</span><span><b>{counts.ok||0}</b> 份完整</span><span><b>{counts.warn||0}</b> 份可用但待补录</span><span><b>{(counts.idle||0)+(counts.error||0)}</b> 份待解析</span></div></div><div className="top-actions"><Button icon="upload" primary disabled={busy||scopeBusy||dirty||scopeDirty} onClick={()=>setIntake(true)}>批量入卷</Button></div></header>
+    <header className="surface-top materials-heading material-page-top">
+      <div className="surface-title"><h1>材料与案卷</h1>
+        <div className="material-totals">
+          <span>{record.documents.length} 份文书</span><span>{draftMaterials.length} 份材料</span>
+          {counts.ok>0&&<span>{counts.ok} 份完整</span>}
+          {(counts.idle||counts.error)>0&&<span className="warn">{(counts.idle||0)+(counts.error||0)} 份待解析</span>}
+        </div>
+        <div className="material-scope-status" role="status">
+          <b>{scopeDirty?`${changedCount} 份材料有待提交调整`:'材料范围已保存'}</b>
+          <small>{dirty?'请先保存或撤销解析修正。':`${draftMaterials.filter(row=>!rangeFor(row).excluded).length} 份纳入范围`}{counts.warn?` · ${counts.warn} 份待补录`:''}</small>
+        </div>
+      </div>
+      <div className="top-actions">
+        <Button className={draftMaterials.length?'light':''} icon="upload" primary={!draftMaterials.length} disabled={busy||scopeBusy||dirty||scopeDirty} onClick={()=>setIntake(true)}>批量入卷</Button>
+        {backLabel&&<Button icon="back" disabled={busy||scopeBusy||scopeDirty||dirty} onClick={onBack}>{backLabel}</Button>}
+        <Button primary disabled={busy||scopeBusy||dirty||needsParsing} onClick={()=>apply(true)}>
+          {scopeDirty&&!classificationOnly?(record.documents.length?'应用材料范围并继续':'应用材料范围并返回'):
+            (classificationOnly?'保存分类并':'')+(record.documents.length?'确认核验方案':'返回案件工作台')}<Icon name="arrow" size={16}/>
+        </Button>
+      </div>
+    </header>
     <MaterialTaskProgress task={taskProgress}/>
     {counts.warn>0&&<div className="material-incomplete-notice notice amber"><Icon name="issue" size={15}/><b>{counts.warn} 份材料存在待补录区域</b><span>已识别内容可继续核验，待补录区域保留至后续复核。</span></div>}
     <nav className="materials-narrow-tabs" aria-label="材料查看区域">{[['directory','材料目录'],['original','原件'],['parsed','解析文本']].map(([value,label])=><button key={value} aria-pressed={mobilePane===value} onClick={()=>{setMobilePane(value);setFocusOriginal(false);}}>{label}</button>)}</nav>
@@ -189,18 +238,29 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
 
         </div>
         <div className="table-wrap" id="material-directory-scroll"><table><thead><tr><th>纳入</th><th>材料 / 状态</th><th>分类</th></tr></thead><tbody>
-          {available.map(row=>{
+          {available.map((row,index)=>{
             const state=materialStatus(row),range=rangeFor(row),rowLocked=scope.some(rule=>rule.materialId===row.id&&rule.locked);
-            const group=row.group||'其他证据';
+            const group=row.group||'其他证据',reason=issues.get(row.id)?.summary;
             return <tr className={'prototype-material-row '+(row.id===selected?'selected':'')} key={row.id}>
               <td><input type="checkbox" aria-label={'纳入 '+row.name} checked={!range.excluded} disabled={busy||scopeBusy||rowLocked||!onApplyScope} onChange={event=>updateScope(event.target.checked?{evidenceScope:'include',evidenceExcludedPages:[]}:{evidenceScope:'exclude'},[row.id])}/></td>
-              <td><button type="button" className="link material-file" onClick={()=>choose(row.id)} aria-current={row.id===selected?'true':undefined}><span className="file"><FileBadge name={row.name} kind={row.kind}/><span><b className="file-name" title={row.name}>{row.name||row.title}</b><small className="file-meta">{numberFor(row.id)} <span className={'material-state '+state.tone}>{state.label}</span></small>{range.pages.length>0&&<small>部分页排除</small>}</span></span></button></td>
+              <td><button type="button" className="link material-file" onKeyDown={event=>moveFile(event,index)} onClick={()=>choose(row.id)} aria-current={row.id===selected?'true':undefined}><span className="file"><FileBadge name={row.name} kind={row.kind}/><span>
+                <b className="file-name" title={row.name}>{row.name||row.title}</b>
+                <small className="file-meta">{numberFor(row.id)} <span className="material-state" data-tone={state.tone}>{state.label}</span></small>
+                {reason&&<small className="material-reason" data-tone={state.tone} title={reason}>{reason}</small>}
+                {range.pages.length>0&&<small>部分页排除</small>}
+              </span></span></button></td>
               <td><select className="compact-select" aria-label={'分类 '+row.name} value={group} disabled={busy||scopeBusy||!onApplyScope} onChange={event=>setClassification(event.target.value,[row.id])}>{[...new Set([group,...categories])].map(label=><option key={label}>{label}</option>)}</select></td>
             </tr>;
           })}
           {!available.length&&<tr><td colSpan={3} className="empty">暂无符合条件的材料。</td></tr>}
         </tbody></table></div>
-        {scopeDirty&&<div className="panel-foot"><small className="muted">范围变更将使受影响文书的核验绑定待更新。</small><div className="actions"><Button disabled={busy||scopeBusy} onClick={()=>{setChanges({});setMessage('已取消本次材料修改。');}}>取消修改</Button><Button primary icon="check" disabled={busy||scopeBusy} onClick={()=>apply(false)}>应用材料范围</Button></div></div>}
+        {scopeDirty&&<div className="panel-foot">
+          {!classificationOnly&&<small className="muted">范围变更将使受影响文书的核验绑定待更新。</small>}
+          <div className="actions">
+            <Button disabled={busy||scopeBusy} onClick={()=>{setChanges({});setMessage('已取消本次材料修改。');}}>取消修改</Button>
+            <Button primary={needsParsing||dirty} icon="check" disabled={busy||scopeBusy} onClick={()=>apply(false)}>{classificationOnly?'保存分类':'应用材料范围'}</Button>
+          </div>
+        </div>}
       </aside>
       <nav className="material-preview-tabs material-detail panel" aria-label="材料预览方式">
         <div className="material-preview-title panel-head"><div><strong>{material?.name||'请选择材料'}</strong>{material&&<small>{numberFor(material.id)} · {materialStatus(material).label}</small>}</div>{material&&<div className="top-actions"><Button onClick={()=>{setFocusOriginal(value=>!value);}}>{focusOriginal?'显示目录':'专注预览'}</Button></div>}</div>
@@ -212,14 +272,20 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
         {material&&<div className="material-detail-foot"><div className="actions"><Button icon="edit" onClick={()=>{setFocusOriginal(false);setMobilePane('parsed');setEditing(true);}}>人工修正</Button>{onReparse&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}</div></div>}
       </section>
       <section className={showChat?'material-parsed material-parsed-chat':'material-parsed'}><div className="parsed-tabs"><header className="pane-heading"><div><h2>解析文本</h2><p>{material?materialStatus(material).label:'请选择材料'}</p></div></header>
-        {(material?.error||material?.requiresManualInput||material?.unparsedRegions?.length>0)&&<div className="material-pending-regions"><p>{reviewDisplayMessage(material.error)||'部分区域需要人工补录。'}</p>{material.unparsedRegions?.length>0&&<div className="material-gap-links">{material.unparsedRegions.map((region,index)=><button type="button" className="link" key={region.id} onClick={()=>pickUnparsed(region)}>第 {region.locator?.page||1} 页 · 区域 {index+1} <Icon name="right" size={13}/></button>)}</div>}</div>}
+        {currentIssue?.summary&&<div key={selected} className="material-pending-regions">
+          <b>{attemptErrors[selected]?'本次未能解析':materialStatus(material).tone==='warn'?'待补录原因':'解析说明'}</b>
+          {currentIssue.notes.map(note=><p key={note}>{note}</p>)}
+          {currentIssue.locations.map(location=><div className="material-gap" key={location.regionId||location.label}>
+            {location.page?<button type="button" className="link" onClick={()=>pickUnparsed(location)}>{location.label}<Icon name="right" size={13}/></button>:location.label}
+            <span>{location.reason}</span>
+          </div>)}
+        </div>}
         {material&&<PreviewControls page={page} count={pageCount} onPage={goPage} zoom={zoom} setZoom={setZoom}/>}
         <div className="parsed-body"><p className="locator-status" role="status">{message}</p>{showChat?<ChatParsedPreview key={`${material.id}:${material.file?.hash||material.fileId||material.asset||''}:${page}`} material={material} page={page} rows={chatRows} regions={regions} selection={selection} fileState={sourceFileState} onPick={pickParsedTarget}/>:!editing&&draft?<ParsedBlocks value={draft} regions={regions} selection={selection} onPick={pickParsedTarget}/>:<textarea ref={textarea} className="parsed-text" aria-label="解析文本" value={draft} disabled={!material} placeholder="尚无解析文本，可手动补录已核实的原文。" onClick={pickParsed} onMouseUp={event=>{if(event.currentTarget.selectionStart!==event.currentTarget.selectionEnd)pickParsed(event);}} onKeyUp={event=>{if(event.key.startsWith('Arrow')||['Home','End','PageUp','PageDown'].includes(event.key))pickParsed(event);}} onChange={event=>{setDraft(event.target.value);setSelection(null);setMessage(locatorHint);}}/>}</div>
-        <footer className="parsed-footer">{material&&draft&&<Button icon="edit" onClick={()=>setEditing(value=>!value)}>{editing?'返回对照':'人工修正'}</Button>}{onReparse&&material&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}<span>{dirty?'有未保存的修改':material?.regions?.some(region=>region.id===`manual-${page}`)?'已人工修正':'解析文本可单独保存'}</span><Button primary disabled={!dirty||!draft.trim()||busy||scopeBusy} onClick={save}>保存解析修正</Button></footer>
+        <footer className="parsed-footer">{material&&draft&&<Button icon="edit" onClick={()=>setEditing(value=>!value)}>{editing?'返回对照':'人工修正'}</Button>}{onReparse&&material&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}<span>{dirty?'有未保存的修改':material?.regions?.some(region=>region.id===`manual-${page}`)?'已人工修正':'解析文本可单独保存'}</span>{(editing||dirty)&&<Button primary disabled={!dirty||!draft.trim()||busy||scopeBusy} onClick={save}>保存解析修正</Button>}</footer>
       </div></section>
     </div>
     {error&&<p className="material-error error" role="alert">{error}</p>}
-    <footer className="materials-workbench-footer flow-footer"><div><b>{scopeDirty?`${changedCount} 份材料有待提交调整`:'材料范围已保存'}</b><small>{dirty?'请先保存或撤销解析修正。':`${draftMaterials.filter(row=>!rangeFor(row).excluded).length} 份纳入范围`}{counts.warn?` · ${counts.warn} 份待补录`:''}</small></div><div className="top-actions">{backLabel&&<Button icon="back" disabled={busy||scopeBusy||scopeDirty||dirty} onClick={onBack}>{backLabel}</Button>}<Button primary icon="right" disabled={busy||scopeBusy||dirty||scopeDirty||draftMaterials.some(row=>!rangeFor(row).excluded&&['idle','error'].includes(materialStatus(row).tone))} onClick={()=>apply(true)}>{record.documents.length?'进入方案与主张':'返回案件工作台'}</Button></div></footer>
     {bulkOpen&&<Modal open title="批量分类当前材料" onClose={()=>setBulkOpen(false)}><div className="body"><p>当前筛选 {available.length} 份材料</p><label className="field">修改为<select value={category} onChange={event=>setCategory(event.target.value)}>{categories.filter(label=>!['催款记录','交易记录'].includes(label)).map(label=><option key={label}>{label}</option>)}</select></label></div><footer><Button onClick={()=>setBulkOpen(false)}>取消</Button><Button primary onClick={classify}>应用分类</Button></footer></Modal>}
     <BatchIntakeDialog open={intake} record={record} onSubmit={importBatch} onClose={()=>setIntake(false)}/>
   </div>;

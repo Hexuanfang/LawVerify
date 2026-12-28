@@ -13,17 +13,19 @@ import { ClaimRecheckDialog } from './features/ClaimRecheckDialog.jsx';
 import { HarnessRunContent, SavedVerificationPage, VerificationRunPage } from './features/HarnessRun.jsx';
 import { WorkflowShell, WorkflowEmpty } from './components/WorkflowShell.jsx';
 import { caseDocuments, documentWorkAction } from './lib/case-documents.js';
+import {savedApprovalProgress} from './lib/claim-approval.js';
 import { firstAffectedReview, pendingEditReview } from './lib/claim-adjustment.js';
 import { registerFile, downloadFile, parseImportedMaterial, loadFile, sha256, isVisualOcr, removeLocalCaseFiles } from './lib/files.js';
 import { parseMaterialQueue } from './lib/material-parse-queue.js';
+import { materialIssues, materialMessage } from './lib/material-issues.js';
 import { cloudAccessDenied, defaultServicePermissions, migrateServicePermissions, sessionAllowsOnline } from './lib/service-permissions.js';
 import { reviseWord, exportReviewedWord } from './lib/word.js';
 import {saleReportLines} from './lib/sale-balance.js';
 import {caseReportLines} from './lib/case-findings.js';
 import { canPass, changeMaterial, closed, confirmMaterialChange, markReferences, needsSupply, priorityItem, registerSupplement, updateItem } from './lib/review.js';
-import { canResumeReview, claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
+import { canResumeReview, claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsConnectionRecovery, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
 import { finishHarnessProgress, mergeHarnessProgress } from './lib/harness-run.js';
-import { accountRequest, claimDecompositionPage, currentReview, deleteWorkspaceCase, editClaim, fromSnapshot, loadCases, nativeAvailable, preparationStatus, runPreparation, runReview, saveWord, toSnapshot, workspace } from './lib/native.js';
+import { accountRequest, checkReviewRecovery, claimDecompositionPage, currentReview, deleteWorkspaceCase, editClaim, fromSnapshot, loadCases, nativeAvailable, preparationStatus, runPreparation, runReview, saveWord, toSnapshot, workspace } from './lib/native.js';
 import { applyMaterialDraft, needsMaterialParsing, materialBlocksPlan, invalidateExcludedEvidence } from './lib/material-scope.js';
 import { pendingReportSupplements, pendingSupplementTasks, recordSupplementDecision, recordSupplementRun, registerSupplementTask, supplementReportLines, supplementTaskState, taskLocation, trackSupplementMaterialChanges } from './lib/supplement-tasks.js';
 import { claimDirectory, nextContinuousReview, rowClaimId } from './lib/claim-directory.js';
@@ -64,8 +66,11 @@ const resumePreparationStage=record=>{
   return !next?1:next.reviewContext?.confirmed?3:2;
 };
 const preparedFiles=record=>[...record.documents.map(row=>({id:row.id,name:row.name||row.title,role:'document',state:'ready'})),
-  ...record.materials.map(row=>({id:row.id,name:row.name||row.title,role:'material',state:unparsedIntake(row)?'queued':row.status==='error'||row.requiresManualInput||row.unparsedRegions?.length?'warning':'ready',
-    detail:row.error||`${row.regions?.length||0} 个解析分段`}))];
+  ...record.materials.map(row=>{
+    const {summary}=materialIssues(row);
+    return {id:row.id,name:row.name||row.title,role:'material',state:unparsedIntake(row)?'queued':summary?'warning':'ready',
+      detail:summary||`${row.regions?.length||0} 个解析分段`};
+  })];
 const unparsedIntake=needsMaterialParsing;
 function projectMaterialPage(row,page,text){
   const prior=row.regions||[];
@@ -77,6 +82,7 @@ function projectMaterialPage(row,page,text){
 export function App(){
   const [cases,setCases]=useState(readCases);
   const [caseId,setCaseId]=useState(()=>read(localStorage,keys.active,import.meta.env.DEV?demo.id:''));
+  const libraryPosition=useRef(null);
   const [profile,setProfile]=useState(()=>read(localStorage,keys.profile,{name:'沈律师',organization:''}));
   const [session,setSession]=useState(()=>read(sessionStorage,keys.session,sessionStorage.getItem(keys.session)?{mode:'offline'}:null));
   const [pointsWarning,setPointsWarning]=useState(null);
@@ -106,6 +112,8 @@ export function App(){
   const autoReview=useRef(null);
   const reviewFlow=useRef({mode:'doc',filter:'pending',sort:'risk'});
   const approvedDocumentRun=useRef(null);
+  const [reportOpen,setReportOpen]=useState(false),[reportBusy,setReportBusy]=useState(false);
+  useEffect(()=>{if(view!=='review')setReportOpen(false);},[view]);
   const caseFlow=useRef(null);
   const returnToPreparation=useRef(false);
   const materialsReturnView=useRef('review');
@@ -199,7 +207,9 @@ export function App(){
         fromApproval:true,message:'已保存部分回执，可重试未完成项。'};
     }
     if(!task)return null;
-    return {state:task.state==='failed'?'failed':task.state==='partial'?'partial':'cancelled',documentId:document.id,
+    const recovery=task.recovery?.revision===revisions.current.get(target.id)&&
+      task.recovery.runId===target.harnessReceipts?.[document.id]?.historyRunId?task.recovery:null;
+    return {state:task.state==='failed'?'failed':task.state==='partial'?(recovery?'recovering':'partial'):'cancelled',recovery,documentId:document.id,
       documentTitle:document.name||document.title,fromApproval:true,bindingPreparation:task===binding,message:task.message,claimSelection:task.identity.claimSelection,savedProgress:task.progress,localOnly:task.identity.allowOnline===false};
   }
   function saveCase(next){
@@ -262,11 +272,13 @@ export function App(){
     setNotice({message:'已删除案件「'+target.title+'」。'+(cleanupFailed?'部分本地文件未能清理。':'')});
   }
   function selectItem(id,target=record,citation=null,claimId=null){
+    setReportOpen(false);
     const found=target.items.find(row=>row.id===id);
     setSelection({itemId:found?.id||'',documentId:found?.docId||target.documents[0]?.id||'',citation,claimId});
     setSupply('');setEditing(false);setError('');setRoundEnd(false);
   }
   function selectDocument(id){
+    setReportOpen(false);
     const items=record.items.filter(row=>row.docId===id);
     const row=claimDirectory(record,id,'doc','pending','',native,{sort:'risk'}).navigation.find(row=>!row.stale&&!row.referenceOnly);
     const first=row?.item||priorityItem(items)||items.find(row=>!claimReviewFragmentReady(record,row))||items[0];
@@ -321,7 +333,7 @@ export function App(){
     prepareCase(target,{show:true,resumeStage:stage,documentId:next.document.id});
   }
 
-  async function prepareCase(target,{show=false,files=preparedFiles(target),retryDocumentId=null,resumeStage=resumePreparationStage(target),approvalBinding=false,permissionDocumentId=null,documentId=null,localOnly=false}={}){
+  async function prepareCase(target,{show=false,files=preparedFiles(target),retryDocumentId=null,resumeStage=resumePreparationStage(target),approvalBinding=false,permissionDocumentId=null,documentId=null,localOnly=false,viewSaved=false}={}){
     if(!native||target.demo||prepActive.current)return;
     const online=!localOnly&&canUseCloud();
     const base={key:preparationKey(target,canUseCloud()),caseId:target.id,state:'running',files,results:[],fileProgress:null,cancellable:true,retryDocumentId,resumeStage,approvalBinding,documentId};
@@ -372,7 +384,7 @@ export function App(){
       const statuses=[];
       for(const doc of documents){
         if(!prepActive.current)throw new Error('核验已暂停。');
-        statuses.push(await preparationStatus(target.id,revision,doc,reviewStage(target,doc),online));
+        statuses.push(await preparationStatus(target.id,revision,doc,reviewStage(target,doc),online,null,viewSaved));
       }
       if(!prepActive.current)throw new Error('准备已取消。');
       const missing=statuses.some(row=>!row.ready);
@@ -390,7 +402,15 @@ export function App(){
           const savedTask=taskFor(target.id,doc?.id,'preparation');
           const resumeJob=reusableJob(savedTask,revision,doc,online);
           result=await runPreparation(target.id,revision,doc,reviewStage(target,doc),{allowOnline:online,maxPoints:online?target.maxPoints:undefined,retryDecomposition:resumeJob?.identity.retryDecomposition??doc?.id===retryDocumentId,active:()=>prepActive.current,resumeJob,
-            onJob:job=>{activeJob=job;putTask(job.identity,{jobId:job.jobId,state:'running',message:'',progress:null,approvalBinding});},
+            onWaiting:()=>{
+              const message='已保存完成的批次，正在等待云端服务恢复。';
+              setPreparation(value=>({...value,waitingForService:true}));
+              if(approvalBinding)setReviewRun(value=>({...value,message}));
+              if(activeJob)putTask(activeJob.identity,{message});
+            },
+            onJob:job=>{activeJob=job;setPreparation(value=>({...value,waitingForService:false}));
+              if(approvalBinding)setReviewRun(value=>({...value,message:''}));
+              putTask(job.identity,{jobId:job.jobId,state:'running',message:'',progress:null,approvalBinding});},
              update:value=>{progress=value;setPreparation(task=>({...task,progress:value}));if(activeJob){const phase=value.phase||value;putTask(activeJob.identity,{progress:{stage:phase.stage,done:phase.done,total:phase.total}});}}});
           if(activeJob){putTask(activeJob.identity,{state:'complete',message:'准备产物已保存。'});activeJob=null;}
           if(doc?.id===retryDocumentId){base.retryDocumentId=null;setPreparation(value=>({...value,retryDocumentId:null}));}
@@ -504,7 +524,7 @@ export function App(){
     setPrepareStage(requested);setView('preparation');
     if(prepActive.current||!native||record.demo)return;
     if(preparation?.key===prepKey&&preparation.state==='ready'&&result?.result.ready)return;
-    await prepareCase(record,{show:true,resumeStage:requested,documentId:document.id});
+    await prepareCase(record,{show:true,resumeStage:requested,documentId:document.id,viewSaved:Boolean(record.harnessReceipts?.[document.id]?.claimReview)});
   }
   function continueCaseFlow(documentId=null){
     const document=record.documents.find(row=>row.id===(typeof documentId==='string'?documentId:selection.documentId))||record.documents.find(isReviewTarget);
@@ -580,6 +600,7 @@ export function App(){
   }
   async function enter(identity,isCurrent=()=>true){
     if(!isCurrent())return;
+    libraryPosition.current=null;
     let nextProfile=identity.profile,balance=null,balanceNotice=null;
     if(identity.mode==='online'&&identity.token){
       if(Number.isSafeInteger(nextProfile?.pointsBalance))balance=nextProfile.pointsBalance;
@@ -617,7 +638,7 @@ export function App(){
     if(materialsReturnView.current==='review'&&record.materials.some(row=>row.id===materialLocation?.material))setReviewReturnSource(materialLocation);
     setView(materialsReturnView.current);
   }
-  function showReport(){if(record.documents.length&&!busy&&mayLeavePreparation()&&mayLeaveMaterials()){setSupply('');setEditing(false);setView('report');}}
+  function showReport(){if(record.documents.length&&!busy&&mayLeavePreparation()&&mayLeaveMaterials()){setSupply('');setEditing(false);if(view==='review')setReportOpen(true);else setView('report');}}
   function showRequests(){
     if(busy||!record.documents.length)return;
     if(view!=='review'){
@@ -665,6 +686,7 @@ export function App(){
     if(row){selectItem(row.item.id,next,null,rowClaimId(row));return;}
     const targets=caseDocuments(next,native).filter(row=>row.state!=='reference');
     setRoundEnd(true);
+    if(targets.length&&targets.every(row=>row.state==='complete'))setReportOpen(true);
   }
   function commit(next,message,{move=false,undoable=false,returnId=null}={}){
     setUndo(undoable?{record,selection}:null);const saving=writeCase(next);
@@ -678,7 +700,7 @@ export function App(){
   }
   function undoLast(){
     if(!undo||busy)return;
-    writeCase(undo.record);setSelection(undo.selection);setRoundEnd(false);setUndo(null);setNotice({message:'已撤销最近一次操作。'});
+    setReportOpen(false);writeCase(undo.record);setSelection(undo.selection);setRoundEnd(false);setUndo(null);setNotice({message:'已撤销最近一次操作。'});
   }
 
   async function storeIntakeBatch(target,batch,updateProgress=()=>{},updateFile=()=>{}){
@@ -721,6 +743,7 @@ export function App(){
   async function createCase(data,batch,updateProgress=()=>{}){
     const id=data.id||newCaseId(),initial={...data,id,demo:false,documents:[],materials:[],items:[],history:[]};
     await saveCase(initial);
+    libraryPosition.current=null;
     setCases(previous=>[initial,...previous]);setCaseId(id);setSelection({itemId:'',documentId:'',citation:null});setReviewRun(null);setPrepareStage(2);autoReview.current=null;caseFlow.current=null;setPreparation(null);
     if(!batch.length){setView('materials');return;}
     setBusy(true);
@@ -747,7 +770,49 @@ export function App(){
       return {message,failedIds:result.failedIds};
     }finally{setBusy(false);}
   }
-  async function startReview(id,forceFull=true,{itemId=null,continuous=false,claimSelection=null,fromApproval=false,incompleteOnly=false,auditOnly=false,localOnly=false}={}){
+  function stopRecovery(message){
+    const task=taskFor(record.id,reviewRun.documentId,'review');
+    if(task?.recovery?.runId===reviewRun.recovery?.runId)putTask(task.identity,{recovery:null,message});
+    setReviewRun(value=>({...value,state:'partial',recovery:null,message}));
+    setNotice({message});
+  }
+  useEffect(()=>{
+    if(view!=='harness'||reviewRun?.state!=='recovering'||busy||!saved)return;
+    if(!online){stopRecovery('登录状态已变化，请重新登录后继续核验。');return;}
+    const {documentId,recovery}=reviewRun;
+    const document=record.documents.find(row=>row.id===documentId);
+    if(!recovery||recovery.revision!==revisions.current.get(record.id)||
+      record.harnessReceipts?.[documentId]?.historyRunId!==recovery.runId||!canResumeReview(record,document)){
+      stopRecovery('当前文书或核验回执已变化，请核对后继续。');return;
+    }
+    let cancelled=false,timer,checking=false,delay=2000;
+    async function check(){
+      if(cancelled||checking)return;
+      checking=true;
+      try{
+        const status=await checkReviewRecovery(record.id,recovery.revision,documentId,recovery.runId);
+        if(cancelled)return;
+        if(status.state==='ready'){
+          setReviewRun(value=>({...value,state:'running',recovery:null,message:'已恢复连接，继续核验未完成项。'}));
+          void startReview(documentId,false,{fromApproval:true,incompleteOnly:true,recoveryAttempts:recovery.attempts+1});
+          return;
+        }
+        if(status.state!=='waiting'){
+          stopRecovery('已保留核验进度，请确认登录状态和请求账务后继续。');return;
+        }
+        delay=Math.min(30000,delay*2);
+        timer=setTimeout(check,delay);
+      }catch(error){
+        if(!cancelled)stopRecovery(error.message||'请确认当前任务后继续核验。');
+      }finally{checking=false;}
+    }
+    function reconnect(){clearTimeout(timer);void check();}
+    window.addEventListener('online',reconnect);
+    timer=setTimeout(check,delay);
+    return ()=>{cancelled=true;clearTimeout(timer);window.removeEventListener('online',reconnect);};
+  },[view,reviewRun?.state,reviewRun?.recovery,busy,saved,online,record]);
+
+  async function startReview(id,forceFull=true,{itemId=null,continuous=false,claimSelection=null,fromApproval=false,incompleteOnly=false,auditOnly=false,localOnly=false,recoveryAttempts=0}={}){
     if(!native||busy||!id)return;
     const document=record.documents.find(row=>row.id===id);
     if(!document||!isReviewTarget(document))return;
@@ -808,7 +873,7 @@ export function App(){
         return;
       }
       if(online&&!canUseCloud())throw new Error('登录已失效，请重新登录后继续核验。');
-      const receipt=await runReview(record.id,revision,document,stage,{resumeJob,resumeRunId:!resumeJob?savedResume?.identity.runId:null,onJob:job=>{activeJob=job;putTask(job.identity,{jobId:job.jobId,state:'running',message:'',progress:savedResume?.progress||null});},update:progress=>{setReviewRun(value=>({...value,progress:mergeHarnessProgress(value.progress,progress)}));if(activeJob){const phase=progress.phase||progress;const done=progress.fragments?.filter(row=>row.status).length||0;putTask(activeJob.identity,{progress:{stage:phase.stage,done:progress.total?done:phase.done,total:progress.total||phase.total}});}},
+      const receipt=await runReview(record.id,revision,document,stage,{resumeJob,resumeRunId:!resumeJob?savedResume?.identity.runId:null,onJob:job=>{activeJob=job;putTask(job.identity,{jobId:job.jobId,state:'running',message:'',recovery:null,progress:savedResume?.progress||null});},update:progress=>{setReviewRun(value=>({...value,progress:mergeHarnessProgress(value.progress,progress)}));if(activeJob){const phase=progress.phase||progress;const done=progress.fragments?.filter(row=>row.status).length||0;putTask(activeJob.identity,{progress:{stage:phase.stage,done:progress.total?done:phase.done,total:progress.total||phase.total}});}},
         active:()=>reviewActive.current,allowOnline:online,maxPoints:online?record.maxPoints:undefined,forceFull,claimSelection,retryIncomplete,auditOnly});
       if(!reviewActive.current)throw new Error('当前任务已取消。');
       if(!receipt.items?.length){
@@ -821,14 +886,16 @@ export function App(){
       next=recordSupplementRun(next,id,receipt,!record.harnessReceipts?.[id]?.historyRunId,ready.materialScope||[]);
       next.history=[{message:`智能深度核验 ${receipt.summary?.complete?'完成':'未完成'} · ${document.title} · ${receipt.items.length} 项`,
         time:new Date().toLocaleString('zh-CN',{hour12:false}),runId:receipt.history_run_id},...next.history];
-      await writeCase(next);
-      if(activeJob)putTask(activeJob.identity,{state:receipt.summary?.complete?'complete':'partial',message:reviewReceiptMessage(receipt,{resuming:!forceFull}),receiptRunId:receipt.history_run_id});
+      const savedRevision=await writeCase(next);
+      const recovery=online&&!auditOnly&&!claimSelection&&recoveryAttempts<2&&needsConnectionRecovery(receipt)
+        ?{runId:receipt.history_run_id,revision:savedRevision,attempts:recoveryAttempts}:null;
+      const message=recovery?'已保存核验进度，正在检查服务和账务状态。恢复后将继续核验未完成项。':reviewReceiptMessage(receipt,{resuming:!forceFull});
+      if(activeJob)putTask(activeJob.identity,{state:receipt.summary?.complete?'complete':'partial',message,recovery,receiptRunId:receipt.history_run_id});
       const affected=firstAffectedReview(next,id,receipt);
       const first=claimDirectory(next,id,'doc','pending','',native,{sort:'risk'}).navigation.find(row=>!row.stale);
       selectItem(affected?.itemId||next.items.find(row=>row.id===itemId&&row.docId===id)?.id||first?.item.id||next.items.find(row=>row.docId===id)?.id,next,null,affected?.claimId??(first?rowClaimId(first):null));
-      const message=reviewReceiptMessage(receipt,{resuming:!forceFull});
       if(!receipt.summary?.complete)caseFlow.current=null;
-      setReviewRun(value=>({...value,state:receipt.summary?.complete?'complete':'partial',message,
+      setReviewRun(value=>({...value,state:receipt.summary?.complete?'complete':recovery?'recovering':'partial',message,recovery,
         progress:finishHarnessProgress(value.progress,receipt)}));setNotice({message});
       if(receipt.summary?.complete){caseFlow.current=null;setView('review');}
     }catch(issue){
@@ -861,7 +928,7 @@ export function App(){
       return saved;
     }finally{setBusy(false);}
   }
-  async function requestClaimRecheck(document,targets=[],{editRevision=null,localOnly=false}={}){
+  async function requestClaimRecheck(document,targets=[],{editRevision=null,localOnly=false,intent='recheck'}={}){
     if(!document||busy||!native)return;
     const allowOnline=!localOnly&&online;
     if(document.reviewContext?.claimConfirmationPending){setNotice({message:'请先完成当前文书主张确认，再发起指定主张重核。'});return;}
@@ -895,7 +962,7 @@ export function App(){
       if(!scope?.required_fragment_ids?.length)throw new Error('当前没有可确认的重核范围。');
       putTask({caseId:record.id,documentId:document.id,revision:page.revision,hash:document.workingFile?.hash||document.workingFileId||document.file?.hash,kind:'review',stage:reviewStage(record,document),allowOnline},{jobId:null,state:'confirmation',progress:null,message:localOnly?'待确认本机重核范围':'待确认定向重核范围',targets,editRevision:revision});
       setRecheckPrompt({caseId:record.id,documentId:document.id,documentTitle:document.title||document.name,workspaceRevision:page.revision,
-        planBinding:page.planBinding,scope,targets,editRevision:revision,supplementTaskIds,localOnly});
+        planBinding:page.planBinding,scope,targets,editRevision:revision,supplementTaskIds,localOnly,intent:revision||supplementTaskIds.length?'recheck':intent});
     }catch(issue){setNotice({message:issue.message||String(issue)});}
     finally{setBusy(false);}
   }
@@ -944,7 +1011,7 @@ export function App(){
     if(!continueToScheme&&native&&!next.demo&&Object.values(changes).some(change=>change.evidenceScope!==undefined||change.evidenceExcludedPages!==undefined))setMaterialAutoAdvance(next.id);
     return {changed:next!==record,invalidates:result.invalidates};
   }
-  async function reparseMaterial(ids,updateProgress=()=>{},{advance=false}={}){
+  async function reparseMaterial(ids,updateProgress=()=>{},{advance=false,onUnavailable}={}){
     if(busy||prepActive.current)throw new Error('当前存在正在处理的材料或核验任务。');
     const materialIds=[...new Set(Array.isArray(ids)?ids:[ids])];
     let next=record;
@@ -956,21 +1023,27 @@ export function App(){
       let handled=0;
       await parseMaterialQueue(entries,{
         parse:async(entry,_,companion)=>{
-          if(isVisualOcr(entry.name)&&!canUseCloud())return null;
+          if(isVisualOcr(entry.name)&&!canUseCloud())return {unavailable:'PDF 和图片需要在线识别，请登录后重新解析。'};
           try{return await parseImportedMaterial(await loadFile(entry),entry,next.id,(entry.parseRevision||0)>0,
             page=>updateProgress(page,entry,handled,entries.length),canUseCloud(),companion);}
-          catch(issue){if(cloudAccessDenied(issue.message))throw issue;return null;}
+          catch(issue){return {unavailable:materialMessage(issue.message||issue)||'本地原文件不可用，请重新导入。'};}
         },
         commit:async(entry,parsed)=>{
           handled++;
-          if(!parsed){failures.push(entry.name);return;}
+          // 未发起解析时不覆盖原有解析结果，也不递增修订号。
+          if(parsed.unavailable){
+            onUnavailable?.(entry.id,parsed.unavailable);
+            failures.push(`${entry.name} · ${parsed.unavailable}`);
+            if(cloudAccessDenied(parsed.unavailable))throw new Error(failures.at(-1));
+            return;
+          }
           next=awaiting(trackSupplementMaterialChanges({...next,materials:next.materials.map(row=>row.id===entry.id?parsed:row)},[entry.id]));
           await writeCase(next);
-          if(cloudAccessDenied(parsed.error))throw new Error(parsed.error);
+          if(cloudAccessDenied(parsed.error))throw new Error(`${entry.name} · ${parsed.error}`);
+          if(parsed.status==='error'||materialBlocksPlan(parsed))failures.push(`${entry.name} · ${materialIssues(parsed).summary}`);
         }});
-      if(failures.length)throw new Error(`${failures.length} 份材料未完成解析，请重试或人工补录。`);
+      if(failures.length)throw new Error(failures.length===1?failures[0]:`${failures.length} 份材料未完成解析，请在证据目录查看各文件原因。`);
     }finally{setBusy(false);}
-    if(materialIds.some(id=>next.materials.some(row=>row.id===id&&materialBlocksPlan(row))))throw new Error('部分材料解析失败，请查看待解析材料并重试或人工补录。');
     if(advance&&!next.materials.some(materialBlocksPlan)){
       const selected=next.documents.find(doc=>doc.id===selection.documentId&&isReviewTarget(doc))||next.documents.find(isReviewTarget);
       if(selected&&pendingReviewDocuments(next).some(doc=>doc.id===selected.id)){
@@ -1013,7 +1086,7 @@ export function App(){
   function pass(reason){
     if(!canPass(item)||!claimReviewFragmentReady(record,item)||native&&needsRevisionReview(record,record.documents.find(row=>row.id===item.docId)))return;
     const next=updateItem(record,item.id,{...markReferences(item,item.refs.map(ref=>ref.id)),status:'pass',level:'充分支持',reason},'整句已通过。');
-    commit(recordSupplementDecision(next,item,null,'FRAGMENT_CONFIRMED',reason),'核验结论已保存，继续下一句。',{move:true,undoable:true});
+    commit(recordSupplementDecision(next,item,null,'FRAGMENT_CONFIRMED',reason),'核验结论已保存。',{move:true,undoable:true});
   }
   async function confirmClaim(claim,decision,reason){
     if(busy||!native||!item)return false;
@@ -1204,7 +1277,7 @@ export function App(){
   },[record.id,view,busy,taskResumeNonce]);
   if(loadingCases)return <p className="empty" role="status">正在恢复本地案卷…</p>;
   if(view==='auth')return <Auth onEnter={enter} initialError={error}/>;
-  const accountBackLabels={library:'返回案件库',case:'返回案件工作台',materials:'返回材料整理',preparation:'返回方案与主张',harness:'返回智能核验',review:'返回律师复核',report:'返回核验报告'};
+  const accountBackLabels={library:'返回案件库',case:'返回案件工作台',materials:'返回材料整理',preparation:'返回核验确认',harness:'返回智能核验',review:'返回律师复核',report:'返回核验报告'};
   const workSurface=child=><div className="app-workspace-host prototype-shell"><div className="app-workspace-content" inert={accountOpen||taskCenterOpen||undefined} aria-hidden={accountOpen||taskCenterOpen||undefined}>{child}</div>{accountOpen&&<div className="account-workspace-overlay"><AccountPage profile={profile} session={session} onSave={setProfile} backLabel={accountBackLabels[view]} onBack={closeAccountSettings} onLogout={async()=>{if(native&&session?.token)await accountRequest('logout',{},session.token).catch(()=>{});sessionStorage.removeItem(keys.session);setSession(null);setPointsWarning(null);closeAccountSettings();setView('auth');}}/></div>}{taskCenterOpen&&<TaskCenter tasks={tasks} cases={cases} busy={busy} onClose={()=>setTaskCenterOpen(false)} onResume={resumeTask}/>} {recheckPrompt&&<ClaimRecheckDialog key={recheckPrompt.planBinding.planDigest} prompt={recheckPrompt} onClose={closeClaimRecheck} onConfirm={confirmClaimRecheck}/>}</div>;
   const displayItems=record.items.filter(item=>isReviewTarget(record.documents.find(doc=>doc.id===item.docId))).map(item=>{
     const reason=reviewDisplayMessage(item.reason);
@@ -1213,7 +1286,7 @@ export function App(){
   const displayType=reviewCaseCause(record);
   const displayRecord=displayType!==record.type||displayItems.length!==record.items.length||displayItems.some((item,index)=>item!==record.items[index])?{...record,type:displayType,items:displayItems}:record;
   const activeTaskCount=Object.values(tasks).filter(task=>task.state!=='complete'&&cases.some(row=>row.id===task.identity.caseId)).length;
-  if(view==='library')return workSurface(<CaseLibrary cases={cases} active={displayRecord} onOpen={openCase} onCreate={createCase} onDelete={deleteCase} busy={busy} onAccount={openAccountSettings} onTasks={()=>setTaskCenterOpen(true)} taskCount={activeTaskCount} notice={notice} caseLoadError={caseLoadError} pointsWarning={pointsWarning} onDismissPointsWarning={()=>setPointsWarning(null)}/>);
+  if(view==='library')return workSurface(<CaseLibrary position={libraryPosition} cases={cases} active={displayRecord} onOpen={openCase} onCreate={createCase} onDelete={deleteCase} busy={busy} onAccount={openAccountSettings} onTasks={()=>setTaskCenterOpen(true)} taskCount={activeTaskCount} notice={notice} caseLoadError={caseLoadError} pointsWarning={pointsWarning} onDismissPointsWarning={()=>setPointsWarning(null)}/>);
   const workflowDocument=displayRecord.documents.find(doc=>doc.id===selection.documentId)||displayRecord.documents[0];
   const preparedCurrent=preparation?.caseId===record.id&&preparation?.key===prepKey&&preparation.state==='ready';
   const contexts=preparedCurrent?preparation.results?.filter(row=>row.result.document?.upstream)||[]:[];
@@ -1227,17 +1300,16 @@ export function App(){
   const claimsConfigured=configured&&selectedContext?.claimConfirmationPending!==true;
   const hasResults=Boolean(currentRow?.items.length&&!currentRow.stale);
   const currentRechecked=currentRow?.state==='complete';
-  const allRechecked=targets.length>0&&targets.every(row=>row.state==='complete');
+
   const flowStage=!hasDocuments||view==='materials'||view==='case'?1:view==='preparation'?(preparedCurrent||!preparation?prepareStage:preparation.resumeStage||prepareStage):view==='harness'?4:view==='report'?6:5;
   const requestCount=taskOverview(displayRecord).count;
-  const caseStatus=allRechecked?{label:'复核完成',tone:'ok'}:reviewRun?.state==='running'?{label:'核验中',tone:'active'}:targets.some(row=>row.state==='machine')?{label:'待办理',tone:'warn'}:targets.some(row=>row.state==='review')?{label:'待复核',tone:'active'}:{label:hasDocuments?'专项对照':'待入卷',tone:'warn'};
-  const currentDocumentRow=docRows.find(row=>row.document.id===workflowDocument?.id);
-  const reviewProgress=currentDocumentRow&&!currentDocumentRow.stale?
-    currentDocumentRow.claims>0?{done:currentDocumentRow.confirmed,total:currentDocumentRow.claims}:currentDocumentRow.counts.total>0?currentDocumentRow.counts:null:null;
-  const readyClaims={...workflowDocument?.reviewContext?.claimApproval,...workflowDocument?.reviewContext?.originalApproval};
-  const approvalSummary=workflowDocument?.reviewContext?.claimConfirmationPending!==true?workflowDocument?.reviewContext?.claimApprovalSummary:null;
-  const schemeProgress=approvalSummary?.eligible>0?{done:approvalSummary.approved,total:approvalSummary.eligible}:Object.keys(readyClaims).length?{done:Object.values(readyClaims).filter(row=>['approved','confirmed'].includes(row.decision)).length,total:Object.keys(readyClaims).length}:null;
-  const workflow={record:displayRecord,document:workflowDocument,reviewProgress,schemeProgress,taskCount:activeTaskCount,stage:flowStage,schemeTarget:flowStage===2||flowStage===3?flowStage:settingsCurrent(workflowDocument,preparation?.results)?3:2,overview:view==='case',states:[record.documents.length||record.materials.length?(!record.materials.some(materialBlocksPlan)?'done':'warning'):'pending',configured?'done':prepared?'warning':'pending',claimsConfigured?'done':contexts.length?'warning':'pending',hasResults?(currentRow?.partial?'warning':'done'):reviewRun?.state==='running'?'warning':'pending',currentRechecked?'done':hasResults?'warning':'pending',allRechecked?'done':'pending'],mode:workflowMode,onStage:goWorkflowStage,onLibrary:showLibrary,onCase:()=>goWorkflowStage(1),onMaterials:showMaterials,onReview:()=>goWorkflowStage(5),onReport:showReport,onDocumentPick:pickWorkflowDocument,onRequests:showRequests,requestCount,caseStatus,onAccount:openAccountSettings,onTasks:()=>setTaskCenterOpen(true),onRetrySave:failedSaveId===record.id?()=>saveCase(record).catch(()=>{}):null,accountOpen,online,canUseCloud,busy,saved};
+
+  const reviewProgress=currentRow&&!currentRow.stale?
+    currentRow.claims>0?{done:currentRow.confirmed,total:currentRow.claims}:currentRow.counts.total>0?currentRow.counts:null:null;
+  const schemeProgress=savedApprovalProgress(workflowDocument?.reviewContext);
+  const runState=workflowDocument&&(reviewRun?.documentId===workflowDocument.id
+    ?reviewRun.state:savedVerificationRun(record,workflowDocument)?.state);
+  const workflow={record:displayRecord,document:workflowDocument,reviewProgress,schemeProgress,runState,taskCount:activeTaskCount,stage:flowStage,schemeTarget:flowStage===2||flowStage===3?flowStage:settingsCurrent(workflowDocument,preparation?.results)?3:2,overview:view==='case',states:[record.documents.length||record.materials.length?(!record.materials.some(materialBlocksPlan)?'done':'warning'):'pending',configured?'done':prepared?'warning':'pending',claimsConfigured?'done':contexts.length?'warning':'pending',hasResults?(currentRow?.partial?'warning':'done'):reviewRun?.state==='running'?'warning':'pending',currentRechecked?'done':hasResults?'warning':'pending'],mode:workflowMode,onStage:goWorkflowStage,onLibrary:showLibrary,onCase:()=>goWorkflowStage(1),onMaterials:showMaterials,onReview:()=>goWorkflowStage(5),onReport:showReport,onDocumentPick:pickWorkflowDocument,onRequests:showRequests,requestCount,onAccount:openAccountSettings,onTasks:()=>setTaskCenterOpen(true),onRetrySave:failedSaveId===record.id?()=>saveCase(record).catch(()=>{}):null,accountOpen,online,canUseCloud,busy,saved};
   const wrap=child=>workSurface(<WorkflowShell {...workflow}>{child}</WorkflowShell>);
   if(view==='case')return wrap(<CaseOverview budgetRevision={native&&online&&!record.demo&&saved&&record.maxPoints!==undefined?revisions.current.get(record.id):null} key={record.id} record={displayRecord} native={native} busy={busy} notice={notice} preparation={preparation?.key===prepKey?preparation:null} onPrepareMaterials={()=>prepareCase(record,{localOnly:true})} run={reviewRun} restoredRun={document=>savedVerificationRun(record,document)} requestCount={requestCount} preferredDocumentId={workflowDocument?.id} onDocument={resumeDocument} onMaterials={showMaterials} onReport={showReport} onRequests={showRequests} onImport={importBatch}/>);
   const materialScope=(preparation?.caseId===record.id?preparation.results?.[0]?.result?.materialScope:null)||materialScopeCache.current.get(record.id)||[];
@@ -1248,9 +1320,10 @@ export function App(){
       return wrap(<SavedVerificationPage record={displayRecord} row={current} action={action} onContinue={()=>resumeDocument(current.document.id)} onDocument={resumeDocument} onGo={(id,citation,claimId)=>{selectItem(id,record,citation,claimId);setView('review');}}/>);
     }
     if(view==='preparation'&&(!native||record.demo||!record.documents.length)&&!preparation)return wrap(<WorkflowEmpty title="尚无当前文书的准备回执" description="请导入待核文书，并在桌面工作台完成入卷准备后确认核验信息。" action="返回案件工作台" onAction={()=>goWorkflowStage(1)}/>);
-    return wrap(<VerificationRunPage record={record} verifying={Boolean(verifying)}>
+    return wrap(<VerificationRunPage record={record} document={workflowDocument} verifying={Boolean(verifying)}
+      preparingClaims={prepareStage===3&&['running','pausing'].includes(preparation?.state)}>
       {verifying?<HarnessRunContent key={reviewRun.documentId} record={record} task={reviewRun.bindingPreparation?{...reviewRun,preparationProgress:preparation?.progress,preparationState:preparation?.state}:reviewRun} onGo={(id,citation,claimId)=>{if(!busy){selectItem(id,record,citation,claimId);setView('review');}}} onDocument={resumeDocument}
-        onCancel={()=>{caseFlow.current=null;if(reviewRun.bindingPreparation)prepActive.current=false;else reviewActive.current=false;setReviewRun(value=>({...value,state:'cancelling'}));}}
+        onCancel={()=>{if(reviewRun.state==='recovering')return stopRecovery('已暂停自动恢复，核验进度已保存。');caseFlow.current=null;if(reviewRun.bindingPreparation)prepActive.current=false;else reviewActive.current=false;setReviewRun(value=>({...value,state:'cancelling'}));}}
         onResume={()=>{
           const document=record.documents.find(doc=>doc.id===reviewRun.documentId);
           if(reviewRun.bindingPreparation){
@@ -1277,6 +1350,19 @@ export function App(){
     </VerificationRunPage>);
   }
   if(view==='materials')return wrap(<MaterialsPage key={record.id} record={record} initial={materialLocation} scope={materialScope} onApplyScope={applyMaterialChanges} scopeBusy={busy} onDraftChange={dirty=>{materialDraftDirty.current=dirty;}} onBack={returnFromMaterials} backLabel={materialsReturnView.current==='review'&&materialLocation?.material?'返回当前主张':null} onSave={saveMaterial} onReparse={native?reparseMaterial:null} autoParse={materialAutoAdvance===record.id} onAutoParseConsumed={()=>setMaterialAutoAdvance(null)} onImportBatch={importBatch}/>);
-  if(view==='report')return workSurface(<ReportPage revision={revisions.current.get(record.id)} onTask={continueSupplementTask} workflow={workflow} record={displayRecord} selection={selection} onFieldReview={native?confirmMissingField:null} onDocument={resumeDocument} onGo={(id,citation,claimId)=>{selectItem(id,record,citation,claimId);setView('review');}} onExport={exportWord} onGate={target=>{if(target.itemId){selectItem(target.itemId,record,null,target.claimId);setView('review');}else if(target.stage===4){resumeDocument(target.documentId);}else{selectDocument(target.documentId);if(target.stage===3)showPreparation(3);else setView('review');}}}/>);
-  return workSurface(<ReviewWorkspace key={record.id} workflow={workflow} record={displayRecord} selection={selection} initialSource={reviewReturnSource} onSourceRestored={()=>setReviewReturnSource(null)} onCitation={citation=>setSelection(value=>({...value,citation}))} onClaimPick={claimId=>setSelection(value=>({...value,claimId}))} onDocumentPick={selectDocument} onPick={(id,citation,claimId)=>selectItem(id,record,citation,claimId)} onLibrary={showLibrary} onCase={()=>{setSupply('');setEditing(false);setView('case');}} onMaterials={showMaterials} onReport={showReport} onStartReview={native&&!record.demo?startReview:null} onClaimRecheck={native&&!record.demo?requestClaimRecheck:null} preparationReady={preparationReady} onPreparation={native&&!record.demo?showPreparation:null} notice={notice} onDismissNotice={()=>setNotice(null)} onUndo={undoLast} supply={supply} setSupply={setSupply} editing={editing} setEditing={setEditing} busy={busy} error={error} callbacks={callbacks} roundEnd={roundEnd} reviewReset={reviewReset} roundAction={currentDocumentRow?.state==='review'?'继续其他待复核事项':targets.some(row=>row.document.id!==workflowDocument?.id&&row.state!=='complete')?'继续下一份文书':'查看核验报告'} onRecommended={recommended} onTaskOpen={openSupplementTask} onFlowChange={value=>{reviewFlow.current=value;}} requestsOpen={requestsOpen} onRequestsShown={()=>setRequestsOpen(false)}/>);
+  const report=<ReportPage embedded={view==='review'} onBusyChange={setReportBusy}
+    revision={revisions.current.get(record.id)} workflow={workflow} record={displayRecord} selection={selection}
+    onFieldReview={native?confirmMissingField:null} onDocument={resumeDocument} onExport={exportWord}
+    onTask={task=>{setReportOpen(false);continueSupplementTask(task);}}
+    onGo={(id,citation,claimId)=>{selectItem(id,record,citation,claimId);setView('review');}}
+    onGate={target=>{
+      setReportOpen(false);
+      if(target.itemId){selectItem(target.itemId,record,null,target.claimId);setView('review');return;}
+      if(target.stage===4){resumeDocument(target.documentId);return;}
+      selectDocument(target.documentId);
+      if(target.stage===3)showPreparation(3,target.documentId);
+      else setView('review');
+    }}/>;
+  if(view==='report')return workSurface(report);
+  return workSurface(<ReviewWorkspace key={record.id} workflow={workflow} report={reportOpen?report:null} reportBusy={reportBusy} onCloseReport={()=>setReportOpen(false)} record={displayRecord} selection={selection} initialSource={reviewReturnSource} onSourceRestored={()=>setReviewReturnSource(null)} onCitation={citation=>setSelection(value=>({...value,citation}))} onClaimPick={claimId=>setSelection(value=>({...value,claimId}))} onDocumentPick={selectDocument} onPick={(id,citation,claimId)=>selectItem(id,record,citation,claimId)} onLibrary={showLibrary} onCase={()=>{setSupply('');setEditing(false);setView('case');}} onMaterials={showMaterials} onReport={showReport} onStartReview={native&&!record.demo?startReview:null} onClaimRecheck={native&&!record.demo?requestClaimRecheck:null} preparationReady={preparationReady} onPreparation={native&&!record.demo?showPreparation:null} notice={notice} onDismissNotice={()=>setNotice(null)} onUndo={undoLast} supply={supply} setSupply={setSupply} editing={editing} setEditing={setEditing} busy={busy} error={error} callbacks={callbacks} roundEnd={roundEnd} reviewReset={reviewReset} roundAction={currentRow?.state==='review'?'继续其他待复核事项':targets.some(row=>row.document.id!==workflowDocument?.id&&row.state!=='complete')?'继续下一份文书':'查看核验报告'} onRecommended={recommended} onTaskOpen={openSupplementTask} onFlowChange={value=>{reviewFlow.current=value;}} requestsOpen={requestsOpen} onRequestsShown={()=>setRequestsOpen(false)}/>);
 }

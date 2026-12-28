@@ -24,6 +24,44 @@ export function legalTargets(rows,upstream){
   });
 }
 
+// 仅供界面预填。多条引用不猜选，版本、时效、条文内容和审批状态仍由核验流程处理。
+const numeral='[一二三四五六七八九十百千万〇零0-9０-９]+';
+const article='第\\s*'+numeral+'\\s*条';
+const namedLaw=/(?:《([^《》\n]{1,80}(?:法典|法|条例|规定|解释|规则|办法|细则))》|(?:^|依据|根据|适用|依照|按照|参照|[，。；\s])((?:中华人民共和国)?民法典))/u;
+const provision=article+'(?:之'+numeral+')?(?:\\s*第[（(]?'+numeral+'[）)]?\\s*[款项目])*';
+const citationPattern=new RegExp(namedLaw.source+'\\s*('+provision+')','u');
+const allArticles=new RegExp(article,'gu');
+const additionalArticle=new RegExp('条\\s*[、，,和及至]\\s*'+numeral+'条','u');
+
+export function draftCitation(statement){
+  const text=statement||'';
+  const match=text.match(citationPattern);
+  if(!match)return {};
+  if((text.match(/《/gu)||[]).length>1||text.match(allArticles).length!==1||additionalArticle.test(text))return {};
+  const name=match[1]||match[2];
+  return {name:name==='民法典'?'中华人民共和国民法典':name,provision:match[3]};
+}
+
+export function newLegalElement(elements,checkId){
+  let number=1;
+  while(elements.some(item=>item.id==='element-'+number))number++;
+  return {id:'element-'+number,analysisCheckId:checkId,facts:[]};
+}
+
+export function legalDraft(target,draft){
+  const {row,id,kind}=target;
+  const saved=draft.specialties?.[id]?.form;
+  const linked=Object.entries(draft.specialties||{}).filter(([,item])=>
+    item.kind==='rule_applicability'&&item.approved&&item.checkId===row.candidate_id);
+  const issue=row.issue?.trim();
+  return {
+    issue:issue&&issue!==row.kind&&!['法律提及','诉请','文书内容'].includes(issue)?issue:'',
+    citation:kind==='rule_applicability'?draftCitation(row.statement):{},
+    elements:[newLegalElement([],row.candidate_id)],facts:[],sources:{},
+    ruleSpecialtyId:linked.length===1?linked[0][0]:'',...saved
+  };
+}
+
 export function factOptions(rows){
   return rows.filter(row=>canApproveClaim(row)&&!row.originalScope).flatMap(row=>factFields.flatMap(field=>{
     const values=[...new Set((row.factCandidates?.[field]||[]).filter(value=>value&&row.statement.includes(value)))];
@@ -201,6 +239,62 @@ function issueComparisons(items,issue){
   return results.every(value=>value.search_status===results[0]?.search_status&&value.status===results[0]?.status)
     ?results.slice(0,1):[];
 }
+const researchGaps={
+  NO_BOUND_CLAIMS:'没有可关联的已批准主张，本轮未检索。',
+  PARTIAL_SCOPE:'本轮仅覆盖部分争点。',
+  NO_SAFE_TOPICS:'未能归纳可公开检索的争点，本轮未发出查询。',
+  TIME_LIMIT:'已达到本轮检索时限，部分争点未检索。',
+  ANALYSIS_UNAVAILABLE:'未取得完整的分析结果。',
+  NO_GROUNDED_ELEMENTS:'没有可逐字核对的条文与要件分析。'
+};
+const searches={statutes:'相关法条',supporting:'支持方向',adverse:'反对方向'};
+const providers={pkulaw:'北大法宝',yuandian:'元典'};
+const relations={match:'可能符合',conflict:'存在冲突',missing:'缺少事实'};
+const support={supported:'证据支持',disputed:'证据有冲突',unverified:'事实待核'};
+
+export function automaticResults(receipt){
+  const report=receipt?.caseReview?.automatic_research;
+  if(!report)return [];
+  const checks=receipt.claimReview?.checks||[];
+  return (report.topics?.length?report.topics:[{}]).map((topic,index)=>{
+    const details=[],sourceLinks={};
+    const target=checks.find(row=>row.check_id===topic.check_ids?.[0]);
+    const gaps=[...(index===0?report.gaps||[]:[]),...topic.gaps||[]].map(key=>researchGaps[key]||'分析尚未完成。');
+    function source(label,row,excerpt){
+      const before=[label,providers[row.provider],row.url?'':row.source_id].filter(Boolean).join(' · ')+(row.url?' · ':'');
+      const after=excerpt?' · '+excerpt:'';
+      if(row.url)sourceLinks[details.length]={before,url:row.url,after};
+      details.push(before+(row.url||'')+after);
+    }
+    for(const [key,search] of Object.entries(topic.searches||{})){
+      const found=key==='statutes'?topic.laws?.length:topic.cases?.some(row=>row.directions.includes(key));
+      if(!search.complete)gaps.push(searches[key]+'检索未完成。');
+      else if(!found)details.push(searches[key]+'未找到可展示的候选。');
+    }
+    for(const [lawId,law] of (topic.laws||[]).entries()){
+      source(['候选法条 《'+law.name+'》'+law.article,law.validity,law.effective,law.version].filter(Boolean).join(' · '),law,
+        law.text.length>160?law.text.slice(0,160)+'…':law.text);
+      for(const item of (topic.elements||[]).filter(value=>value.law===lawId)){
+        const relation=item.relation==='match'&&item.evidence!=='supported'?'待核实':relations[item.relation];
+        details.push(['要件「'+item.quote+'」',item.fact&&'原文「'+item.fact+'」',support[item.evidence],relation,item.reason].filter(Boolean).join(' · '));
+      }
+    }
+    for(const [caseId,lead] of (topic.cases||[]).entries()){
+      const direction=lead.directions.length>1?'双向检索':searches[lead.directions[0]];
+      const comparison=topic.comparisons?.find(item=>item.case===caseId);
+      source([direction+'候选',lead.case_number,lead.court].filter(Boolean).join(' · '),lead,comparison?.quote||lead.excerpt?.slice(0,120));
+      if(comparison)details.push('类案对比 · '+comparison.reason);
+    }
+    if(topic.laws?.length)details.push('候选法条的版本和适用时间仍需复核。');
+    if(topic.cases?.length)details.push('支持和反对仅表示检索方向，裁判立场需结合原文复核。');
+    const status=topic.elements?.length||topic.comparisons?.length?'争点初析 · 待复核':
+      topic.laws?.length||topic.cases?.length?'检索候选 · 待复核':gaps.length?'未完成':'未找到候选';
+    return {id:'automatic-research-'+index,kind:'automatic_research',label:topic.topic||'自动法律检索',
+      checkId:target?.check_id,checkIds:topic.check_ids||[],target,details,sourceLinks,gaps,
+      status};
+  });
+}
+
 export function legalResults(receipt,items=[]){
   return (receipt?.specialtyConfiguration||[]).filter(row=>legalLabels[row.kind]&&row.state!=='NOT_REQUESTED').map(row=>{
     const target=receipt.claimReview?.checks?.find(check=>check.check_id===row.checkId)||

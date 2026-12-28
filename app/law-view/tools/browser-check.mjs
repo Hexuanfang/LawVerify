@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir,writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve,join } from 'node:path';
-import { preview } from 'vite';
+import { createServer } from 'vite';
 
 const project=resolve(process.argv[2]||'.'), require=createRequire(resolve(process.argv[3]||join(project,'package.json')));
 const {chromium}=require('playwright-core');
@@ -10,8 +10,9 @@ const output=resolve(process.argv[4]||join(project,'../../.work/law-view-verific
 const executable=process.env.BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const errors=[],requests=[],results=[];let browser;
 const note=(name,result)=>{results.push({name,result});console.log(name,JSON.stringify(result));};
-// 使用 Vite 的生产预览服务器提供原始文件、Worker 和字体资源。
-const server=await preview({root:project,configFile:join(project,'vite.config.mjs'),preview:{host:'127.0.0.1',port:0,strictPort:true},logLevel:'silent'});
+// 演示案卷和示例材料只在开发模式加载。生产包走 specialty-check 的桌面桥接验收。
+const server=await createServer({root:project,configFile:join(project,'vite.config.mjs'),server:{host:'127.0.0.1',port:0,strictPort:true},logLevel:'silent'});
+await server.listen();
 const url=`http://127.0.0.1:${server.httpServer.address().port}/`;
 async function session(width=1440,height=900,pausedTask=false){
   const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
@@ -42,8 +43,19 @@ async function flow(page,width){
   await page.getByRole('button',{name:'整理材料',exact:true}).click();
   const checkbox=page.getByRole('checkbox',{name:/^纳入 /}).first();
   assert(await checkbox.isChecked());
+  if(width>=1024){
+    const files=page.locator('.material-directory .material-file');
+    await files.first().focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await files.nth(1).getAttribute('aria-current'),'true');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await files.first().getAttribute('aria-current'),'true');
+    assert(await checkbox.isChecked());
+  }
   await checkbox.uncheck();
   assert(await page.getByText(/材料有待提交调整/).isVisible());
+  assert(await page.getByRole('button',{name:'应用材料范围并继续',exact:true}).isEnabled());
+  assert.equal(await page.getByRole('button',{name:'确认核验方案',exact:true}).count(),0);
   await page.getByRole('button',{name:'取消修改',exact:true}).click();
   assert(await checkbox.isChecked());
   const category=page.getByRole('combobox',{name:/^分类 /}).first(),previous=await category.inputValue();
@@ -59,27 +71,63 @@ async function flow(page,width){
   await page.locator('.word-host .superdoc-page').first().waitFor();
   await screen(page,`materials-${width}`);
   await page.getByRole('button',{name:'人工修正',exact:true}).click();
-  assert(await page.getByRole('textbox',{name:'解析原文',exact:true}).isVisible());
+  assert(await page.getByRole('textbox',{name:'解析文本',exact:true}).isVisible());
   await page.getByRole('button',{name:'案件工作台',exact:true}).click();
   await page.locator('.workbench-action .btn').first().click();
   if(width<=850&&!await page.locator('.finding-tabs').isVisible()){await page.getByRole('button',{name:'查看核验详情',exact:true}).click();}
   await page.locator('.finding-tabs').waitFor();
+  if(width>=1024){
+    const search=page.getByLabel('搜索主张',{exact:true});
+    const openDirectory=async()=>{
+      if(!await search.isVisible())await page.getByRole('button',{name:'打开目录',exact:true}).click();
+    };
+    await openDirectory();
+    await search.fill('书面催款');
+    await search.press('Enter');
+    await page.locator('.claim-finding-heading h2').filter({hasText:'书面催款'}).waitFor();
+    await openDirectory();
+    await search.press('Escape');
+    assert.equal(await search.inputValue(),'');
+    await page.locator('.claim-directory-row').first().click();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('.claim-directory-row').nth(1).getAttribute('aria-current'),'true');
+    await page.keyboard.press('ArrowUp');
+  }
   assert.equal(await page.getByRole('tab',{name:'按材料',exact:true}).count(),0);
   await page.getByRole('button',{name:'处理记录',exact:true}).click();
   assert(await page.getByText('当前处理记录',{exact:true}).isVisible());
   await page.getByRole('button',{name:'证据与反证',exact:true}).click();
-  assert.equal(await page.getByRole('button',{name:'核验记录',exact:true}).count(),0);
+  const nav=page.getByRole('navigation',{name:'办案流程'});
+  assert.deepEqual(await nav.locator('.workflow-step strong').allTextContents(),['材料整理','确认核验','律师复核']);
+  assert.equal(await nav.getByRole('button',{name:'核验记录',exact:true}).count(),1);
+  const review=nav.getByRole('button',{name:'律师复核',exact:true});
+  const progress=await review.innerText();
   await screen(page,`review-${width}`);
+  const original=await page.locator('.review-frame .document-pane').elementHandle();
+  await page.getByRole('button',{name:'填写意见',exact:true}).click();
+  await page.getByLabel('律师复核理由').fill('暂存的复核意见');
+  await nav.getByRole('button',{name:'核验报告',exact:true}).click();
+  await page.locator('.report-inspector .report-gate-banner').waitFor();
+  assert.ok((await page.locator('.report-inspector .prototype-report-content').boundingBox()).height>350);
+  assert.equal(await page.getByRole('button',{name:'导出 Word',exact:true}).count(),0);
+  await page.waitForTimeout(450);
+  await screen(page,`review-report-${width}`);
+  await nav.getByRole('button',{name:'返回复核',exact:true}).click();
+  await page.locator('.finding-tabs').waitFor();
+  assert.ok(await original.evaluate(node=>node.isConnected));
+  assert.equal(await page.getByLabel('律师复核理由').inputValue(),'暂存的复核意见');
   await page.getByRole('button',{name:/^补证待办/}).click();
   assert(await page.getByRole('heading',{name:'补证与待重核',exact:true}).isVisible());
   assert.equal(await page.getByRole('button',{name:'导出清单',exact:true}).count(),0);
   await screen(page,`supplements-${width}`);
-  await page.getByRole('button',{name:'智能核验',exact:true}).click();
+  await nav.getByRole('button',{name:'核验记录',exact:true}).click();
   assert(await page.getByRole('heading',{name:'当前有效回执中的风险',exact:true}).isVisible());
   assert.equal(await page.getByRole('heading',{name:'当前模型输出',exact:true}).count(),0);
   await screen(page,`run-${width}`);
   await page.getByRole('button',{name:'核验报告',exact:true}).click();
   assert(await page.getByRole('heading',{name:'正式导出条件',exact:true}).isVisible());
+  assert.equal(await review.getAttribute('aria-current'),'step');
+  assert.equal(await review.innerText(),progress);
   assert.equal(await page.getByRole('heading',{name:'用量与记录',exact:true}).count(),1);
   assert.equal(await page.getByText('查看完整核验报告与历史依据',{exact:true}).count(),0);
   await screen(page,`report-${width}`);

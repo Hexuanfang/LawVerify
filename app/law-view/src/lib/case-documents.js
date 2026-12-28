@@ -45,6 +45,7 @@ export function documentWorkAction(record,row,{native=false,preparation=null,run
   if(state==='complete')return {label:'复核完成',button:'查看复核记录',view:'review'};
   if(state==='review')return {label:'待律师复核',button:'进入律师复核',view:'review'};
   if(!native||record.demo)return {label:'待核验',button:'查看文书',view:'review'};
+  if(run?.documentId===document.id&&run.state==='recovering')return {label:'等待服务恢复',button:'查看进度',view:'harness'};
   if(run?.documentId===document.id&&['running','saving','cancelling','cancelled','failed','partial'].includes(run.state)){
     const running=['running','saving','cancelling'].includes(run.state);
     return {label:running?'核验中':run.state==='partial'?'部分完成':run.state==='cancelled'?'已暂停':'核验未完成',button:running?'查看进度':'继续核验任务',view:'harness'};
@@ -61,15 +62,15 @@ export function documentWorkAction(record,row,{native=false,preparation=null,run
   return {label:'待智能核验',button:'开始智能核验',view:'run'};
 }
 
-// 显示阶段 2 合并内部设置与主张确认，原内部编号用于原有调用和 CSS。
-export function workflowSteps(stage,states,schemeTarget=2) {
-  const combined=states[1]==='done'&&states[2]==='done'?'done':states[1]==='warning'||states[2]==='warning'||states[1]==='done'||states[2]==='done'?'warning':'pending';
+// 导航只编号律师的三项工作。内部阶段及回执状态沿用原值，避免把批准误算为核验完成。
+export function workflowSteps(stage,states=[],schemeTarget=2) {
+  const verification=states.slice(1,4);
+  const verified=verification.length===3&&verification.every(state=>state==='done');
+  const started=verification.some(state=>state==='done'||state==='warning');
   return [
     {label:'材料整理',target:1,current:stage===1,state:states[0]},
-    {label:'方案与主张',target:schemeTarget,current:stage===2||stage===3,state:combined},
-    {label:'智能核验',target:4,current:stage===4,state:states[3]},
-    {label:'律师复核',target:5,current:stage===5,state:states[4]},
-    {label:'核验报告',target:6,current:stage===6,state:states[5]},
+    {label:'确认核验',target:schemeTarget,current:[2,3,4].includes(stage),state:verified?'done':started?'warning':'pending'},
+    {label:'律师复核',target:5,current:[0,5,6].includes(stage),state:states[4]},
   ];
 }
 

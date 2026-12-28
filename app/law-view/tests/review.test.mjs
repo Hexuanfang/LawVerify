@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyDatePlan, canPass, changeMaterial, confirmMaterialChange, dateChangePlan, extractReceiptDate, markReferences, needsSupply, nextItem, progress, proposeDates, registerSupplement } from '../src/lib/review.js';
 import { canResumeReview, claimReviewFragmentReady, claimReviewNote, claimReviewReady, importHarnessReceipt, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from '../src/lib/harness.js';
+import { needsConnectionRecovery } from '../src/lib/harness.js';
 const demo=JSON.parse(readFileSync(new URL('../src/data/demo.json',import.meta.url),'utf8'));
 
 test('回执没有页码时保留原文位置，旧案卷恢复时清除推定的首页',async()=>{
@@ -33,6 +34,18 @@ test('已支持付款的覆盖统计在回执导入和旧案卷重新打开后�
   assert.deepEqual(restored.harnessCoverage,imported.harnessCoverage);
   assert.equal(restored.items[0].harnessResult,result);
   assert.equal(stale.items[0].coverage[0][1],'未返回');
+});
+
+test('automatic recovery requires a saved partial receipt and only transient failures',()=>{
+  const item=code=>({result:{conclusion:{status:'INCOMPLETE'},evidence:{issues:[{code}]}}});
+  const receipt={summary:{complete:false},history_run_id:'run',items:[item('NETWORK_ERROR'),item('MODEL_REQUEST_UNCONFIRMED')]};
+  assert.equal(needsConnectionRecovery(receipt),true);
+  assert.equal(needsConnectionRecovery({...receipt,history_run_id:null}),false);
+  assert.equal(needsConnectionRecovery({...receipt,reuse:{claimSelection:{}}}),false);
+  assert.equal(needsConnectionRecovery({...receipt,items:[item('MODEL_REQUEST_UNCONFIRMED')]}),false);
+  for(const code of ['MCP_EGRESS_NOT_AUTHORIZED','CASE_BUDGET_EXCEEDED','MODEL_TRANSFER_NOT_ALLOWED','INVALID_SPLIT']){
+    assert.equal(needsConnectionRecovery({...receipt,items:[...receipt.items,item(code)]}),false);
+  }
 });
 
 test('continuous review skips only documents with a matching saved complete receipt and review items',()=>{
@@ -151,6 +164,9 @@ test('未决扣费和两家供应商的不同状态在旧回执中分别显示',
   const record=importHarnessReceipt(receipt,{documents:[document],items:[],materials:[]},'draft');
   assert.match(record.items[0].reason,/任务中心核对扣费.*元典限流或额度受限.*北大法宝暂不可用/);
   assert.match(reviewReceiptMessage(receipt),/请先在任务中心核对扣费/);
+  const paused={...receipt,items:[receipt.items[0],receipt.items[0]],pending_charge_count:1};
+  assert.match(reviewReceiptMessage(paused),/2 项因前序请求待对账而暂停.*1 笔请求待确认/);
+  assert.match(reviewReceiptMessage({...paused,pending_charge_count:0}),/可继续核验/);
   assert.equal(record.items[0].harnessResult.conclusion.status,'INCOMPLETE');
 });
 

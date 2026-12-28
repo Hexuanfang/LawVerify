@@ -144,9 +144,16 @@ export function SaleComparison({caseId,document,receipt,items}){
 }
 
 export function SaleResults({document, receipt, item, items, claim, onGo, onSource, materials, legalOnly=false}) {
-  const rows=specialtyResults(receipt,items,document?.reviewContext).filter(row=>!legalOnly||['rule_applicability','structured_argument','case_comparison'].includes(row.kind)).filter(row=>!item || (claim ? row.checkId===claim.check_id :
+  const rows=specialtyResults(receipt,items,document?.reviewContext).filter(row=>!legalOnly||['rule_applicability','structured_argument','case_comparison','automatic_research'].includes(row.kind)).filter(row=>!item || (claim ? row.checkId===claim.check_id||row.checkIds?.includes(claim.check_id) :
     row.target?.fragment_id===item.fragmentId));
-  return rows.map(row=><section className="sale-balance" key={row.id}>
+  return rows.map(row=>row.kind==='automatic_research'?<details className="sale-balance" key={row.id}>
+    <summary>{row.label} · {row.status}</summary>
+    {document&&!item&&<small>{workingDocumentLabel(document)}</small>}
+    {row.target&&<p>{row.target.statement}</p>}
+    {row.gaps.map(line=><p key={line} className="warn">{line}</p>)}
+    <SourceDetails row={row}/>
+    {onGo&&row.target?.fragment_id&&<button type="button" className="link" onClick={()=>onGo(row.target)}>查看复核</button>}
+  </details>:<section className="sale-balance" key={row.id}>
     <h3>{calculationLabels[row.kind]||row.label} · {row.status}</h3>
     {document&&!item&&<small>{workingDocumentLabel(document)}</small>}
     <p>{row.target?.statement||row.calculation?.anchor?.quote}</p>

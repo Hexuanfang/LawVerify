@@ -15,7 +15,7 @@ function RoundSummary({record}){
   const diagnostics=receipt.claim_review?.diagnostics||[];
   return <section className="history-summary">
     <h3>{label(record)}</h3>
-    <p>{receipt.summary?.total??receipt.items.length} 段原文 · {checks.length} 项主张 · {decisions?.length||0} 条复核记录</p>
+    <p>{receipt.summary?.total??receipt.items.length} 段原文 · {checks.length} 项核验 · {decisions?.length||0} 条复核记录</p>
     <p>{Object.entries(receipt.summary?.counts||{}).map(([key,count])=>status(key)+' '+count).join(' · ')}</p>
     <details><summary>材料范围与版本</summary>
       {Object.entries(materials||{}).map(([id,row])=><p key={id}>{row.kind||'材料'} · 版本 {row.document_version||'未登记'}</p>)}

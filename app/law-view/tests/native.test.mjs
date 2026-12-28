@@ -2,6 +2,39 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {saveWord,fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable,loadCases,workspace,storeBlob,deleteWorkspaceCase} from '../src/lib/native.js';
 
+test('准备任务等待网络和结算确认后再续办，暂停后停止探测',async t=>{
+  t.mock.method(globalThis,'setTimeout',callback=>queueMicrotask(callback));
+  for(const cancel of [false,true]){
+    let starts=0,checks=0,active=true,identity;
+    globalThis.__TAURI__={core:{invoke:async (_,args)=>{
+      const {op,review,caseId,revision}=JSON.parse(args.payload);
+      const reply=result=>JSON.stringify({result});
+      if(op==='startEvidencePreparation'){
+        starts++;
+        identity={...review,caseId,revision,kind:'preparation',runId:'run-'+starts,retryDecomposition:false};
+        return reply({jobId:'job-'+starts,identity});
+      }
+      if(op==='readEvidenceReview')return reply(starts===1?{done:true,identity,error:'暂未响应',recoverable:true}:
+        {done:true,identity,result:{ready:true,revision,documentId:'doc'}});
+      if(op==='getEvidenceTaskAudit'){
+        assert.equal(review.runId,'run-1');
+        assert.equal(review.checkRecovery,true);
+        checks++;
+        if(cancel)active=false;
+        return reply({state:checks===1?'waiting':'ready'});
+      }
+      return reply(true);
+    }}};
+    try{
+      const task=runPreparation('case-1',1,{id:'doc',file:{hash:'a'.repeat(64)}},'first_instance',{allowOnline:true,active:()=>active});
+      if(cancel)await assert.rejects(task,/已取消/);
+      else assert.equal((await task).ready,true);
+      assert.equal(starts,cancel?1:2);
+      assert.equal(checks,cancel?1:2);
+    }finally{delete globalThis.__TAURI__;}
+  }
+});
+
 test('删除案件必须携带当前版本并收到明确的成功回执',async()=>{
   const requests=[];
   let response={result:true};

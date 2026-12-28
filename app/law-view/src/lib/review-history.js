@@ -31,6 +31,7 @@ export function historySources(record,claim){
   const evidenceIds=new Set(results.filter(ref=>ref.kind==='EVIDENCE_CLAIM').map(ref=>ref.result_id));
   const sourceIds=new Set((claim.source_results||[]).flatMap(row=>row.reference_ids||[]));
   const references=evidence.flatMap(row=>(row.references||[]).filter(ref=>evidenceIds.has(row.claim_id)||sourceIds.has(ref.evidence_id)));
+  if(Array.isArray(claim.supplement?.references))references.push(...claim.supplement.references);
   const legalIds=new Set(results.filter(ref=>ref.kind==='LEGAL_REFERENCE').map(ref=>ref.result_id));
   const legal=(fragment?.result?.legal_references?.items||[]).filter(ref=>legalIds.has(ref.citation_id)||sourceIds.has(ref.citation_id));
   return {references,legal};

@@ -37,8 +37,7 @@ function BatchIntakeForm({create,example,record,onSubmit,onClose,onBusy}){
   const files=useRef(null),folder=useRef(null);
   const systemPicker=nativeImportPickerAvailable(),locked=busy||picking||loadingExample;
   const count=role=>batch.filter(row=>row.role===role).length;
-  const field=(key,label,max=100)=><label className="field">{label}<input value={data[key]} maxLength={max} onChange={event=>setData(value=>({...value,[key]:event.target.value}))}/></label>;
-  const choice=(key,label,options)=><label className="field">{label}<select value={data[key]} onChange={event=>setData(value=>({...value,[key]:event.target.value}))}>{options.map(value=><option key={value}>{value}</option>)}</select></label>;
+
   function add(entries,rejectedNames=[]){
     const rejected=entries.filter(({file})=>!acceptsIntakeFile(file)),valid=entries.filter(({file})=>acceptsIntakeFile(file));
     setBatch(previous=>{
@@ -89,13 +88,23 @@ function BatchIntakeForm({create,example,record,onSubmit,onClose,onBusy}){
     finally{setBusy(false);onBusy(false);setTaskProgress(null);}
   }
   return <form onSubmit={submit} className="case-form form-stack"><div className="case-form-scroll body"><fieldset disabled={locked} className="case-form-fields">
-    {create&&<div className="field-grid form-grid"><label className="field">案件名称<input required autoFocus maxLength={48} value={data.title} placeholder="输入案件名称" onChange={event=>setData(value=>({...value,title:event.target.value}))}/></label><label className="field">内部案号<input readOnly value={data.id}/></label></div>}
-    <div className="batch-drop upload-zone" onDragOver={event=>event.preventDefault()} onDrop={drop}><button type="button" className="batch-drop-picker" disabled={locked} onClick={chooseFiles}><Icon name="upload" size={17}/><span>{systemPicker?'拖入或选择文书、证据文件及文件夹':'拖入文件或点击选择文书、证据文件'}</span><small>支持 DOCX、PDF、图片、Excel 和文本 · 待核文书须为 DOCX</small></button>{!systemPicker&&<button type="button" className="link batch-folder-picker" disabled={locked} onClick={()=>folder.current.click()}>选择文件夹</button>}</div>
+    {create&&<label className="field"><span className="between">案件名称<small className="muted">内部案号 {data.id}</small></span>
+      <input required autoFocus aria-label="案件名称" maxLength={48} value={data.title} placeholder="输入案件名称" onChange={event=>setData(value=>({...value,title:event.target.value}))}/>
+    </label>}
+    <div className="batch-drop upload-zone" onDragOver={event=>event.preventDefault()} onDrop={drop}>
+      <button type="button" className="batch-drop-picker" disabled={locked} onClick={chooseFiles}>
+        <Icon name="upload" size={20}/><span>{batch.length?'继续添加文件':systemPicker?'拖入或选择文件及文件夹':'拖入或选择文件'}</span>
+        <small>待核文书须为 DOCX。可先导入 PDF、图片、表格或文本等材料。</small>
+      </button>
+      {!systemPicker&&<button type="button" className="link batch-folder-picker" disabled={locked} onClick={()=>folder.current.click()}>选择文件夹</button>}
+    </div>
     <input className="sr-only" ref={files} type="file" hidden multiple accept={intakeFileAccept} aria-label="选择待入卷文件" onChange={pick}/><input className="sr-only" ref={folder} type="file" hidden webkitdirectory="" multiple aria-label="选择待入卷文件夹" onChange={pick}/>
-    <div className="intake-summary between"><b role="status">{count('document')} 份待核文书 · {count('evidence')+count('reference')} 份证据 / 对照文书</b>{import.meta.env.DEV&&!nativeAvailable()&&<Button className="light" icon="plus" disabled={locked} onClick={loadExamples}>{loadingExample?'正在载入示例…':'载入双文书合成示例'}</Button>}</div>
-    <div className="batch-intake-table intake-table"><div className="batch-intake-columns"><span>文件</span><span>用途</span><span/></div>{batch.length?<ul className="batch-intake-list">{batch.map(row=><li key={row.id}><div className="batch-file"><FileBadge name={row.file.name}/><div><b title={row.file.name}>{row.file.name}</b>{row.path!==row.file.name&&<small>{row.path}</small>}{documentHint(row.file.name)&&row.role==='evidence'&&<small className="warn">疑似诉讼文书，请核对用途</small>}</div></div><div className="batch-file-role"><select aria-label={row.file.name+' 分类'} value={row.role} onChange={event=>patch(row.id,{role:event.target.value,confirmedEvidence:event.target.value==='evidence'})}>{fileRoles.map(([value,label])=><option key={value} value={value} disabled={value==='document'&&!validDocument(row.file)}>{label}</option>)}</select></div><button type="button" className="icon-btn" title="移除文件" aria-label={'移除 '+row.file.name} onClick={()=>setBatch(value=>value.filter(item=>item.id!==row.id))}><Icon name="close"/><span className="intake-remove-label">移除</span></button></li>)}</ul>:<p className="batch-intake-empty">尚未选择文件。可拖入或点击选择批量文件。</p>}</div>
-    <div className="intake-description"><p className="muted batch-intake-note">文件用途可在入卷前调整。{nativeAvailable()?'原件保存至本机，解析沿用当前账户及材料处理规则。':'当前为浏览器演示，可登记和预览本地文件。'}</p></div>
+    {batch.length>0&&<div className="intake-summary between"><b role="status">{count('document')} 份待核文书 · {count('evidence')+count('reference')} 份证据 / 对照文书</b></div>}
+    {batch.length>0&&<div className="batch-intake-table intake-table"><div className="batch-intake-columns"><span>文件</span><span>用途</span><span/></div><ul className="batch-intake-list">{batch.map(row=><li key={row.id}><div className="batch-file"><FileBadge name={row.file.name}/><div><b title={row.file.name}>{row.file.name}</b>{row.path!==row.file.name&&<small>{row.path}</small>}{documentHint(row.file.name)&&row.role==='evidence'&&<small className="warn">疑似诉讼文书，请核对用途</small>}</div></div><div className="batch-file-role"><select aria-label={row.file.name+' 分类'} value={row.role} onChange={event=>patch(row.id,{role:event.target.value,confirmedEvidence:event.target.value==='evidence'})}>{fileRoles.map(([value,label])=><option key={value} value={value} disabled={value==='document'&&!validDocument(row.file)}>{label}</option>)}</select></div><button type="button" className="icon-btn" title="移除文件" aria-label={'移除 '+row.file.name} onClick={()=>setBatch(value=>value.filter(item=>item.id!==row.id))}><Icon name="close"/><span className="intake-remove-label">移除</span></button></li>)}</ul></div>}
+    <div className="intake-description"><p className="muted batch-intake-note">{batch.length>0&&'请核对文件用途。'}{nativeAvailable()?'原件保存在本机，解析沿用当前账户及材料处理规则。':'浏览器演示仅用于虚构数据。'}</p>
+      {import.meta.env.DEV&&!nativeAvailable()&&<Button className="link" disabled={locked} onClick={loadExamples}>{loadingExample?'正在载入示例…':'载入双文书合成示例'}</Button>}
+    </div>
     </fieldset></div><MaterialTaskProgress task={taskProgress}/>{message&&<p role="status" className="muted">{message}</p>}
-    <div className="dialog-actions"><Button onClick={onClose} disabled={locked}>取消</Button><Button type="submit" primary disabled={locked||(create?!data.title.trim():!batch.length)}>{busy?'正在入卷…':picking?'正在读取文件…':create?'创建并整理材料':'入卷并解析'}</Button></div>
+    <div className="dialog-actions"><Button onClick={onClose} disabled={locked}>取消</Button><Button type="submit" primary disabled={locked||(create?!data.title.trim():!batch.length)}>{busy?'正在入卷…':picking?'正在读取文件…':create?(batch.length?'创建并整理材料':'创建空白案件'):'入卷并解析'}</Button></div>
   </form>;
 }

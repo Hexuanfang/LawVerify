@@ -1,7 +1,7 @@
 import {approvalDecisionEntry, approvalEntry, approvalRowIdentity, canApproveClaim, sameEvidenceGroup, specialtyChoice} from './claim-approval.js';
 import {procedureResults,deadlineDetails,deadlineFields,deadlineRule,deadlineEvidence,judgmentKinds,serviceKinds} from './appeal.js';
 import {arbitrationLabels} from './arbitration.js';
-import {legalLabels,legalResults} from './legal-specialties.js';
+import {automaticResults,legalLabels,legalResults} from './legal-specialties.js';
 import {displayDate,displayMessageDates} from './date-input.js';
 
 export const saleFields = [
@@ -380,7 +380,7 @@ export function compareSaleRounds(current,previous,items,context){
 }
 
 export function specialtyResults(receipt,items=[],context={}){
-  return [...saleResults(receipt,items,context),...procedureResults(receipt,items,context),...legalResults(receipt,items)];
+  return [...saleResults(receipt,items,context),...procedureResults(receipt,items,context),...legalResults(receipt,items),...automaticResults(receipt)];
 }
 
 export function saleReportLines(receipt,materials=[],items=[],context={}) {

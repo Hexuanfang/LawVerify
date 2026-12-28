@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Icon, Modal } from '../components/ui.jsx';
 import { AuthEntry } from './auth/AuthEntry.jsx';
 import { BatchIntakeDialog } from './BatchIntake.jsx';
 import { WorkflowBrandBar } from '../components/WorkflowShell.jsx';
-import { priorityItem, progress, needsSupply } from '../lib/review.js';
+import { priorityItem } from '../lib/review.js';
 import { accountRequest, checkSystemUpdate, currentAppVersion, nativeAvailable, openAccountWebsite } from '../lib/native.js';
-import { pendingReviewDocuments, reviewCaseCause } from '../lib/harness.js';
-import { caseDocuments, caseProcedureLabel, caseReferenceNumbers, caseStageLabel } from '../lib/case-documents.js';
+import { reviewCaseCause } from '../lib/harness.js';
+import { caseDocuments, caseProcedureLabel, caseReferenceNumbers, workingDocumentLabel } from '../lib/case-documents.js';
 import { taskOverview } from '../lib/audit-tasks.js';
 
 const demoLoginKey='lawverify.demo-login.v1';
@@ -176,14 +176,19 @@ export function AccountPage({profile,session,onSave,onBack,onLogout,backLabel='�
 
 }
 
-function recentTaskDescription(record,next,total){
-  if(nativeAvailable()&&!record.demo&&pendingReviewDocuments(record).length)return '按已保存的材料与核验回执继续处理。';
-  if(record.documents.some(doc=>doc.phase==='awaiting'))return '文书或材料已更新，请重新核验当前保存版本。';
-  if(!next)return total.total?'核验事项已完成，可以查看报告并导出 Word。':record.documents.length?(nativeAvailable()?'打开案件并启动智能深度核验，随后逐句复核。':'打开案件并查看待核文书。'):'先导入待核文书，再关联案卷中的原始材料。';
-  if(next.materialChange||next.materialChanges?.length)return '原材料解析已修正，复核受影响的正文和已有结论。';
-  if(next.supplement?.pending)return '补充已核实的材料原文，继续复核受影响的事项。';
-  if(needsSupply(next))return next.reason?.trim()||'补齐当前主张所需的材料，继续核验有关依据。';
-  return next.reason?.trim()||'核对本句引用的事实与依据，沿用已完成的独立结论。';
+function caseEntry(record,native,recent){
+  const targets=caseDocuments(record,native).filter(row=>row.state!=='reference');
+  const pending=targets.filter(row=>row.state!=='complete');
+  const state=pending.length?'pending':targets.length?'complete':'intake';
+  const label=pending.some(row=>row.state==='machine')?'待核验':pending.length?'待复核':
+    targets.length?'复核完成':record.documents.length?'专项对照':record.materials.length?'待导入文书':'待入卷';
+  const number=caseReferenceNumbers(record)||record.id;
+  const cause=reviewCaseCause(record);
+  const current=pending.length===1?pending[0]:null;
+  const focus=recent&&current?.state==='review'?priorityItem(current.items):null;
+  const search=[record.title,record.id,number,cause,...record.documents.map(workingDocumentLabel)].join(' ').toLowerCase();
+  return {record,number,cause,search,recent,state,label,focus,current,requests:taskOverview(record).count,
+    total:targets.length,completed:targets.length-pending.length};
 }
 
 
@@ -202,8 +207,11 @@ function PointsBalanceWarning({balance,onClose}){
   </Modal>;
 }
 
-export function CaseLibrary({cases,active,onOpen,onCreate,onDelete,busy=false,onAccount,onTasks,taskCount=0,notice,caseLoadError,pointsWarning,onDismissPointsWarning}){
-  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[modal,setModal]=useState(false),[example,setExample]=useState(false);
+export function CaseLibrary({position,cases,active,onOpen,onCreate,onDelete,busy=false,onAccount,onTasks,taskCount=0,notice,caseLoadError,pointsWarning,onDismissPointsWarning}){
+  const page=useRef(null),searchInput=useRef(null);
+  const [query,setQuery]=useState(()=>position.current?.query||'');
+  const [filter,setFilter]=useState(()=>position.current?.filter||'all');
+  const [modal,setModal]=useState(false),[example,setExample]=useState(false);
   const [target,setTarget]=useState(null),[deleting,setDeleting]=useState(false),[deleteError,setDeleteError]=useState('');
   async function confirmDelete(){
     if(deleting||busy||!target)return;
@@ -216,40 +224,81 @@ export function CaseLibrary({cases,active,onOpen,onCreate,onDelete,busy=false,on
       setDeleteError(error.message||'删除失败，请稍后重试。');
     }finally{setDeleting(false);}
   }
-  const entries=cases.map(record=>{const docs=caseDocuments(record,nativeAvailable());const count=progress(docs.filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items));const machine=docs.some(row=>row.state==='machine'),review=docs.some(row=>row.state==='review');return {record:{...record,type:reviewCaseCause(record)},count,state:machine||review?'pending':docs.some(row=>row.state==='complete')?'complete':'intake',label:machine?'待核验':review?'待复核':docs.some(row=>row.state==='complete')?'复核完成':record.documents.length?'专项对照':'待入卷'};});
-  const filters=[['all','全部'],['pending','待处理'],['complete','已完成'],['intake','待入卷']];
-  const shown=entries.filter(({record,state})=>(filter==='all'||state===filter)&&(record.title+' '+record.id+' '+record.type+' '+caseReferenceNumbers(record)).includes(query.trim())),activeItems=caseDocuments(active,nativeAvailable()).filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items),total=progress(activeItems),next=priorityItem(activeItems);
-  const intakeState=active.documents.length?(nativeAvailable()?'待核验':'待核验'):'待导入文书';
-  const machinePending=nativeAvailable()&&!active.demo&&pendingReviewDocuments(active).length>0;
-  const activeReviewPending=caseDocuments(active,nativeAvailable()).some(row=>row.state==='review');
-  const nextDescription=!next&&activeReviewPending?'继续查看独立主张和待核范围，完成律师复核。':recentTaskDescription(active,next,total);
-  const activeDocs=caseDocuments(active,nativeAvailable()).filter(row=>row.state!=='reference');
-  const completedDocs=activeDocs.filter(row=>row.state==='complete').length;
-  const supplementCount=cases.reduce((sum,record)=>sum+taskOverview(record).count,0);
+  const native=nativeAvailable();
+  const entries=useMemo(()=>cases.map(record=>caseEntry(record,native,record.id===active.id))
+    .sort((a,b)=>Number(b.recent)-Number(a.recent)),[cases,native,active.id]);
+  const filters=[['all','全部'],['pending','待办理'],['intake','待入卷'],['complete','已完成']];
+  const matches=(entry,value)=>value==='all'||entry.state===value;
+  const shown=entries.filter(entry=>matches(entry,filter)&&entry.search.includes(query.trim().toLowerCase()));
+  useLayoutEffect(()=>{
+    const scroll=position.current?.scroll||0;
+    page.current.scrollTop=scroll;
+    position.current={query,filter,scroll};
+  },[position,query,filter]);
   return <div className="library-screen"><WorkflowBrandBar onAccount={onAccount} onTasks={onTasks} taskCount={taskCount} demo={active.demo===true}/>
-    <main className="page library-page">
-      <header className="heading"><div><h1>案件库</h1><p>按最近办理和待办状态恢复工作。</p></div><Button primary icon="plus" disabled={busy} onClick={()=>{setExample(false);setModal(true);}}>新建案件</Button></header>
+    <main ref={page} className="page library-page scene-page" onScroll={event=>{
+      if(position.current)position.current.scroll=event.currentTarget.scrollTop;
+    }}>
+      <header className="scene-title">
+        <h1>案件库</h1>
+        {cases.length>0&&<label className="search">
+          <Icon name="search"/>
+          <input ref={searchInput} aria-label="搜索案件" placeholder="搜索案名、案号、案由或文书" value={query}
+            onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setQuery('');}}/>
+          {query&&<button type="button" className="icon-btn" aria-label="清空搜索" onClick={()=>{setQuery('');searchInput.current.focus();}}><Icon name="close" size={15}/></button>}
+        </label>}
+        <Button primary icon="plus" disabled={busy} onClick={()=>{setExample(false);setModal(true);}}>新建案件</Button>
+      </header>
       {caseLoadError&&<p className="notice" role="alert">{caseLoadError}</p>}
       {notice&&<p className="notice" role="status">{notice.message}</p>}
-      {active.id&&<section className="recent-strip" aria-label="最近打开的案件">
-        <div className="recent-main"><small>最近办理 · {caseReferenceNumbers(active)||active.id}</small><h2>{active.title}</h2><p>{active.type} · {active.documents.length} 份待核文书 · {active.materials.length} 份证据</p></div>
-        <div className="recent-progress"><span><span className={'status '+(machinePending?'amber':activeReviewPending||total.pending?'blue':total.total?'green':'amber')}>{machinePending?'待核验':activeReviewPending||total.pending?'待复核':total.total?'复核完成':intakeState}</span></span><b>{completedDocs} / {activeDocs.length} 份文书完成</b><progress className="prototype-native-progress" aria-label="文书复核进度" value={completedDocs} max={activeDocs.length||1}/></div>
-        <div className="actions"><Button primary icon="arrow" disabled={busy} onClick={()=>onOpen(active.id,next?.id,true)} title={nextDescription}>继续办理</Button>{import.meta.env.DEV&&!nativeAvailable()&&<Button className="light" icon="plus" disabled={busy} onClick={()=>{setExample(true);setModal(true);}}>从头体验</Button>}</div>
-      </section>}
-      <div className="library-summary"><span><b>{entries.filter(row=>row.state==='pending').length}</b> 宗待办理</span><span><b>{supplementCount}</b> 项待补证</span><span><b>{entries.filter(row=>row.state==='complete').length}</b> 宗复核完成</span></div>
-      <section className="panel prototype-case-table"><header className="panel-head between"><h2>全部案件 <small>{query.trim()||filter!=='all'?`${shown.length} / ${cases.length}`:cases.length} 宗</small></h2><label className="search" aria-label="搜索案件"><Icon name="search"/><input aria-label="搜索案件" placeholder="搜索案件、案号或案由" value={query} onChange={event=>setQuery(event.target.value)}/>{query&&<button type="button" className="icon-btn" aria-label="清空搜索" onClick={()=>setQuery('')}><Icon name="close" size={15}/></button>}</label></header>
-        <div className="tabs" role="group" aria-label="案件状态筛选">{filters.map(([value,label])=><button type="button" key={value} className={filter===value?'active':''} data-case-filter={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{value==='pending'?'待办理':label}</button>)}</div>
-        <div className="table-wrap"><table><thead><tr><th>案件名称 / 案号</th><th>程序与立场</th><th>文书 / 材料</th><th>办理状态</th><th>待办</th><th>操作</th></tr></thead><tbody>{shown.map(({record,count,state,label})=><tr className="prototype-case-row" key={record.id}>
-          <td><div className="file"><span className="file-icon"><Icon name="folder" size={17}/></span><span><button className="link case-open" disabled={busy} onClick={()=>onOpen(record.id)}><b>{record.title}</b></button><small>{caseReferenceNumbers(record)||record.id} · {record.type}</small></span></div></td>
-          <td>{caseProcedureLabel(record)}</td><td>{record.documents.length} / {record.materials.length} 份</td><td><span className={'status '+(state==='complete'?'green':state==='pending'?'blue':'amber')}>{label}</span></td>
-          <td>{count.pending>0?`${count.pending} 项`:state==='intake'?'待入卷':state==='pending'?'待核验':'—'}</td>
-          <td><div className="actions prototype-case-actions">
-            <Button className="light case-resume" icon="arrow" disabled={busy} onClick={()=>onOpen(record.id,undefined,true)}>{state==='complete'?'报告':'继续'}</Button>
-            {!record.demo&&!record.sample&&<Button className="link case-delete" disabled={busy} aria-label={`删除案件 ${record.title}`}
-              onClick={()=>{setDeleteError('');setTarget(record);}}>删除</Button>}
-          </div></td>
-        </tr>)}{!shown.length&&<tr><td className="empty" colSpan={6}>{cases.length?'没有找到匹配的案件。':'暂无案件，可新建案件开始办理。'}</td></tr>}</tbody></table></div></section>
-      <p className="footer-note">案件原件及核验回执保存在本机，办理进度可随时恢复。</p>
+      {cases.length>0&&
+        <div className="scene-controls">
+          <div className="scene-filters" role="group" aria-label="案件状态筛选">{filters.map(([value,label])=>{
+            const count=entries.filter(entry=>matches(entry,value)).length;
+            if(!count&&value!==filter)return null;
+            return <button type="button" key={value} data-case-filter={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{label} <small>{count}</small></button>;
+          })}</div>
+
+        </div>}
+      <section className="scene-list" aria-label="案件列表">
+        {shown.map(entry=>{
+          const {record,number,cause,recent,current,state,label,requests,total,completed,focus}=entry;
+          const action=state==='complete'?'查看报告':state==='intake'?'整理材料':recent?'继续办理':'继续';
+          return <article className={'prototype-case-row scene-row'+(recent?' is-recent':'')} key={record.id}>
+            <div className="scene-identity">
+              <span className="scene-folder" aria-hidden="true"><i/></span>
+              <div>
+                <div className="scene-line">{recent&&<small className="scene-recent"><Icon name="clock" size={14}/>最近办理</small>}<span className={'scene-state '+state}>{label}</span></div>
+                <button className="case-open" disabled={busy} onClick={()=>onOpen(record.id)}>{record.title}</button>
+                <p>{[number,cause,caseProcedureLabel(record)].filter(Boolean).join(' · ')}</p>
+              </div>
+            </div>
+            <div className="scene-next">
+              <b>{current?workingDocumentLabel(current.document):total?completed+' / '+total+' 份文书已复核':record.materials.length?'材料已入卷':'尚未添加文件'}</b>
+              <p>{[current?.state==='review'&&current.counts.total?'已复核 '+current.counts.done+' / '+current.counts.total+' 段':'',
+                record.materials.length+' 份材料'].filter(Boolean).join(' · ')}
+                {requests>0&&<span className="scene-request">{requests} 项待补证</span>}
+              </p>
+              {current?.state==='review'&&current.counts.total>0&&<progress aria-label="文书复核进度" value={current.counts.done} max={current.counts.total}/>}
+            </div>
+            <div className="scene-actions">
+              <Button className={recent?'case-resume':'case-resume light'} primary={recent} disabled={busy}
+                title={focus?.title} onClick={()=>onOpen(record.id,focus?.id,true)}>
+                {action}<Icon name="arrow" size={16}/>
+              </Button>
+              {!record.demo&&!record.sample&&<button className="scene-delete" disabled={busy} title="删除案件" aria-label={'删除案件 '+record.title}
+                onClick={()=>{setDeleteError('');setTarget(record);}}><Icon name="trash" size={16}/></button>}
+            </div>
+
+          </article>;
+        })}
+        {!shown.length&&<div className="scene-empty">{cases.length?'没有找到匹配的案件。':<>
+          <span className="scene-folder" aria-hidden="true"><i/></span><h2>暂无案件</h2><p>新建案件后即可收取材料，待核文书可以稍后添加。</p>
+        </>}</div>}
+      </section>
+      <footer className="scene-foot"><Icon name="shield" size={15}/>案卷原件和核验记录保存在本机
+        {active.id&&import.meta.env.DEV&&!native&&<button onClick={()=>{setExample(true);setModal(true);}} disabled={busy}>从头体验</button>}
+      </footer>
     </main>
     <BatchIntakeDialog open={modal} create example={example} onSubmit={onCreate} onClose={()=>setModal(false)}/>
     {target&&<Modal open title="确认删除案件" className="case-delete-modal" descriptionId="case-delete-description"

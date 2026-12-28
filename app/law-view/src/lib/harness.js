@@ -15,7 +15,7 @@ const executionLabels={TIMEOUT:'模型调用超时',DOCUMENT_REVIEW_DEADLINE:'�
   AI_CONCURRENCY_LIMIT:'云端并发已满，请稍后继续核验',
   CASE_BALANCE_INSUFFICIENT:'账户积分不足',CASE_BUDGET_EXCEEDED:'已达到案卷预算上限',
   UNPROCESSED_FRAGMENT:'本段尚未执行核验',MODEL_OUTPUT_INCOMPLETE:'模型输出中断',
-  INVALID_MODEL_RESPONSE:'模型返回格式不符合要求',NETWORK_ERROR:'网络连接中断'};
+  INVALID_MODEL_RESPONSE:'模型返回格式不符合要求',NETWORK_ERROR:'云端响应未完整返回'};
 
 const businessLabels={...stateLabel,...executionLabels,
   ALL_SUPPORTED:'事实均获支持',
@@ -25,7 +25,23 @@ const businessLabels={...stateLabel,...executionLabels,
   PLAINTIFF:'原告',DEFENDANT:'被告',APPLICANT:'申请人',RESPONDENT:'被申请人',APPELLANT:'上诉人',APPELLEE:'被上诉人',OTHER:'其他',
   DEPENDENCY_NOT_RESOLVED:'关联主张尚未核实。',REQUIRED_SOURCE_OR_DEPENDENCY_UNRESOLVED:'必要依据或关联主张尚未核实。',
   NO_ANCHORED_FIRST_PASS_CANDIDATE:'首次拆解未生成可定位的主张。',
-  D5_CHECK_NOT_RELEASED:'独立复核尚未放行本项核验。',
+  D5_CHECK_NOT_RELEASED:'主张拆解未通过独立复核。系统保留了原文，但未执行这项独立核验。',
+  CLAIM_RESULT_MISSING:'未找到能与这项主张一一对应的核验结果。',
+  LEGAL_APPLICATION_REVIEW:'已核对引文出处。请结合案情判断能否支持整项主张。',
+  CLAIM_PARTIAL_MATCH:'已核对相关证据，但证据只覆盖主张的一部分。请对照原文确认范围。',
+  CLAIM_SCOPE_DIFFERENT:'已比对同段证据，未找到范围一致的表述。请核对主张与原文。',
+  CLAIM_ALIGNMENT_INCOMPLETE:'本轮自动比对未完成，已保留返回的段落和证据。可在智能核验中继续处理。',
+  CLAIM_SUPPLEMENT_REVIEW:'已自动补核并找到相关证据，请判断证据能否完整支持本项。',
+  CLAIM_SUPPLEMENT_CONFLICT:'自动补核发现案内证据与主张有冲突，请核对原件。',
+  CLAIM_SUPPLEMENT_GAP:'已自动核对关联材料，仍没有足够依据。请补充能证明本项的凭证。',
+  CLAIM_NO_CANDIDATE:'本轮未找到可用于核验的必要凭证。请检查材料范围或补充凭证。',
+  CLAIM_CANDIDATE_PENDING:'本轮未能完整核对候选材料，请先检查引用和核验范围。',
+  RESULT_MAPPING_AMBIGUOUS:'同一结果对应多项主张，暂时无法确定归属。',
+  SOURCE_RESULT_NOT_EXECUTED:'本项来源尚未核验。',
+  CHECK_REVALIDATION_FAILED:'返回结果未通过原文和来源复验，不能用于确认。',
+  CLAIM_NOT_MAPPED:'无法将主张定位到唯一的原文片段。',
+  DISPATCH_EVIDENCE_BUDGET_PENDING:'本轮未能核对全部候选证据。',
+  REFERENCE_REVALIDATION_FAILED:'引用与当前案卷材料不一致，请核对原件。',
   INDEPENDENT_REVIEW_OR_DEPENDENCY_UNRESOLVED:'独立复核或必要依据仍待核实。',
   MODEL_UNRESOLVED:'模型未完成该段拆解。',
   UNCONFIRMED_MODEL_CANDIDATE_RETAINED_AS_ORIGINAL:'候选主张尚未确认，已保留原文。',
@@ -49,6 +65,7 @@ export function reviewDisplayMessage(message){
   if(Object.hasOwn(businessLabels,message))return businessLabels[message];
   if(/^[A-Z][A-Z0-9_-]+$/.test(message))return '当前核验尚未完成，请查看待核事项或重试。';
   return displayMessageDates(message)
+    .replaceAll('网络连接中断','云端响应未完整返回')
     .replaceAll('本机 Harness Python 不可用。','本机智能深度核验服务不可用。')
     .replaceAll('Harness 案卷上限','智能深度核验案卷上限')
     .replaceAll('Harness 快照正文','智能深度核验快照正文')
@@ -66,7 +83,7 @@ export function providerProblems(verification){
     Object.hasOwn(names,provider)&&Object.hasOwn(reasons,status)?[names[provider]+reasons[status]]:[]);
 }
 
-function executionProblems(result){
+function executionCodes(result,raw=false){
   if(!incompleteResult(result))return [];
   const legal=result.legal_references;
   const rows=array(legal?.items).filter(row=>row.status==='INCOMPLETE'||row.verification?.source_status==='SOURCE_UNAVAILABLE');
@@ -77,10 +94,26 @@ function executionProblems(result){
       const verification=row.verification;
       const issue=array(legal?.issues).find(entry=>row.citation_id&&entry.citation_id===row.citation_id);
       const code=verification?.error||issue?.code||verification?.source_status||row.reason;
+      if(raw)return [code,...array(verification?.providers).map(provider=>provider.status).filter(status=>status!=='LOCATED')];
       const problems=providerProblems(verification);
       return problems.length&&['RATE_LIMITED','SOURCE_UNAVAILABLE','TIMEOUT'].includes(code)?problems:[code,...problems];
     })].filter(Boolean);
-  return [...new Set(codes.map(code=>businessLabel(code,'本段核验未完成，请查看任务详情')))];
+  return codes;
+}
+
+function executionProblems(result){
+  return [...new Set(executionCodes(result).map(code=>businessLabel(code,'本段核验未完成，请查看任务详情')))];
+}
+
+// 只自动恢复明确的传输故障及其后续阻断。权限、预算、输入和材料缺失须单独处理。
+export function needsConnectionRecovery(receipt){
+  if(receipt?.summary?.complete!==false||!receipt.history_run_id||receipt.reuse?.claimSelection)return false;
+  const missing=array(receipt.items).filter(row=>incompleteResult(row.result));
+  const transient=new Set(['NETWORK_ERROR','TIMEOUT','MCP_GATEWAY_STATUS_UNKNOWN','MODEL_OUTPUT_INCOMPLETE',
+    'HTTP_502','HTTP_503','HTTP_504','MODEL_REQUEST_UNCONFIRMED']);
+  const codes=missing.map(row=>executionCodes(row.result,true));
+  return codes.length>0&&codes.every(row=>row.length&&row.every(code=>transient.has(code)))&&
+    codes.some(row=>row.some(code=>code!=='MODEL_REQUEST_UNCONFIRMED'));
 }
 
 export function canResumeReview(record,document){
@@ -287,6 +320,16 @@ export function rebindRevisionContext(document,previous,result,changes){
   return {...context,sourceKey:current.sourceKey,...(independent?{checks:rebound}:{})};
 }
 
+export function claimExecutionSummary(review){
+  const checks=array(review?.checks);
+  const pending=checks.filter(row=>row.dispatch_state==='NOT_EXECUTED');
+  const blocked=pending.filter(row=>row.reason==='D5_CHECK_NOT_RELEASED').length;
+  const missing=pending.filter(row=>row.reason==='CLAIM_RESULT_MISSING').length;
+  const other=pending.length-blocked-missing;
+  const parts=[blocked&&`${blocked} 项拆解待复核`,missing&&`${missing} 项未匹配到结果`,other&&`${other} 项未执行`].filter(Boolean);
+  return parts.length?`共 ${checks.length} 项独立主张，${parts.join('，')}。`:'';
+}
+
 export function reviewReceiptMessage(receipt,{resuming=false}={}){
   const reused=array(receipt.reuse?.reused_fragment_ids).length;
   const rerun=receipt.reuse?.rerun_fragment_ids;
@@ -306,13 +349,26 @@ export function reviewReceiptMessage(receipt,{resuming=false}={}){
     (resuming&&Array.isArray(rerun)?`本轮${receipt.summary?.complete?'':'需'}重核 ${rerun.length} 项。`:'');
   const conflicts=array(receipt.case_review?.conflicts).length;
   const impactMessage=conflicts?`全案发现 ${conflicts} 项冲突。`:'';
-  if(receipt.summary?.complete)return `核验已完成，${reuseMessage}${impactMessage}请逐项复核。`;
+  if(receipt.summary?.complete){
+    const pending=claimExecutionSummary(receipt.claim_review);
+    const progress=pending?'段落核验已返回。'+pending:receipt.claim_review?.status==='PARTIAL'?'段落核验已返回，独立主张仍有待核事项。':'核验已完成，';
+    const checks=array(receipt.claim_review?.checks);
+    const linked=checks.filter(row=>row.result_refs?.length&&!row.supplement&&(row.alignment||row.reason==='LEGAL_APPLICATION_REVIEW')).length;
+    const checked=checks.filter(row=>row.supplement?.assessment_complete).length;
+    const auto=(linked?`已关联 ${linked} 项已有结果。`:'')+(checked?`已自动补核 ${checked} 项。`:'');
+    return `${progress}${reuseMessage}${auto}${impactMessage}请优先查看冲突和待核事项。`;
+  }
   const items=array(receipt.items),missing=items.filter(row=>incompleteResult(row.result));
   const reasons=new Map();
   for(const row of missing)for(const reason of executionProblems(row.result))reasons.set(reason,(reasons.get(reason)||0)+1);
-  const detail=[...reasons].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([reason,count])=>`${reason} ${count} 项`).join('、');
-  const pending=['MODEL_REQUEST_UNCONFIRMED','MCP_GATEWAY_STATUS_UNKNOWN'].some(code=>reasons.has(executionLabels[code]));
-  const next=pending?'请先在任务中心核对扣费。':'可继续核验。';
+  const chargeReasons=['MODEL_REQUEST_UNCONFIRMED','MCP_GATEWAY_STATUS_UNKNOWN'].map(code=>executionLabels[code]);
+  const blocked=reasons.get(executionLabels.MODEL_REQUEST_UNCONFIRMED)||0;
+  const pending=receipt.pending_charge_count??chargeReasons.some(reason=>reasons.has(reason));
+  const details=[...reasons].filter(([reason])=>!chargeReasons.includes(reason))
+    .sort((a,b)=>b[1]-a[1]).slice(0,3).map(([reason,count])=>`${reason} ${count} 项`);
+  if(blocked)details.unshift(`${blocked} 项因前序请求待对账而暂停`);
+  const detail=details.join('、');
+  const next=pending?`${Number.isInteger(pending)?pending+' 笔请求待确认。':''}请先在任务中心核对扣费。`:'可继续核验。';
   return `本轮 ${items.length} 项，${missing.length} 项未完成。${reuseMessage}${impactMessage}${detail?detail+'。':''}已保存回执，${next}`;
 }
 
@@ -358,7 +414,7 @@ export function resolvedSaleCalculation(receipt,item){
   return calculation;
 }
 
-function sourcesFor(result,record,candidates=[]){
+function sourcesFor(result,record,candidates=[],supplements=[]){
   const refs=[],seen=new Set();
   function add(ref,kind,reason){
     const source=ref.verification?.source||ref;
@@ -374,6 +430,7 @@ function sourcesFor(result,record,candidates=[]){
     refs.push({id:ref.citation_id||`${kind}-${refs.length+1}`,kind,material,title,page,position:String(position),quote:String(quote),reason:[reason||ref.reason,!quote&&ref.anchor?.quote?'文书所引内容：'+ref.anchor.quote:''].filter(Boolean).join(' · '),risk:ref.relation?ref.relation!=='SUPPORT':ref.status==='CANDIDATE_ONLY'||kind!=='evidence'&&ref.status!=='SOURCE_LINKED',source:ref});
   }
   for(const claim of array(result.evidence?.claims))for(const ref of array(claim.references))add(ref,'evidence',claim.reason);
+  for(const ref of supplements)add(ref,'evidence','自动补核引用');
   for(const check of array(result.review?.checks))for(const source of array(check.sources))for(const ref of array(source.references))add(ref,'evidence',source.reason||check.reason||source.verdict);
   for(const ref of array(result.legal_references?.items))add(ref,ref.kind==='case'?'case':'law',label(ref.verification?.source_status||ref.status));
   for(const ref of candidates)add({...ref,status:'CANDIDATE_ONLY'},'evidence','首轮召回候选，需核对原文。');
@@ -485,7 +542,8 @@ export function importHarnessReceipt(receipt,record,documentId,expectedHash,{inh
     const position=row.position;
     const reviewNumber=nextReviewNumber!=null?(previous?.reviewNumber||nextReviewNumber++):undefined;
     const status=incomplete&&!authorizationOnly(result)?'missing':'review';
-    const item={id:itemId,fragmentId:fragment,docId:documentId,title:claims[0]?.statement||`第 ${index+1} 项核验`,section:position?.heading||'文书核验项',text,originalText:previous?.originalText||text,status,refs:sourcesFor(result,record,array(receipt.initial_candidates?.[fragment])),reason:reasons.join('；')||(incomplete?'智能深度核验未完成，请确认缺口。':label(result.conclusion.status)),harnessResult:result,locator:position,...(reviewNumber?{reviewNumber}:{}),...(previous?.note?{note:previous.note}:{})};
+    const supplements=array(claimReview?.checks).filter(check=>check.fragment_id===fragment).flatMap(check=>array(check.supplement?.references));
+    const item={id:itemId,fragmentId:fragment,docId:documentId,title:claims[0]?.statement||`第 ${index+1} 项核验`,section:position?.heading||'文书核验项',text,originalText:previous?.originalText||text,status,refs:sourcesFor(result,record,array(receipt.initial_candidates?.[fragment]),supplements),reason:reasons.join('；')||(incomplete?'智能深度核验未完成，请确认缺口。':label(result.conclusion.status)),harnessResult:result,locator:position,...(reviewNumber?{reviewNumber}:{}),...(previous?.note?{note:previous.note}:{})};
     const reuseReason=receipt.reuse?.reasons?.[fragment];
     const resolved=resolvedSaleCalculation({claimReview,caseReview:receipt.case_review,specialtyConfiguration:receipt.specialty_configuration},item);
     if(resolved)item.reason=resolved.reason;

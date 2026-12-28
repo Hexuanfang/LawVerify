@@ -1,6 +1,6 @@
 export const preparationGroups=[
   {id:'index',title:'材料建库',stages:['staging','index_materials','index_material_pages','index_vectors','index_projection','index_projection_vectors','index_reused']},
-  {id:'document',title:'文书读取与主张拆解',stages:['document_read','paragraph_screening','decomposition_extract','decomposition_normalize','decomposition_review','decomposition_repair_1','decomposition_repair_2']},
+  {id:'document',title:'文书读取与主张拆解',stages:['document_read','paragraph_screening','decomposition_extract','decomposition_normalize','decomposition_review','decomposition_repair_1','decomposition_repair_2','decomposition_repair_3']},
   {id:'association',title:'证据检索与关联',stages:['recall_candidates','rerank_pairs','rank_features','semantic_support','association']},
   {id:'save',title:'准备产物保存',stages:['prepared']},
 ];

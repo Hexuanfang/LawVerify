@@ -386,6 +386,8 @@ progress::-moz-progress-bar {background:var(--brand);}
 .document-footer .link {font-size:11px;}
 .word-surface {position:relative;min-width:0;width:100%;background:transparent;}
 .word-host {width:100%;min-width:0;padding-bottom:var(--citation-extra,0px);caret-color:transparent;}
+/* 引用预留区超出引擎原始缩放框时，仍由外层文书滚动区裁切。 */
+.word-host:has([data-review-citation-page]) .ts-zoom-box {overflow:visible;}
 .word-host[data-ready=false] {min-height:180px;}
 .word-host .superdoc-page {box-shadow:0 1px 3px #16345d13;border-radius:2px;outline:1px solid #d4dbe7;}
 .word-host .superdoc__layers {background:transparent;}
@@ -395,6 +397,9 @@ progress::-moz-progress-bar {background:var(--brand);}
 [data-review-citation-table] {min-height:var(--citation-table-height);}
 [data-review-citation-page],[data-review-citation-shift] {translate:0 var(--citation-offset,0px);}
 .document-annotations {position:absolute;inset:0;pointer-events:none;z-index:4;}
+.document-annotations .citation,.document-annotations .document-task-label {
+  box-sizing:border-box;height:24px;min-height:0;padding:2px 6px;line-height:18px;
+}
 .document-selection {position:absolute;background:#cdd9f175;border-bottom:1px solid #7294d6;pointer-events:none;}
 .claim-selection {position:absolute;background:#ffd84d70;border-bottom:2px solid #b58500;pointer-events:none;}
 .claim-focus-notice {margin:0 16px 8px;padding:7px 11px;background:var(--warning-soft);border:1px solid var(--warning-line);color:var(--warning);border-radius:6px;min-height:32px;font-size:12px;}

@@ -1,6 +1,7 @@
 import { Dialog, DropdownMenu, Tabs } from 'radix-ui';
 
 const paths={
+  trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7',
   calendar:'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 14h2m4 0h2m-8 3h2',
   layers:'M12 3 3 8l9 5 9-5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5',
   folder:'M3 6h7l2 2h9v12H3z',arrow:'M4 12h15m-6-6 6 6-6 6',back:'M20 12H5m6-6-6 6 6 6',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4v5l3 2',warning:'M12 3 2 21h20L12 3Zm0 7v4m0 3h.01',

@@ -3,18 +3,19 @@ import { Button, FileBadge, Icon, Modal } from '../components/ui.jsx';
 import { OriginalPreview } from '../components/OriginalPreview.jsx';
 import { PreviewControls } from '../components/PreviewControls.jsx';
 import { ChatParsedPreview } from '../components/ChatParsedPreview.jsx';
+import { ParsedBlocks } from '../components/ParsedBlocks.jsx';
 import { useLocalFile } from '../lib/files.js';
 import { BatchIntakeDialog } from './BatchIntake.jsx';
 import { MaterialTaskProgress } from '../components/TaskProgress.jsx';
 import { materialText, originalMaterialText } from '../lib/review.js';
-import { pageRegions, parsedRange, regionForSelection, selectionFromParsed } from '../lib/material-location.js';
+import { pageRegions, parsedRange, selectedRegions, selectionFromParsed } from '../lib/material-location.js';
 import { chatPreviewRows } from '../lib/chat-preview.js';
 import demo from '../data/demo.json';
 import {reviewDisplayMessage} from '../lib/harness.js';
 import {applyMaterialDraft,materialStatus} from '../lib/material-scope.js';
 import './materials-workbench.css';
 
-const locatorHint='点击原件或解析原文，定位对应内容。';
+const locatorHint='点击或拖动框选任一侧，定位对应内容。';
 const categories=['合同','付款凭证','交付凭证','金额明细','沟通记录','催款记录','交易记录','对照文书','其他证据'];
 
 export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBatch,onReparse,scope=[],onApplyScope,onDraftChange,scopeBusy=false,autoParse=false,onAutoParseConsumed}){
@@ -23,9 +24,9 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   const [count,setCount]=useState(1),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [taskProgress,setTaskProgress]=useState(null);
   const [intake,setIntake]=useState(false);
-  const [chatMode,setChatMode]=useState('auto');
-  const [changes,setChanges]=useState({}),[bulkOpen,setBulkOpen]=useState(false),[category,setCategory]=useState('其他证据'),[statusFilter,setStatusFilter]=useState('all'),[zoom,setZoom]=useState(100),[focusOriginal,setFocusOriginal]=useState(false),[mobilePane,setMobilePane]=useState(initial?.material?'original':'directory'),[previewMode,setPreviewMode]=useState('original');
-  const textarea=useRef(null),parsedPane=useRef(null),formKey=useRef(''),located=useRef(null);
+  const [editing,setEditing]=useState(false);
+  const [changes,setChanges]=useState({}),[bulkOpen,setBulkOpen]=useState(false),[category,setCategory]=useState('其他证据'),[statusFilter,setStatusFilter]=useState('all'),[zoom,setZoom]=useState(100),[focusOriginal,setFocusOriginal]=useState(false),[mobilePane,setMobilePane]=useState(initial?.material?'original':'directory');
+  const textarea=useRef(null),formKey=useRef('');
   const entry=record.materials.find(value=>value.id===selected);
   useEffect(()=>{if(!entry&&record.materials.length)setSelected(record.materials[0].id);},[entry,record.materials]);
   const material=useMemo(()=>{
@@ -48,7 +49,7 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   const sourceFileState=useLocalFile(material,false);
   const chatRows=useMemo(()=>['pdf','image'].includes(material?.kind)?chatPreviewRows(regions):null,[material?.kind,regions]);
   const chatSourceText=chatRows?regions.map(region=>region.text).join('\n'):'';
-  const showChat=Boolean(chatRows)&&(chatMode==='auto'&&draft===chatSourceText);
+  const showChat=Boolean(chatRows)&&!editing&&draft===chatSourceText;
   const originalParsed=material?materialText(material,page)||autoText:'';
   const numberFor=id=>`E${String(record.materials.findIndex(row=>row.id===id)+1).padStart(2,'0')}`;
   const available=draftMaterials.filter(value=>`${numberFor(value.id)} ${value.title} ${value.group||''} ${value.name}`.toLowerCase().includes(query.trim().toLowerCase())&&(statusFilter==='all'||statusFilter==='excluded'&&rangeFor(value).excluded||statusFilter==='idle'&&materialStatus(value).tone==='error'||materialStatus(value).tone===statusFilter));
@@ -61,15 +62,15 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   useEffect(()=>()=>onDraftChange?.(false),[]);
   useEffect(()=>{
     const key=`${material?.id}:${page}`;
-    if(formKey.current!==key){formKey.current=key;setDraft(originalParsed);setSaved(originalParsed);setChatMode('auto');setMessage(locatorHint);}
+    if(formKey.current!==key){formKey.current=key;setDraft(originalParsed);setSaved(originalParsed);setEditing(false);setMessage(locatorHint);}
     else if(!dirty&&originalParsed!==saved){setDraft(originalParsed);setSaved(originalParsed);}
   },[material?.id,page,originalParsed,saved,dirty]);
   useEffect(()=>{setAutoText('');setCount(Math.max(material?.coverage?.pageCount||0,material?.pages?.length||1));setZoom(100);},[material?.id]);
   useEffect(()=>{setSelection(value=>value?{...value}:value);},[zoom,focusOriginal]);
   useEffect(()=>{
-    if(!selection||['parsed','unparsed'].includes(selection.origin)||!draft||draft!==originalParsed||located.current===selection)return;
-    located.current=selection;locate(selection,selection.origin==='preview');
-  },[selection,material?.id,page,draft,originalParsed,showChat]);
+    if(!selection||['parsed','unparsed'].includes(selection.origin)||!draft)return;
+    locate(selection,selection.origin==='preview');
+  },[selection,material?.id,page,draft,editing]);
 
   function allowLeave(){return !dirty||window.confirm('当前解析文本尚未保存，是否放弃本次修改？');}
   function updateScope(patch,ids=[selected]){
@@ -97,43 +98,49 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
     const target=region.locator?.page||1;
     if(target!==page&&!allowLeave())return;
     if(target!==page){setPage(target);setAutoText('');}
-    setFocusOriginal(false);setMobilePane('original');setPreviewMode('original');setSelection({unparsedRegionId:region.id,origin:'unparsed'});
+    setFocusOriginal(false);setMobilePane('original');setSelection({unparsedRegionId:region.id,origin:'unparsed'});
     setMessage(`待补录区域 · 第 ${target} 页`);
   }
   function choose(id){if(id===selected){setMobilePane('original');return;}if(!allowLeave())return;setSelected(id);setPage(1);setSelection(null);setAutoText('');setMobilePane('original');}
   function goPage(value){if(value<1||value>pageCount||value===page||!allowLeave())return;setAutoText('');setPage(value);setSelection(null);}
   function locate(target,focus=true){
-    if(showChat&&regionForSelection(regions,target)){
+    if(showChat&&selectedRegions(regions,target).length){
       setMessage('已定位对应解析内容。');
       return;
     }
     const range=parsedRange(draft,target,regions)||
       (!target.regionId&&target.text?.includes('：')?parsedRange(draft,{text:target.text.split('：').at(-1).trim()},[]):null);
     if(!range){setMessage('未能唯一定位对应解析文本，请对照原件核实。');return;}
-    if(showChat){located.current=null;setChatMode('edit');return;}
+    if(!editing){setMessage('已定位对应解析文本。');return;}
     const editor=textarea.current;
     if(editor){if(focus)editor.focus({preventScroll:true});editor.setSelectionRange(range.start,range.end);const before=draft.slice(0,range.start).split('\n').length;editor.scrollTop=Math.max(0,(before-3)*24);setMessage('已定位对应解析文本。');}
   }
   function pickOriginal(text,sourcePage,anchor){
+    if(!text?.trim()){setSelection(null);setMessage('框选范围内没有可定位的内容。');return;}
     if(sourcePage&&sourcePage!==page){
       if(!allowLeave())return;
       setPage(sourcePage);setAutoText('');
     }
     const target={text,...anchor,origin:'preview'};
-    if(!focusOriginal)setPreviewMode('parsed');
+    setFocusOriginal(false);
+    if(window.matchMedia('(max-width:720px)').matches)setMobilePane('parsed');
     setSelection(target);
-    if((!sourcePage||sourcePage===page)&&draft){located.current=target;locate(target);}
+    if(!draft)setMessage('本页暂无解析文本。');
   }
   function pickParsed(event){
     const {value,selectionStart,selectionEnd}=event.currentTarget;
     const target=selectionFromParsed(value,selectionStart,selectionEnd,regions);
     if(target&&!target.regionId&&value===autoText&&['pdf','text'].includes(material?.kind)&&selectionStart===selectionEnd)target.lineIndex=value.slice(0,selectionStart).split('\n').length-1;
-    setSelection(target?{...target,origin:'parsed'}:null);
-
-    setMessage(target?'正在定位原件内容…':locatorHint);
+    pickParsedTarget(target);
   }
-  function pickChatRegion(region){
-    setSelection({text:region.text,regionId:region.id,origin:'parsed'});
+  function pickParsedTarget(target){
+    if(!target){setSelection(null);setMessage(locatorHint);return;}
+    if(target.lineIndices&&draft!==autoText){
+      const parsedLines=target.lineIndices;
+      target={text:target.text,parsedLines};
+    }
+    setSelection({...target,origin:'parsed'});
+    if(window.matchMedia('(max-width:720px)').matches)setMobilePane('original');
     setMessage('正在定位原件内容…');
   }
   function sourceLocated(found){
@@ -143,7 +150,7 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   async function save(){
     if(!material||!draft.trim()||busy||scopeBusy)return;
     setBusy(true);setError('');
-    try{await onSave(material.id,page,draft,originalMaterialText(material,page)||autoText);setSaved(draft);setMessage('解析修正已保存，关联核验事项待复核。');}
+    try{await onSave(material.id,page,draft,originalMaterialText(material,page)||autoText);setSaved(draft);setEditing(false);setSelection(null);setMessage('解析修正已保存，关联核验事项待复核。');}
     catch(issue){setError(issue.message);}finally{setBusy(false);}
   }
   async function importBatch(_data,batch,progress){const result=await onImportBatch(batch,progress);setMessage(result.message);return result;}
@@ -174,8 +181,8 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
     <header className="surface-top materials-heading material-page-top"><div className="surface-title"><h1>材料与案卷</h1><div className="material-overview-metrics library-summary"><span><b>{record.documents.length}</b> 份文书</span><span><b>{draftMaterials.length}</b> 份材料</span><span><b>{counts.ok||0}</b> 份完整</span><span><b>{counts.warn||0}</b> 份可用但待补录</span><span><b>{(counts.idle||0)+(counts.error||0)}</b> 份待解析</span></div></div><div className="top-actions"><Button icon="upload" primary disabled={busy||scopeBusy||dirty||scopeDirty} onClick={()=>setIntake(true)}>批量入卷</Button></div></header>
     <MaterialTaskProgress task={taskProgress}/>
     {counts.warn>0&&<div className="material-incomplete-notice notice amber"><Icon name="issue" size={15}/><b>{counts.warn} 份材料存在待补录区域</b><span>已识别内容可继续核验，待补录区域保留至后续复核。</span></div>}
-    <nav className="materials-narrow-tabs" aria-label="材料查看区域">{[['directory','材料目录'],['original','原件预览'],['parsed','解析原文']].map(([value,label])=><button key={value} aria-pressed={mobilePane===value} onClick={()=>{setMobilePane(value);setFocusOriginal(false);}}>{label}</button>)}</nav>
-    <div className={'materials-grid material-workspace mobile-'+mobilePane+' preview-'+previewMode+(focusOriginal?' focus-original':'')}>
+    <nav className="materials-narrow-tabs" aria-label="材料查看区域">{[['directory','材料目录'],['original','原件'],['parsed','解析文本']].map(([value,label])=><button key={value} aria-pressed={mobilePane===value} onClick={()=>{setMobilePane(value);setFocusOriginal(false);}}>{label}</button>)}</nav>
+    <div className={'materials-grid material-workspace mobile-'+mobilePane+(focusOriginal?' focus-original':'')}>
       <aside className="material-sidebar panel material-directory prototype-material-directory"><div className="pane-heading panel-head between"><div><h2>证据目录</h2><p>{draftMaterials.filter(row=>!rangeFor(row).excluded).length} 份纳入范围 · {scopeDirty?'范围待保存':'范围已保存'}</p></div><Button className="light" disabled={!available.length||busy||scopeBusy} icon="clipboard" onClick={()=>{setCategory('其他证据');setBulkOpen(true);}}>批量分类</Button>{onReparse&&<Button className="light" disabled={busy||scopeBusy||scopeDirty||!available.some(row=>['idle','error'].includes(materialStatus(row).tone)&&!rangeFor(row).excluded)} onClick={parsePending}>解析待处理</Button>}</div>
         <div className="material-tools directory-controls"><label className="search-box"><Icon name="search"/><input aria-label="搜索材料" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape')setQuery('');}} placeholder="搜索文件或编号"/>{query&&<button className="icon-btn" aria-label="清空搜索" onClick={()=>setQuery('')}><Icon name="close" size={14}/></button>}</label><select aria-label="材料状态筛选" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)}><option value="all">全部材料</option><option value="idle">待解析</option><option value="warn">待补录</option><option value="ok">完整</option><option value="excluded">未纳入</option></select>
           <div className="actions"><Button disabled={busy||scopeBusy||!unlockedVisible.length} onClick={()=>updateScope({evidenceScope:'include',evidenceExcludedPages:[]},unlockedVisible)}>全选本页</Button><Button disabled={busy||scopeBusy||!unlockedVisible.length} onClick={()=>updateScope({evidenceScope:'exclude'},unlockedVisible)}>取消本页</Button></div>
@@ -196,19 +203,19 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
         {scopeDirty&&<div className="panel-foot"><small className="muted">范围变更将使受影响文书的核验绑定待更新。</small><div className="actions"><Button disabled={busy||scopeBusy} onClick={()=>{setChanges({});setMessage('已取消本次材料修改。');}}>取消修改</Button><Button primary icon="check" disabled={busy||scopeBusy} onClick={()=>apply(false)}>应用材料范围</Button></div></div>}
       </aside>
       <nav className="material-preview-tabs material-detail panel" aria-label="材料预览方式">
-        <div className="material-preview-title panel-head"><div><strong>{material?.name||'请选择材料'}</strong>{material&&<small>{numberFor(material.id)} · {materialStatus(material).label}</small>}</div>{material&&<div className="top-actions"><Button onClick={()=>{setFocusOriginal(value=>!value);setPreviewMode('original');}}>{focusOriginal?'显示目录':'专注预览'}</Button></div>}</div>
-        <div className="material-preview-toolbar"><div className="material-preview-tab-actions tabs">{[['parsed','结构化原文'],['original','原件定位']].map(([mode,label])=><button key={mode} type="button" aria-pressed={previewMode===mode} onClick={()=>{setPreviewMode(mode);setFocusOriginal(false);}}>{label}</button>)}</div>{material&&<div className="material-toolbar-controls"><PreviewControls compact page={page} count={pageCount} onPage={goPage} zoom={zoom} setZoom={setZoom}/></div>}</div>
+        <div className="material-preview-title panel-head"><div><strong>{material?.name||'请选择材料'}</strong>{material&&<small>{numberFor(material.id)} · {materialStatus(material).label}</small>}</div>{material&&<div className="top-actions"><Button onClick={()=>{setFocusOriginal(value=>!value);}}>{focusOriginal?'显示目录':'专注预览'}</Button></div>}</div>
+        <div className="material-preview-toolbar">{material&&<div className="material-toolbar-controls"><PreviewControls compact page={page} count={pageCount} onPage={goPage} zoom={zoom} setZoom={setZoom}/></div>}</div>
       </nav>
-      <section className="material-original"><header className="pane-heading material-preview-heading"><div><h2>原件预览</h2><p title={material?.name}>{material?.name||'请选择材料'}</p></div>{material&&<div className="top-actions"><Button onClick={()=>setFocusOriginal(value=>!value)}>{focusOriginal?'显示目录':'专注预览'}</Button></div>}</header>
+      <section className="material-original"><header className="pane-heading material-preview-heading"><div><h2>原件</h2><p title={material?.name}>{material?.name||'请选择材料'}</p></div>{material&&<div className="top-actions"><Button onClick={()=>setFocusOriginal(value=>!value)}>{focusOriginal?'显示目录':'专注预览'}</Button></div>}</header>
         {material&&<PreviewControls page={page} count={pageCount} onPage={goPage} zoom={zoom} setZoom={setZoom}/>}
         <div className="original-scroll" id="material-original-scroll"><div className="original-zoom-surface" style={{width:`${zoom}%`}}><OriginalPreview key={material?.id||''} material={material} page={page} selection={selection} sourceFileState={sourceFileState} onTextPick={pickOriginal} onLocated={sourceLocated} onParsed={setAutoText} onPageCount={setCount}/></div></div>
-        {material&&<div className="material-detail-foot"><div className="actions"><Button icon="edit" onClick={()=>{setPreviewMode('parsed');setFocusOriginal(false);setMobilePane('parsed');setChatMode('edit');}}>人工修正</Button>{onReparse&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}</div></div>}
+        {material&&<div className="material-detail-foot"><div className="actions"><Button icon="edit" onClick={()=>{setFocusOriginal(false);setMobilePane('parsed');setEditing(true);}}>人工修正</Button>{onReparse&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}</div></div>}
       </section>
-      <section className={showChat?'material-parsed material-parsed-chat':'material-parsed'}><div className="parsed-tabs"><header className="pane-heading"><div><h2>解析原文</h2><p>{material?materialStatus(material).label:'请选择材料'}</p></div></header>
+      <section className={showChat?'material-parsed material-parsed-chat':'material-parsed'}><div className="parsed-tabs"><header className="pane-heading"><div><h2>解析文本</h2><p>{material?materialStatus(material).label:'请选择材料'}</p></div></header>
         {(material?.error||material?.requiresManualInput||material?.unparsedRegions?.length>0)&&<div className="material-pending-regions"><p>{reviewDisplayMessage(material.error)||'部分区域需要人工补录。'}</p>{material.unparsedRegions?.length>0&&<div className="material-gap-links">{material.unparsedRegions.map((region,index)=><button type="button" className="link" key={region.id} onClick={()=>pickUnparsed(region)}>第 {region.locator?.page||1} 页 · 区域 {index+1} <Icon name="right" size={13}/></button>)}</div>}</div>}
-        {material&&previewMode==='parsed'&&<PreviewControls page={page} count={pageCount} onPage={goPage} zoom={zoom} setZoom={setZoom}/>}
-        <div className="parsed-body" ref={parsedPane}><p className="locator-status" role="status">{message}</p>{showChat?<ChatParsedPreview key={`${material.id}:${material.file?.hash||material.fileId||material.asset||''}:${page}`} material={material} page={page} rows={chatRows} regions={regions} selection={selection} fileState={sourceFileState} onPick={pickChatRegion}/>:<textarea ref={textarea} className="parsed-text" aria-label="解析原文" value={draft} disabled={!material} placeholder="尚无解析文本，可手动补录已核实的原文。" onClick={pickParsed} onKeyUp={event=>{if(event.key.startsWith('Arrow')||['Home','End','PageUp','PageDown'].includes(event.key))pickParsed(event);}} onChange={event=>{setDraft(event.target.value);setSelection(null);setMessage(locatorHint);}}/>}</div>
-        <footer className="parsed-footer">{showChat&&<Button icon="edit" onClick={()=>setChatMode('edit')}>人工修正</Button>}{onReparse&&material&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}<span>{dirty?'有未保存的修改':material?.regions?.some(region=>region.id===`manual-${page}`)?'已人工修正':'解析文本可单独保存'}</span><Button primary disabled={!dirty||!draft.trim()||busy||scopeBusy} onClick={save}>保存解析修正</Button></footer>
+        {material&&<PreviewControls page={page} count={pageCount} onPage={goPage} zoom={zoom} setZoom={setZoom}/>}
+        <div className="parsed-body"><p className="locator-status" role="status">{message}</p>{showChat?<ChatParsedPreview key={`${material.id}:${material.file?.hash||material.fileId||material.asset||''}:${page}`} material={material} page={page} rows={chatRows} regions={regions} selection={selection} fileState={sourceFileState} onPick={pickParsedTarget}/>:!editing&&draft?<ParsedBlocks value={draft} regions={regions} selection={selection} onPick={pickParsedTarget}/>:<textarea ref={textarea} className="parsed-text" aria-label="解析文本" value={draft} disabled={!material} placeholder="尚无解析文本，可手动补录已核实的原文。" onClick={pickParsed} onMouseUp={event=>{if(event.currentTarget.selectionStart!==event.currentTarget.selectionEnd)pickParsed(event);}} onKeyUp={event=>{if(event.key.startsWith('Arrow')||['Home','End','PageUp','PageDown'].includes(event.key))pickParsed(event);}} onChange={event=>{setDraft(event.target.value);setSelection(null);setMessage(locatorHint);}}/>}</div>
+        <footer className="parsed-footer">{material&&draft&&<Button icon="edit" onClick={()=>setEditing(value=>!value)}>{editing?'返回对照':'人工修正'}</Button>}{onReparse&&material&&<Button icon="refresh" disabled={busy||scopeBusy||scopeDirty} onClick={reparse}>重新解析</Button>}<span>{dirty?'有未保存的修改':material?.regions?.some(region=>region.id===`manual-${page}`)?'已人工修正':'解析文本可单独保存'}</span><Button primary disabled={!dirty||!draft.trim()||busy||scopeBusy} onClick={save}>保存解析修正</Button></footer>
       </div></section>
     </div>
     {error&&<p className="material-error error" role="alert">{error}</p>}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { localPdfLib } from '../lib/pdf.js';
 import { cropPixels } from '../lib/chat-preview.js';
-import { regionForSelection } from '../lib/material-location.js';
+import { regionSelection, selectedRegions } from '../lib/material-location.js';
+import { useBoxSelection, intersects } from './useBoxSelection.jsx';
 import './chat-parsed-preview.css';
 
 function usePageRaster(file,kind,page) {
@@ -61,30 +62,48 @@ function AvatarCrop({source,box,error,label}) {
 }
 
 export function ChatParsedPreview({material,page,rows,regions,selection,fileState,onPick}) {
-  const {source,error}=usePageRaster(fileState.file,material.kind,page);
-  const selected=regionForSelection(regions,selection)?.id;
-  const active=useRef(null);
+  const hasAvatar=rows.some(row=>row.items.some(item=>item.avatar));
+  const {source,error}=usePageRaster(hasAvatar?fileState.file:null,material.kind,page);
+  const selected=new Set(selectedRegions(regions,selection).map(region=>region.id));
+  const root=useRef(null);
+  const drag=useBoxSelection(box=>{
+    const ids=new Set([...root.current.querySelectorAll('[data-region-id]')].filter(node=>intersects(node,box)).map(node=>node.dataset.regionId));
+    onPick(regionSelection(regions.filter(region=>ids.has(region.id))));
+  });
   useEffect(()=>{
-    if(selected&&selection?.origin!=='parsed')active.current?.scrollIntoView({block:'nearest'});
-  },[selected,selection]);
+    if(selection?.origin!=='parsed')root.current.querySelector('[data-selected]')?.scrollIntoView({block:'nearest'});
+  },[selection]);
 
   function regionButton(item,row){
     const {region,avatar,box}=item;
-    const selectedRegion=selected===region.id;
+    const selectedRegion=selected.has(region.id);
     const label=avatar?`定位聊天${row.side}侧第 ${row.sequence} 条消息的头像原图`:undefined;
-    return <button key={region.id} type="button" ref={selectedRegion?active:null}
-      className={avatar?'chat-avatar-source':'chat-parsed-region'}
+    return <button key={region.id} type="button"
+      className={avatar?'chat-avatar-source':`chat-parsed-region chat-${item.style}`}
       data-region-id={region.id} data-selected={selectedRegion||undefined}
       aria-label={label} title={avatar?(fileState.error||error||label):undefined}
-      aria-pressed={selectedRegion} onClick={()=>onPick(region)}>
+      aria-pressed={selectedRegion} onClick={()=>onPick(regionSelection([region]))}>
       {avatar?<AvatarCrop source={source} box={box} error={fileState.error||error} label={label}/>:region.text}
     </button>;
   }
 
-  return <div className="chat-parsed-preview" aria-label="聊天解析原文">
-    {rows.map(row=>row.group?<div key={row.items[0].region.id} className={`chat-parsed-message chat-parsed-${row.side==='左'?'left':'right'}`}>
-      <div className="chat-parsed-avatars">{row.items.filter(item=>item.avatar).map(item=>regionButton(item,row))}</div>
-      <div className="chat-parsed-message-text">{row.items.filter(item=>!item.avatar).map(item=>regionButton(item,row))}</div>
-    </div>:<div className="chat-parsed-context" key={row.items[0].region.id}>{row.items.map(item=>regionButton(item,row))}</div>)}
+  return <div className="chat-parsed-preview" aria-label="聊天解析原文" ref={root} {...drag.events}>
+    {drag.overlay}
+    {rows.map(row=>{
+      const key=row.items[0].region.id;
+      if(!row.group)return <div className="chat-parsed-context" key={key}>{row.items.map(item=>regionButton(item,row))}</div>;
+      const avatars=row.items.filter(item=>item.avatar);
+      const captions=row.items.filter(item=>item.style==='caption');
+      const contents=row.items.filter(item=>!item.avatar&&item.style!=='caption');
+      const linked=row.items.some(item=>selected.has(item.region.id));
+      return <div key={key} role="group" aria-label={`聊天${row.side}侧第 ${row.sequence} 条消息`}
+        className={`chat-parsed-message chat-parsed-${row.side==='左'?'left':'right'}`} data-linked={linked||undefined}>
+        {avatars.length>0&&<div className="chat-parsed-avatars">{avatars.map(item=>regionButton(item,row))}</div>}
+        <div className="chat-message-content">
+          {captions.map(item=>regionButton(item,row))}
+          {contents.length>0&&<div className="chat-parsed-message-text">{contents.map(item=>regionButton(item,row))}</div>}
+        </div>
+      </div>;
+    })}
   </div>;
 }

@@ -204,7 +204,7 @@ body:has(.prototype-shell) .prototype-task-modal>.body { overflow: auto; min-hei
 
 
 
-/* 材料台采用目录、可切换的原件/结构化内容和底部固定操作栏。 */
+/* 材料台的原件和解析文本独立滚动，共用页码与缩放工具。 */
 .prototype-shell .materials-workbench.page { padding: 0; max-width: none; margin: 0; width: 100%; }
 .prototype-shell .material-page .materials-heading { padding: 14px 22px 0; min-height: 0; display: flex; align-items: center; gap: 14px; }
 .prototype-shell .material-page .materials-heading .surface-title { flex: 1; display: flex; flex-wrap: nowrap; gap: 14px; }
@@ -233,16 +233,16 @@ body:has(.prototype-shell) .prototype-task-modal>.body { overflow: auto; min-hei
 .prototype-shell .material-page .material-preview-title.panel-head { padding: 10px 14px; gap: 8px; }
 .prototype-shell .material-page .material-preview-title .btn { min-height: 34px; font-size: 12px; }
 .prototype-shell .material-page .material-preview-tabs { padding: 0; border-radius: 8px 8px 0 0; gap: 0; }
-.prototype-shell .material-page .material-preview-tab-actions { padding: 0 12px; }
-.prototype-shell .material-page .material-preview-tab-actions button { padding: 8px 12px; min-height: 39px; font-size: 12px; }
-.prototype-shell .material-page .material-toolbar-controls { display: none; }
-@media(min-width:1100px) {
-  .prototype-shell .material-page .material-preview-toolbar { display: flex; align-items: center; gap: 8px; }
-  .prototype-shell .material-page .material-preview-tab-actions { flex: none; border: 0; }
-  .prototype-shell .material-page .material-toolbar-controls { display: block; flex: 1; min-width: 0; }
+@media(min-width:721px) {
+  .prototype-shell .material-page .material-preview-tabs { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .prototype-shell .material-page .material-preview-title { flex: 1; min-width: 0; }
+  .prototype-shell .material-page .material-preview-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .prototype-shell .material-page .material-toolbar-controls .preview-controls { border: 0; padding: 4px 12px; }
   .prototype-shell .material-page .materials-grid:not(.focus-original) .material-original > .preview-controls,
-  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-parsed .preview-controls { display: none; }
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-original .material-preview-heading p,
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-original .material-preview-heading .top-actions,
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-detail-foot,
+  .prototype-shell .material-page .material-parsed .preview-controls { display: none; }
 }
 
 .prototype-shell .material-page .preview-controls { padding: 5px 12px; }
@@ -251,11 +251,33 @@ body:has(.prototype-shell) .prototype-task-modal>.body { overflow: auto; min-hei
 .prototype-shell .material-page .material-original,.prototype-shell .material-page .material-parsed { min-height: 0; }
 .prototype-shell .material-page .materials-workbench-footer { position: static; box-shadow: 0 -3px 8px #2538560a; padding: 10px 22px; min-height: 60px; }
 @media(min-width:721px) {
-  .prototype-shell .material-page .materials-grid { grid-template-columns: minmax(330px,min(36%,500px)) minmax(0,1fr); align-items: stretch; gap: 0 14px; padding: 0 22px 10px; }
-  .prototype-shell .material-page .materials-grid.preview-original:not(.focus-original) .material-parsed,
-  .prototype-shell .material-page .materials-grid.preview-parsed:not(.focus-original) .material-original,
-  .prototype-shell .material-page .materials-grid.preview-original:not(.focus-original) .material-preview-heading { display: none; }
+  .prototype-shell .material-page .materials-grid { grid-template-columns: clamp(255px,25vw,360px) minmax(0,1.15fr) minmax(0,1fr); align-items: stretch; gap: 0; padding: 0 16px 10px; }
+  .prototype-shell .material-page .material-sidebar { margin-right: 12px; }
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-original { grid-area: 2 / 2; border-radius: 0 0 0 8px; }
+  .prototype-shell .material-page .material-parsed { grid-area: 2 / 3; border-left: 0; border-radius: 0 0 8px 0; }
+  .prototype-shell .material-page .material-original .pane-heading,
+  .prototype-shell .material-page .material-parsed .pane-heading { min-height: 40px; padding: 7px 12px; background: white; border-bottom: 1px solid var(--line); }
+  .prototype-shell .material-page .material-parsed .pane-heading>div { display: flex; align-items: center; gap: 10px; }
   .prototype-shell .material-page .materials-grid.focus-original { grid-template-columns: minmax(0,1fr); }
+  .prototype-shell .material-page .material-preview-tabs { border-bottom: 1px solid var(--line); }
+  .prototype-shell .material-page .material-preview-title.panel-head { border-bottom: 0; }
+  .prototype-shell .material-page .materials-grid:not(.focus-original) .material-original,
+  .prototype-shell .material-page .material-parsed { border-top: 0; }
+}
+@media(min-width:721px) and (max-width:1100px) {
+  .prototype-shell .material-page .prototype-material-directory table { min-width: 0; }
+  .prototype-shell .material-page .prototype-material-directory thead { display: none; }
+  .prototype-shell .material-page .prototype-material-row { display: grid; grid-template-columns: 36px minmax(0,1fr); }
+  .prototype-shell .material-page .prototype-material-row td { border: 0; min-width: 0; }
+  .prototype-shell .material-page .prototype-material-row td:first-child { grid-row: 1 / 3; }
+  .prototype-shell .material-page .prototype-material-row td:last-child { padding-top: 0; grid-column: 2; }
+  .prototype-shell .material-page .prototype-material-row .compact-select { max-width: 100%; }
+  .prototype-shell .material-page .material-preview-title.panel-head { padding: 6px 9px; flex-wrap: nowrap; }
+  .prototype-shell .material-page .material-preview-title strong { font-size: 14px; }
+  .prototype-shell .material-page .material-toolbar-controls .preview-controls { padding: 4px 6px; }
+  .prototype-shell .material-page .material-original .original-scroll { padding: 8px; }
+  .prototype-shell .material-page .parsed-footer>span { flex-basis: 100%; order: -1; }
+  .prototype-shell .material-page .parsed-footer .btn { padding: 5px 7px; }
 }
 @media(max-width:720px) {
   .prototype-shell .material-page .materials-heading,.prototype-shell .material-page .materials-heading .surface-title { flex-wrap: wrap; padding-inline: 10px; }

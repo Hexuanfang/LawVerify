@@ -309,6 +309,38 @@ class Workspace:
                 unused.difference_update(self.owned_blobs(self.root / "cases" / other))
         return unused
 
+    def remove_ocr_cache(self, unused):
+        """只清理当前工作区已无引用的原件，包括中断时仅写入的请求回执。"""
+        root = self.root / "ocr-v3-cache"
+        if not unused or not os.path.lexists(root):
+            return
+        for prefix in directory(root).iterdir():
+            if len(prefix.name) != 2 or not is_digest(prefix.name + "0" * 62):
+                continue
+            for folder in directory(prefix).iterdir():
+                if not is_digest(folder.name) or not folder.name.startswith(prefix.name):
+                    continue
+                folder = directory(folder)
+                entry = folder / "entry.json"
+                requests = folder / "requests"
+                sources = set()
+                if os.path.lexists(entry):
+                    profile = json.loads(read_file(entry, 256 * 1024**2))["payload"]["profile"]
+                    canonical = json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                    if sha256(canonical.encode()).hexdigest() != folder.name:
+                        raise ValueError("OCR 缓存身份不符。")
+                    sources.add(profile["source_sha256"])
+                if os.path.lexists(requests):
+                    for receipt in directory(requests).glob("*.json"):
+                        sources.add(json.loads(read_file(receipt, MAX_MESSAGE))["source_sha256"])
+                if sources and sources <= unused:
+                    if (folder.resolve() != folder or not folder.is_relative_to(root)
+                            or any(path.is_symlink() or path.is_junction() for path in folder.rglob("*"))):
+                        raise ValueError("OCR 缓存路径无效。")
+                    shutil.rmtree(folder)
+            if not any(prefix.iterdir()):
+                prefix.rmdir()
+
     def purge(self, case_id, unused=None):
         trash = self.root / "trash" / case_id
         if not os.path.lexists(trash):
@@ -318,6 +350,7 @@ class Workspace:
         if not os.path.lexists(marker):
             if unused is None:
                 unused = self.removable_blobs(trash)
+            self.remove_ocr_cache(unused)
             for digest in unused:
                 (directory(self.root / "blobs") / digest).unlink(missing_ok=True)
             sync_directory(self.root / "blobs")

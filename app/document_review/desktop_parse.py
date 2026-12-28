@@ -5,7 +5,6 @@ import re
 import sys
 from functools import lru_cache
 from pathlib import Path
-from uuid import uuid4
 
 from retrieval.doclingrag.provenance import verify_digest
 
@@ -128,8 +127,7 @@ def parse_material(source, digest, *, supplement=False, progress=None, cloud=Tru
     if paged:
         from parsing.adapter.cache import parse_cached_visual
 
-        audit = source.parent / ".ocr-v3" / f"{digest}-{uuid4().hex}"
-        cached = parse_cached_visual(source, digest, audit, supplement=supplement, cloud=cloud,
+        cached = parse_cached_visual(source, digest, None, supplement=supplement, cloud=cloud,
                                      max_file_size=MAX_FILE_BYTES, max_pages=MAX_PAGES, progress=progress)
         if progress is not None and cached.audit["cache_hit"]:
             progress(0, 0, "cache")

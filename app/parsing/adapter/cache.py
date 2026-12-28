@@ -315,7 +315,7 @@ def _recover_receipts(root, requests, digest, records, charges):
                 return
 
 
-def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
+def parse_cached_visual(path: Path, digest: str, audit: Path | None, *, threads=4,
                         cloud=True, supplement=False, max_file_size=100 * 1024**2, max_pages=500, progress=None):
     """缓存读取不要求联网；未命中时仅在获准且有凭据的情况下提交。"""
     started = perf_counter()
@@ -353,11 +353,7 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
             except (ValueError, KeyError, TypeError):
                 hit = False
         client = None
-        if hit:
-            audit.mkdir(parents=True, exist_ok=False)
-            write_json(audit / "regions.json", payload["regions"])
-            write_json(audit / "result.json", payload["result"])
-        else:
+        if not hit:
             if not cloud:
                 raise ValueError("没有可复用的解析结果，请授权整份材料进行在线解析。")
             if not credential:
@@ -369,9 +365,6 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
             client = _DocumentClient(requests, digest, reusable, credential)
             conversion, pending, regions, result = parse_document(path, digest, client, max_pages=max_pages,
                                                                     supplement=supplement, progress=progress)
-            audit.mkdir(parents=True, exist_ok=False)
-            write_json(audit / "regions.json", regions)
-            write_json(audit / "result.json", result)
             pending = json.loads(_encoded(pending))
             payload = {"profile": profile, "conversion": _conversion_payload(conversion), "pending": pending,
                        "result": result, "regions": regions}
@@ -381,7 +374,6 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
             _commit(entry, payload)
         if digest_file(path) != digest:
             raise ValueError("原件在解析期间发生变化")
-        write_json(audit / "pending-regions.json", pending)
         after = _receipts(requests, digest)
         new = [row for row in after if row["request_id"] not in prior_ids]
         audit_record = {"cache_hit": hit, "cache_key": key, "policy_version": POLICY_VERSION,
@@ -389,5 +381,10 @@ def parse_cached_visual(path: Path, digest: str, audit: Path, *, threads=4,
                         "receipt_directory": str(requests), "new_usage": _usage(new), "all_usage": _usage(after),
                         "reused_regions": len([row for row in payload["regions"]["requests"] if row.get("request_id")]) if hit
                         else client.reused if client else 0}
-        write_json(audit / "cache.json", audit_record)
+        if audit is not None:
+            audit.mkdir(parents=True, exist_ok=False)
+            write_json(audit / "regions.json", payload["regions"])
+            write_json(audit / "result.json", payload["result"])
+            write_json(audit / "pending-regions.json", pending)
+            write_json(audit / "cache.json", audit_record)
         return CachedVisual(conversion, payload["result"]["status"], pending, payload["regions"], audit_record)

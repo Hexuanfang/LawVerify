@@ -305,15 +305,30 @@ class WorkspaceTests(unittest.TestCase):
         digest = self.workspace.handle({"op": "storeWorkspaceBlob", "caseId": "old", "file": "input-1.bin"})
         self.assertEqual(self.save("old", 1, "Old", digest), 2)
         self.assertEqual(self.save("other", 0, "Other", digest), 1)
+        cache = self.workspace.root / "ocr-v3-cache"
+        profile = {"source_sha256": digest}
+        key = sha256(json.dumps(profile, separators=(",", ":")).encode()).hexdigest()
+        entry = cache / key[:2] / key
+        entry.mkdir(parents=True)
+        (entry / "entry.json").write_text(json.dumps({"payload": {"profile": profile}}))
+        interrupted = cache / "aa" / ("a" * 64) / "requests"
+        interrupted.mkdir(parents=True)
+        (interrupted / "request.json").write_text(json.dumps(profile))
+        unrelated = cache / "bb" / ("b" * 64) / "requests"
+        unrelated.mkdir(parents=True)
+        (unrelated / "request.json").write_text(json.dumps({"source_sha256": "c" * 64}))
         with self.assertRaisesRegex(RequestError, "VERSION_CONFLICT"):
             self.workspace.handle({"op": "deleteWorkspaceCase", "caseId": "old", "revision": 1})
         self.assertTrue(self.workspace.handle({"op": "deleteWorkspaceCase", "caseId": "old", "revision": 2}))
         reopened = Workspace(self.workspace.root, self.staging)
         self.assertEqual(reopened.blob(digest), b"shared")
+        self.assertTrue(entry.is_dir() and interrupted.is_dir())
         self.assertEqual(reopened.handle({"op": "listWorkspaceCases"}), ["other"])
         self.assertTrue(reopened.handle({"op": "stageWorkspaceBlob", "file": "input-2.bin", "hash": digest}))
         self.assertEqual((self.staging / "input-2.bin").read_bytes(), b"shared")
         self.assertTrue(reopened.handle({"op": "deleteWorkspaceCase", "caseId": "other", "revision": 1}))
+        self.assertFalse(entry.exists() or interrupted.exists())
+        self.assertTrue(unrelated.is_dir())
         with self.assertRaises(FileNotFoundError):
             reopened.blob(digest)
         with self.assertRaisesRegex(RequestError, "VERSION_CONFLICT"):

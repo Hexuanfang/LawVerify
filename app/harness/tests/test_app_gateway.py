@@ -20,6 +20,19 @@ from evidence_harness.runtime.config import Endpoint
 
 
 class AppGatewayTests(unittest.TestCase):
+    def test_pkulaw_only_excludes_yuandian_from_statutes_cases_and_revision_fallback(self):
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2]), *sys.path]), \
+                patch.dict(os.environ, {"LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_MCP_PROVIDERS": "pkulaw"}):
+            legal = LegalMCP({"primary": "yuandian"})
+            self.assertEqual(legal.order, ("pkulaw",))
+            with patch.object(legal, "_attempt", return_value=("NOT_FOUND", [])) as attempt:
+                legal.statute("测试法", "第一条")
+                legal.search_cases("争点")
+                legal._case("测试案号", None, None, "reasoning", timeout=5, order=("pkulaw", "yuandian"))
+                self.assertEqual([call.args[0] for call in attempt.call_args_list], ["pkulaw"] * 3)
+            with self.assertRaisesRegex(HarnessError, "NOT_CONFIGURED"):
+                legal.connect("https://open.chineselaw.com/mcp", "test-token", monotonic() + 5)
+
     def test_only_admission_limit_retries_same_request_for_model_and_mcp(self):
         origin = "http://127.0.0.1:8788"
         endpoint = Endpoint(origin + "/api/ai/chat/completions", "LAWVERIFY_CLOUD_TOKEN", 5)

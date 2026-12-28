@@ -47,7 +47,16 @@ function ensurePasswordHash(passwordHash: string | null | undefined) {
 }
 
 export function verifyToken(token: string) {
-  return jwt.verify(token, config.JWT_SECRET) as AuthClaims
+  const claims = jwt.verify(token, config.JWT_SECRET) as AuthClaims & { purpose?: string }
+  if (claims.purpose !== undefined) throw new AppError('请先登录。', 401, 'INVALID_TOKEN')
+  return claims
+}
+
+function loginTokens(claims: AuthClaims, autoLogin?: boolean) {
+  const token = signToken(claims)
+  if (!autoLogin) return { token }
+  const resumeToken = jwt.sign({ ...claims, purpose: 'desktop-resume' }, config.JWT_SECRET, { expiresIn: '7d' })
+  return { token, resumeToken, resumeUntil: sessionExpiry(resumeToken) }
 }
 
 function sessionExpiry(token: string) {
@@ -463,19 +472,19 @@ export async function loginAccount(input: LoginAccountInput) {
       throw new AppError('当前组织不存在。', 404, 'ORG_NOT_FOUND')
     }
 
-    const token = signToken({
+    const tokens = loginTokens({
       sub: user.id,
       organizationId: organization.id,
       membershipId: membership.id,
       role: membership.role,
       email: user.email,
       sessionId,
-    })
+    }, input.autoLogin)
 
-    await persistSession(user.id, sessionId, token, passwordHash)
+    await persistSession(user.id, sessionId, tokens.resumeToken ?? tokens.token, passwordHash)
 
     return {
-      token,
+      ...tokens,
       user: {
         id: user.id,
         email: user.email,
@@ -489,14 +498,14 @@ export async function loginAccount(input: LoginAccountInput) {
     }
   }
 
-  return loginStoredAccount({ email, password: input.password }, sessionId)
+  return loginStoredAccount({ email, password: input.password, autoLogin: input.autoLogin }, sessionId)
 }
 
-export async function loginPhoneAccount(phone: string, client: PoolClient) {
-  return loginStoredAccount({ phone }, randomUUID(), client)
+export async function loginPhoneAccount(phone: string, client: PoolClient, autoLogin?: boolean) {
+  return loginStoredAccount({ phone, autoLogin }, randomUUID(), client)
 }
 
-async function loginStoredAccount(input: LoginAccountInput | { phone: string }, sessionId: string, client?: PoolClient) {
+async function loginStoredAccount(input: LoginAccountInput | { phone: string; autoLogin?: boolean }, sessionId: string, client?: PoolClient) {
   const account = await findStoredLoginAccount(input, client)
   const phone = 'phone' in input ? input.phone : undefined
   if (!account) {
@@ -507,16 +516,16 @@ async function loginStoredAccount(input: LoginAccountInput | { phone: string }, 
     throw new AppError('邮箱或密码错误。', 401, 'INVALID_CREDENTIALS')
   }
 
-  const token = signToken({
+  const tokens = loginTokens({
     sub: account.user_id,
     organizationId: account.organization_id,
     membershipId: account.membership_id,
     role: account.role,
     email: account.email,
     sessionId,
-  })
+  }, input.autoLogin)
 
-  await persistSession(account.user_id, sessionId, token, passwordHash, phone, client)
+  await persistSession(account.user_id, sessionId, tokens.resumeToken ?? tokens.token, passwordHash, phone, client)
 
   await recordAuditEvent({
     organizationId: account.organization_id,
@@ -527,7 +536,7 @@ async function loginStoredAccount(input: LoginAccountInput | { phone: string }, 
   }, client)
 
   return {
-    token,
+    ...tokens,
     user: {
       id: account.user_id,
       email: account.email,
@@ -539,6 +548,42 @@ async function loginStoredAccount(input: LoginAccountInput | { phone: string }, 
       role: account.role,
     },
   }
+}
+
+export async function resumeAccount(token: string) {
+  const invalid = new AppError('自动登录已失效，请重新登录。', 401, 'INVALID_SESSION')
+  let claims: AuthClaims & { purpose?: string }
+  try {
+    claims = jwt.verify(token, config.JWT_SECRET) as typeof claims
+  } catch {
+    throw invalid
+  }
+  if (claims.purpose !== 'desktop-resume') throw invalid
+  const profile = await getCurrentActorProfile(claims)
+  const next = loginTokens({
+    sub: profile.user.id, email: profile.user.email, role: profile.organization.role,
+    organizationId: profile.organization.id, membershipId: profile.organization.membershipId,
+    sessionId: claims.sessionId,
+  }, true)
+  const previousExpiry = sessionExpiry(token)
+  // 仅在用户确认续登时延长有效期，旧凭据不能再次延长会话。
+  if (!isDatabaseEnabled()) {
+    await updateDevStore(store => {
+      const user = store.users.find(item => item.id === claims.sub && item.status === 'active')
+      const session = user?.sessions?.find(item => item.id === claims.sessionId)
+      if (!session || session.revokedAt || session.expiresAt !== previousExpiry || Date.parse(previousExpiry) <= Date.now()) {
+        throw invalid
+      }
+      session.expiresAt = next.resumeUntil!
+    })
+  } else {
+    const updated = await query(`UPDATE account_sessions s SET expires_at = $4
+      FROM users u WHERE u.id = s.user_id AND u.status = 'active' AND s.user_id = $1 AND s.id = $2
+      AND s.revoked_at IS NULL AND s.expires_at = $3 AND s.expires_at > NOW()`,
+    [claims.sub, claims.sessionId, previousExpiry, next.resumeUntil])
+    if (!updated.rowCount) throw invalid
+  }
+  return { ...profile, ...next }
 }
 
 export async function getCurrentActorProfile(claims: AuthClaims | AuthenticatedActor) {

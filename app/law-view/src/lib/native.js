@@ -82,7 +82,7 @@ export async function accountRequest(action, body, token) {
     payload:JSON.stringify({action,body,token}),
   }));
   if(status>=200&&status<300&&envelope?.success===true) {
-    if(['profile','entitlements','login','register','phone/login','phone/register'].includes(action)
+    if(['profile','entitlements','login','register','phone/login','phone/register','saved-login','resume'].includes(action)
         &&(!envelope.data||typeof envelope.data!=='object'||Array.isArray(envelope.data)))
       throw new Error('账号服务回执无效，请重试。');
     return envelope.data;

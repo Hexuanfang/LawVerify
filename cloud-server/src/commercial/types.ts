@@ -31,4 +31,5 @@ export interface RegisterAccountInput {
 export interface LoginAccountInput {
   email: string
   password: string
+  autoLogin?: boolean
 }

@@ -8,7 +8,7 @@ import { registerAccount } from '../commercial/auth-service.js'
 import { config } from '../config.js'
 import { updateDevStore } from '../infrastructure/dev-store.js'
 
-test('账号设置允许本人更新资料，并在修改密码时换发令牌', async () => {
+test('账号设置允许本人更新资料，并在修改密码时换发令牌', async (t) => {
   const previous = { root: config.cloudServerRoot, database: config.DATABASE_URL }
   const scratch = path.resolve(previous.root, '..', '.work')
   await mkdir(scratch, { recursive: true })
@@ -37,6 +37,29 @@ test('账号设置允许本人更新资料，并在修改密码时换发令牌',
       return (await response.json()).data.token as string
     }
     const otherToken = await login(originalPassword)
+    const auto = await request('/login', 'POST', { email, password: originalPassword, autoLogin: true })
+    const saved = (await auto.json()).data
+    assert.equal((await request('/profile', 'GET', undefined, saved.resumeToken)).status, 401)
+    assert.equal((await request('/resume', 'POST', undefined, otherToken)).status, 401)
+    const week = 7 * 86400000
+    const expiry = Date.parse(saved.resumeUntil)
+    t.mock.timers.enable({ apis: ['Date'], now: expiry - 1000 })
+    try {
+      const resumed = await request('/resume', 'POST', undefined, saved.resumeToken)
+      assert.equal(resumed.status, 200)
+      const renewed = (await resumed.json()).data
+      assert.equal(Date.parse(renewed.resumeUntil), Date.now() + week)
+      assert.equal((await request('/resume', 'POST', undefined, saved.resumeToken)).status, 401)
+      assert.equal((await request('/profile', 'GET', undefined, renewed.token)).status, 200)
+      t.mock.timers.tick(week)
+      assert.equal((await request('/resume', 'POST', undefined, renewed.resumeToken)).status, 401)
+    } finally {
+      t.mock.timers.reset()
+    }
+    const another = await request('/login', 'POST', { email, password: originalPassword, autoLogin: true })
+    const signedIn = (await another.json()).data
+    assert.equal((await request('/logout', 'POST', {}, signedIn.token)).status, 200)
+    assert.equal((await request('/resume', 'POST', undefined, signedIn.resumeToken)).status, 401)
     const renamed = await request('/profile', 'PUT', { organizationName: '仅修改律所' }, owner.token)
     assert.equal(renamed.status, 200)
     assert.equal((await renamed.json()).data.user.name, legacyName)

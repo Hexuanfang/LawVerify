@@ -590,7 +590,8 @@ export function App(){
     if(!isCurrent())return;
     if(nextProfile)setProfile(nextProfile);
     setPointsWarning(balance!==null&&balance<=0?balance:null);
-    setNotice(balanceNotice);
+    setNotice(identity.autoLoginUnavailable?{message:'自动登录凭据保存失败，下次请重新登录。'}:balanceNotice);
+    setError('');
     const next={mode:identity.mode,identity:identity.identity||'',...(identity.token?{token:identity.token}:{})};
     setSession(next);sessionStorage.setItem(keys.session,JSON.stringify(next));setView('library');
   }

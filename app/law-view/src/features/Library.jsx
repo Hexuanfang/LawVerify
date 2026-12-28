@@ -9,18 +9,51 @@ import { pendingReviewDocuments, reviewCaseCause } from '../lib/harness.js';
 import { caseDocuments, caseProcedureLabel, caseReferenceNumbers, caseStageLabel } from '../lib/case-documents.js';
 import { taskOverview } from '../lib/audit-tasks.js';
 
-export function Auth({onEnter}){
+const demoLoginKey='lawverify.demo-login.v1';
+const week=7*24*60*60*1000;
+
+function demoLogin(){
+  const saved=JSON.parse(localStorage.getItem(demoLoginKey));
+  if(!saved)return {};
+  if(saved.identity && saved.until>Date.now())return saved;
+  localStorage.removeItem(demoLoginKey);
+  return {expired:true};
+}
+
+export function Auth({onEnter,initialError}){
   const native=nativeAvailable();
-  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [busy,setBusy]=useState(true),[error,setError]=useState(initialError);
+  const [savedIdentity,setSavedIdentity]=useState('');
   const [currentVersion,setCurrentVersion]=useState(null);
   const [updateVersion,setUpdateVersion]=useState(null);
   useEffect(()=>{
-    if(!native)return;
     let live=true;
-    currentAppVersion().then(version=>{if(live)setCurrentVersion(version);}).catch(()=>{});
-    checkSystemUpdate().then(version=>{if(live)setUpdateVersion(version);}).catch(()=>{});
+    if(native){
+      currentAppVersion().then(version=>{if(live)setCurrentVersion(version);}).catch(()=>{});
+      checkSystemUpdate().then(version=>{if(live)setUpdateVersion(version);}).catch(()=>{});
+    }
+    async function loadSavedLogin(){
+      try{
+        const saved=native?await accountRequest('saved-login'):demoLogin();
+        if(!live)return;
+        setSavedIdentity(saved.identity||'');
+        if(saved.identity)setError('');
+        if(saved.expired)setError('超过一周未登录，请重新登录。');
+      }catch(issue){if(live)setError(issue.message);}
+      finally{if(live)setBusy(false);}
+    }
+    loadSavedLogin();
     return ()=>{live=false;};
   },[native]);
+  async function switchAccount(){
+    setBusy(true);setError('');
+    try{
+      if(native)await accountRequest('forget-login');
+      else localStorage.removeItem(demoLoginKey);
+      setSavedIdentity('');
+    }catch(issue){setError(issue.message);}
+    finally{setBusy(false);}
+  }
   async function sendCode({phone,purpose}){
     if(!native){setError('演示验证码为 123456（未发送短信）。');return {challengeId:'demo-code',retryAfterSeconds:10,expiresInSeconds:300};}
     setBusy(true);setError('');
@@ -29,25 +62,34 @@ export function Auth({onEnter}){
   }
   async function submit(action,credentials){
     const register=action.endsWith('register'),phoneMode=action.startsWith('phone/');
+    const resume=action==='resume';
     if(register&&(credentials.ownerName.length<2||credentials.organizationName.length<2)){setError('请填写有效的机构名称及姓名。');return;}
     if(native){
       setBusy(true);setError('');
       try{
         const data=await accountRequest(action,credentials);
-        await onEnter({mode:'online',identity:data.user.email||data.user.phone,token:data.token,profile:{name:data.user.name,
-          organization:data.organization.name,email:data.user.email,phone:data.user.phone,pointsBalance:data.pointsBalance}});
-      }catch(issue){setError(issue.message||String(issue));}finally{setBusy(false);}
+        await onEnter({mode:'online',identity:credentials.identity||credentials.phone||data.user.email,token:data.token,
+          autoLoginUnavailable:data.autoLoginUnavailable,profile:{name:data.user.name,organization:data.organization.name,
+          email:data.user.email,phone:data.user.maskedPhone||data.user.phone,pointsBalance:data.pointsBalance}});
+      }catch(issue){
+        if(resume && issue.status===401)setSavedIdentity('');
+        setError(issue.message||String(issue));
+      }finally{setBusy(false);}
       return;
     }
     if(phoneMode&&(credentials.challengeId!=='demo-code'||credentials.code!=='123456')){setError('请输入演示验证码 123456。');return;}
-    const identity=phoneMode?credentials.phone.slice(0,3)+'****'+credentials.phone.slice(-4):credentials.email.replace(/^(.).*?@/,'$1***@');
+    const identity=resume?credentials.identity:phoneMode?credentials.phone.slice(0,3)+'****'+credentials.phone.slice(-4):credentials.email.replace(/^(.).*?@/,'$1***@');
+    if(resume && demoLogin().identity!==identity){
+      setSavedIdentity('');setError('自动登录已失效，请重新登录。');return;
+    }
+    if(resume||credentials.autoLogin)localStorage.setItem(demoLoginKey,JSON.stringify({identity,until:Date.now()+week}));
     await onEnter({mode:'demo',identity,profile:register?{name:credentials.ownerName,organization:credentials.organizationName}:null});
   }
   function website(page){
     if(native)openAccountWebsite(page).catch(issue=>setError(issue.message||String(issue)));
     else setError(page==='register'?'当前为离线演示工作台，暂未接入官网注册。':'当前为离线演示工作台，可在正式版打开产品官网。');
   }
-  return <AuthEntry busy={busy} error={error} demo={!native} currentVersion={currentVersion} updateVersion={updateVersion} onClearError={()=>setError('')} onSubmit={submit}
+  return <AuthEntry savedIdentity={savedIdentity} onSwitch={switchAccount} busy={busy} error={error} demo={!native} currentVersion={currentVersion} updateVersion={updateVersion} onClearError={()=>setError('')} onSubmit={submit}
     onSendCode={sendCode} onWebsite={website} onUpdate={()=>website('download')}/>;
 }
 
@@ -58,6 +100,13 @@ export function AccountPage({profile,session,onSave,onBack,onLogout,backLabel='�
   const [name,setName]=useState(profile.name);
   const [organization,setOrganization]=useState(profile.organization);
   const [profileMessage,setProfileMessage]=useState('');
+  async function logout(){
+    try{
+      if(native)await accountRequest('forget-login');
+      else localStorage.removeItem(demoLoginKey);
+      await onLogout();
+    }catch(issue){setProfileMessage(issue.message);}
+  }
   const [passwords,setPasswords]=useState({current:'',next:'',confirmation:''});
   const [passwordError,setPasswordError]=useState(''),[passwordMessage,setPasswordMessage]=useState('');
   const changed=name.trim()!==profile.name||organization.trim()!==profile.organization;
@@ -120,7 +169,7 @@ export function AccountPage({profile,session,onSave,onBack,onLogout,backLabel='�
           {native?<details className="options account-password"><summary><span>修改密码</span><Icon name="down" size={15}/></summary><div className="stack"><p className="small-text">正式账号密码由账户中心管理。</p><Button className="light" onClick={()=>openAccountWebsite('account').catch(issue=>setProfileMessage(issue.message||String(issue)))}>前往账户中心</Button></div></details>:<details className="options account-password"><summary><span>修改密码</span><Icon name="down" size={15}/></summary><div><form onSubmit={savePassword} autoComplete="off"><p className="small-text">当前为示例密码修改流程，请使用虚构数据。</p>{[['current','当前密码'],['next','新密码','至少 8 位'],['confirmation','确认新密码']].map(([field,label,placeholder])=><label className="field" key={field}>{label}<input type="password" autoComplete="off" value={passwords[field]} placeholder={placeholder} onChange={event=>changePassword(field,event.target.value)}/></label>)}<Button type="submit" primary disabled={Object.values(passwords).some(value=>!value)}>修改密码</Button>{passwordError&&<p className="account-message error" role="alert">{passwordError}</p>}{passwordMessage&&<p className="account-message ok" role="status">{passwordMessage}</p>}</form></div></details>}
         </div></section><section className="panel"><header className="panel-head"><h2>本地资源与积分</h2></header><div className="pad"><div className="service-row"><span>本地检索资源</span><span className="status green">已准备</span></div><div className="service-row"><span>{native?'账户积分':'本示例实际扣费'}</span><b>{native?(balance==null?'待查询':balance.toLocaleString('zh-CN')):0}</b></div></div></section></div>
       </div>
-      <section className="panel account-footer"><div><b>登录状态</b><p>{online?'已登录，退出后可重新登录并继续已有案件。':native?'当前使用离线工作台。':signedIn?'示例账号已登录。':'当前使用离线演示。'}</p></div><Button className="light" icon="left" onClick={onLogout}>{online||signedIn?'退出登录':'登录账号'}</Button></section>
+      <section className="panel account-footer"><div><b>登录状态</b><p>{online?'已登录，退出后可重新登录并继续已有案件。':native?'当前使用离线工作台。':signedIn?'示例账号已登录。':'当前使用离线演示。'}</p></div><Button className="light" icon="left" onClick={logout}>{online||signedIn?'退出登录':'登录账号'}</Button></section>
     </main></div>;
 
 }

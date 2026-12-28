@@ -59,6 +59,14 @@
 .lv-card label, .lv-field { display: grid; gap: 6px; color: var(--ink); font-size: 13px; font-weight: 600; }
 .lv-card input { width: 100%; min-height: 45px; padding: 10px 13px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface-2); color: var(--ink); font-size: 14px; font-weight: 400; }
 .lv-card input::placeholder { color: var(--ink-3); }
+.lv-card .lv-auto-login { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; cursor: pointer; }
+.lv-auto-login input { width: 16px; min-height: 16px; margin: 0; padding: 0; accent-color: var(--brand-blue); cursor: pointer; }
+.lv-auto-login span { color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.lv-confirm { display: grid; gap: 12px; margin-top: 26px; }
+.lv-confirm p { color: var(--ink-2); }
+.lv-confirm strong { overflow-wrap: anywhere; font-size: 18px; margin-bottom: 12px; }
+.lv-switch { min-height: 42px; background: transparent; color: var(--brand-blue); border: 1px solid var(--line-2); border-radius: 7px; }
+.lv-switch:hover:enabled { background: var(--surface-2); }
 .lv-secret { position: relative; }
 .lv-secret input { padding-right: 47px; }
 .lv-secret button { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 40px; display: grid; place-items: center; border: 0; background: transparent; color: var(--ink-3); }

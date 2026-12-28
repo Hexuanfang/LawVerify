@@ -56,7 +56,7 @@ impl AccountAction {
             return Self::Other;
         };
         match text(&request, "action") {
-            Some("login" | "register" | "phone/login" | "phone/register") => Self::SignIn,
+            Some("login" | "register" | "phone/login" | "phone/register" | "resume") => Self::SignIn,
             Some("profile") => text(&request, "token").map_or(Self::Other, |token| Self::Profile(token.to_owned())),
             Some("logout") => text(&request, "token").map_or(Self::Other, |token| Self::Logout(token.to_owned())),
             _ => Self::Other,

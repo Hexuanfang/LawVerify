@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
-import { changeAccountPassword, getCurrentActorProfile, loginAccount, loginPhoneAccount, logoutAccount, registerAccount, updateAccountProfile, verifyToken } from '../commercial/auth-service.js'
+import { changeAccountPassword, getCurrentActorProfile, loginAccount, loginPhoneAccount, logoutAccount, registerAccount, resumeAccount, updateAccountProfile, verifyToken } from '../commercial/auth-service.js'
 import { sendPhoneCode, withVerifiedPhoneCode } from '../commercial/phone-code.js'
 import { createUserFeedback } from '../feedback-service.js'
 import { getBillingAccountSummary, getUsageSummary, listRechargePointLedger } from '../billing-service.js'
@@ -25,6 +25,7 @@ const registerSchema = z.object({
 })
 
 const loginSchema = z.object({
+  autoLogin: z.boolean().optional(),
   email: z.string().min(1, '请输入注册邮箱。'),
   password: z.string().min(6, '密码至少 6 位。'),
 })
@@ -97,6 +98,7 @@ accountRouter.post('/register', async (request, response) => {
 })
 
 accountRouter.post('/login', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store')
   const started = Date.now()
   const payload = loginSchema.parse(request.body ?? {})
   await sendLoginResult(request, response, await loginAccount(payload), started)
@@ -118,8 +120,17 @@ accountRouter.post('/phone/register', async (request, response) => {
 accountRouter.post('/phone/login', async (request, response) => {
   response.setHeader('Cache-Control', 'no-store')
   const started = Date.now()
-  const payload = phoneLoginSchema.parse(request.body ?? {})
-  const result = await withVerifiedPhoneCode(payload, 'login', client => loginPhoneAccount(payload.phone, client))
+  const payload = phoneLoginSchema.extend({ autoLogin: z.boolean().optional() }).parse(request.body ?? {})
+  const result = await withVerifiedPhoneCode(payload, 'login', client => loginPhoneAccount(payload.phone, client, payload.autoLogin))
+  await sendLoginResult(request, response, result, started)
+})
+
+accountRouter.post('/resume', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store')
+  const started = Date.now()
+  const authorization = request.header('authorization')
+  if (!authorization?.startsWith('Bearer ')) throw new AppError('请先登录。', 401, 'UNAUTHORIZED')
+  const result = await resumeAccount(authorization.slice(7).trim())
   await sendLoginResult(request, response, result, started)
 })
 

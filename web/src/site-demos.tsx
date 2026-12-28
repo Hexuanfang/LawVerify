@@ -41,7 +41,7 @@ interface DemoSentence {
 
 const demoSentences: DemoSentence[] = [
   {
-    text: '原告与被告于 2025 年 3 月 1 日签订《设备买卖合同》，约定货款总额 48 万元。',
+    text: '原告与被告于 2025/03/01签订《设备买卖合同》，约定货款总额 48 万元。',
     status: 'support',
     evidence: '证据 1《设备买卖合同》',
     page: '第 1 页',
@@ -49,11 +49,11 @@ const demoSentences: DemoSentence[] = [
     note: '合同记载的总价款与文书一致。',
   },
   {
-    text: '原告已于 2025 年 4 月 10 日完成全部设备交付，被告当场验收合格。',
+    text: '原告已于 2025/04/10完成全部设备交付，被告当场验收合格。',
     status: 'insufficient',
     evidence: '证据 2《送货单》',
     page: '第 1 页',
-    quote: '收货人：王某，2025.4.10',
+    quote: '收货人：王某，2025/04/10',
     note: '仅有签收记录，未见“验收合格”的记载。',
   },
   {
@@ -61,7 +61,7 @@ const demoSentences: DemoSentence[] = [
     status: 'conflict',
     evidence: '证据 4《银行转账回单》',
     page: '第 1 页',
-    quote: '2025-05-06 转账 100,000.00 元，附言：设备首款',
+    quote: '2025/05/06 转账 100,000.00 元，附言：设备首款',
     note: '转账回单显示被告已支付 10 万元首款。',
   },
 ]
@@ -247,8 +247,8 @@ export function SectionTitle({ kicker, title, children }: { kicker?: string; tit
 
 // 每句话右侧对齐一条批注，像在文书里看批注。纯 CSS 动效：下划线和批注按句依次出现；减少动态效果时直接显示完成状态。
 const heroNotes: Array<{ before: string; mark: string; after: string; tone: 'support' | 'warn' | 'conflict'; icon: string; label: string; detail: string }> = [
-  { before: '原告与被告于 2025 年 3 月 1 日', mark: '签订《设备买卖合同》', after: '，约定货款总额 48 万元。', tone: 'support', icon: '✓', label: '支持', detail: '证据 1 合同 · 第 1 页' },
-  { before: '原告已于 2025 年 4 月 10 日完成全部设备交付，被告', mark: '当场验收合格', after: '。', tone: 'warn', icon: '!', label: '证据不足', detail: '送货单仅有签收，未见验收记录' },
+  { before: '原告与被告于 2025/03/01', mark: '签订《设备买卖合同》', after: '，约定货款总额 48 万元。', tone: 'support', icon: '✓', label: '支持', detail: '证据 1 合同 · 第 1 页' },
+  { before: '原告已于 2025/04/10完成全部设备交付，被告', mark: '当场验收合格', after: '。', tone: 'warn', icon: '!', label: '证据不足', detail: '送货单仅有签收，未见验收记录' },
   { before: '被告至今', mark: '未支付任何货款', after: '。', tone: 'conflict', icon: '✕', label: '矛盾', detail: '转账回单：已付首款 10 万元' },
   { before: '依据', mark: '《合同法》第一百五十九条', after: '，被告应当按照约定的数额支付价款。', tone: 'conflict', icon: '✕', label: '法条已废止', detail: '现行：《民法典》第六百二十六条' },
   { before: '类案', mark: '（2024）京01XX民初XXXX号', after: '判决亦持相同观点。', tone: 'warn', icon: '!', label: '案号未能核实', detail: '法院官网未查到该案号，不代表案号有误' },
@@ -382,12 +382,12 @@ function SceneEvidence({ active }: { active: boolean }) {
       <div className="se-desk">
         <div className="se-paper se-doc">
           <span className="se-paper-label">答辩状 · 第 2 句</span>
-          <p>被告已于 2025 年 5 月 6 日向原告<mark className="se-hl">付清全部货款</mark>，不存在欠款。</p>
+          <p>被告已于 2025/05/06向原告<mark className="se-hl">付清全部货款</mark>，不存在欠款。</p>
         </div>
         <div className="se-paper se-receipt">
           <span className="se-paper-label">证据 4 · 银行转账回单</span>
           <dl>
-            <div><dt>交易日期</dt><dd>2025-05-06</dd></div>
+            <div><dt>交易日期</dt><dd>2025/05/06</dd></div>
             <div><dt>付款方</dt><dd>被告</dd></div>
             <div><dt>金额</dt><dd><mark className="se-hl">100,000.00 元</mark></dd></div>
             <div><dt>附言</dt><dd><mark className="se-hl">设备首款</mark></dd></div>
@@ -737,7 +737,7 @@ function WfMaterials() {
         <span className="wf-insight-head">原件理解 · 证据 4《银行转账回单》</span>
         <dl>
           <div><dt>证明目的</dt><dd>被告已支付部分货款</dd></div>
-          <div><dt>关键事实</dt><dd>2025-05-06 转账 100,000.00 元</dd></div>
+          <div><dt>关键事实</dt><dd>2025/05/06 转账 100,000.00 元</dd></div>
           <div><dt>证明局限</dt><dd>附言仅写“设备首款”，未注明对应合同编号</dd></div>
         </dl>
         <span className="wf-insight-tag">律师关注：与起诉状“未支付任何货款”的表述不一致</span>
@@ -746,7 +746,7 @@ function WfMaterials() {
   )
 }
 
-const wfDraft = '对证据 4《银行转账回单》的真实性无异议，但对其证明目的有异议。该回单显示被告已于 2025 年 5 月 6 日支付首款 10 万元，原告据此主张的欠款金额应相应扣减为 38 万元……'
+const wfDraft = '对证据 4《银行转账回单》的真实性无异议，但对其证明目的有异议。该回单显示被告已于 2025/05/06支付首款 10 万元，原告据此主张的欠款金额应相应扣减为 38 万元……'
 
 function WfWriting({ active }: { active: boolean }) {
   const reducedMotion = usePrefersReducedMotion()
@@ -803,9 +803,9 @@ function WfReview() {
     <div className="wf-visual wf-v-review">
       <div className="wf-doc">
         <p className="wf-doc-title">质证意见（定稿）</p>
-        <p className="wf-review-line"><span>原告与被告于 2025 年 3 月 1 日签订《设备买卖合同》，约定货款总额 48 万元。</span><Stamp tone="ok">支持</Stamp></p>
-        <p className="wf-review-line"><span>原告已于 2025 年 4 月 10 日完成全部设备交付，被告当场验收合格。</span><Stamp tone="warn">证据不足</Stamp></p>
-        <p className="wf-review-line"><span>被告已于 2025 年 5 月 6 日支付首款 10 万元。</span><Stamp tone="ok">支持</Stamp></p>
+        <p className="wf-review-line"><span>原告与被告于 2025/03/01签订《设备买卖合同》，约定货款总额 48 万元。</span><Stamp tone="ok">支持</Stamp></p>
+        <p className="wf-review-line"><span>原告已于 2025/04/10完成全部设备交付，被告当场验收合格。</span><Stamp tone="warn">证据不足</Stamp></p>
+        <p className="wf-review-line"><span>被告已于 2025/05/06支付首款 10 万元。</span><Stamp tone="ok">支持</Stamp></p>
       </div>
       <div className="wf-export">
         <span className="wf-import-icon" aria-hidden="true">W</span>
@@ -925,7 +925,7 @@ export function CompareToggle() {
           <SampleTag />
         </div>
         <p className="cmp-line">
-          <span>原告与被告于 2025 年 3 月 1 日<span className={lv ? 'cmp-hl cmp-hl-ok' : ''}>签订《设备买卖合同》</span>，约定货款总额 48 万元。</span>
+          <span>原告与被告于 2025/03/01<span className={lv ? 'cmp-hl cmp-hl-ok' : ''}>签订《设备买卖合同》</span>，约定货款总额 48 万元。</span>
           {lv ? <span className="cmp-ref">证据 1 · 第 1 页</span> : null}
         </p>
         <p className="cmp-line">
@@ -946,7 +946,7 @@ export function CompareToggle() {
 /* ---------- 导入已有文书：同首页的校验展示（只划关键词 + 圆点结论） ---------- */
 
 const importLines: Array<{ before: string; mark: string; after: string; tone: 'ok' | 'warn' | 'bad'; label: string; detail: string }> = [
-  { before: '原告与被告于 2025 年 3 月 1 日', mark: '签订《设备买卖合同》', after: '，约定货款总额 48 万元。', tone: 'ok', label: '支持', detail: '证据 1《设备买卖合同》第 1 页' },
+  { before: '原告与被告于 2025/03/01', mark: '签订《设备买卖合同》', after: '，约定货款总额 48 万元。', tone: 'ok', label: '支持', detail: '证据 1《设备买卖合同》第 1 页' },
   { before: '设备交付后，被告', mark: '当场验收合格', after: '。', tone: 'warn', label: '证据不足', detail: '送货单仅有签收，未见验收记录' },
   { before: '被告至今', mark: '未支付任何货款', after: '。', tone: 'bad', label: '矛盾', detail: '证据 4 转账回单：已付首款 10 万元' },
 ]
@@ -1051,7 +1051,7 @@ export function MaterialsPanel() {
           <span className="mp-detail-head">原件理解 · 银行转账回单.pdf</span>
           <dl>
             <div><dt>证明目的</dt><dd>被告已支付部分货款</dd></div>
-            <div><dt>关键事实</dt><dd>2025-05-06 转账</dd></div>
+            <div><dt>关键事实</dt><dd>2025/05/06 转账</dd></div>
             <div><dt>金额</dt><dd>100,000.00 元</dd></div>
             <div><dt>证明局限</dt><dd>附言仅写“设备首款”，未注明合同编号</dd></div>
           </dl>
@@ -1128,7 +1128,7 @@ export function DraftEditor() {
       <div className="de-page">
         <p className="de-title">质证意见</p>
         <p className="de-h">一、对证据 4《银行转账回单》的质证意见</p>
-        <p>对该证据的真实性无异议，<span className="de-sel">但对其证明目的有异议</span>。该回单显示被告已于 2025 年 5 月 6 日支付首款 10 万元<span className="de-ref">证据 4 · 第 1 页</span>，原告主张的欠款金额应相应扣减为 38 万元。</p>
+        <p>对该证据的真实性无异议，<span className="de-sel">但对其证明目的有异议</span>。该回单显示被告已于 2025/05/06支付首款 10 万元<span className="de-ref">证据 4 · 第 1 页</span>，原告主张的欠款金额应相应扣减为 38 万元。</p>
         <div className="de-pop">
           <span className="de-pop-head">定向改写</span>
           <span>改得更简洁</span>

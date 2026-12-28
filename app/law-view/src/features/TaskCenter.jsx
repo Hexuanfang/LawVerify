@@ -30,7 +30,7 @@ export function TaskCenter({tasks,cases,busy,onClose,onResume}){
     }catch(error){
       const detail=error instanceof Error?error.message:'请稍后核对。';
       setFeedback(previous=>({...previous,[task.key]:'已核对 '+settled+' 笔。'+
-        (requestId?'待确认请求 '+requestId+'。':'读取任务审计失败。')+detail}));
+        (requestId?'仍有请求待确认。':'暂时无法核对扣费。')+detail}));
     }finally{setChecking(false);}
   }
   const rows=Object.values(tasks).filter(task=>task.state!=='complete'&&cases.some(row=>row.id===task.identity.caseId)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));

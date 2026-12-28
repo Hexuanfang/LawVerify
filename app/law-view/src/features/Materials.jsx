@@ -31,7 +31,7 @@ export function MaterialsPage({record,initial,onBack,backLabel,onSave,onImportBa
   useEffect(()=>{if(!entry&&record.materials.length)setSelected(record.materials[0].id);},[entry,record.materials]);
   const material=useMemo(()=>{
     // 早期浏览器示例的扫描原件缺少坐标，沿用同一随附文件的新示例出处。
-    const fixture=record.demo&&entry?.asset&&!entry.fileId?demo.materials.find(row=>row.id===entry.id&&row.asset===entry.asset):null;
+    const fixture=import.meta.env.DEV&&record.demo&&entry?.asset&&!entry.fileId?demo.materials.find(row=>row.id===entry.id&&row.asset===entry.asset):null;
     return fixture?.regions&&!entry.regions?{...entry,regions:fixture.regions}:entry;
   },[entry,record.demo]);
   const draftResult=useMemo(()=>applyMaterialDraft(record,changes,scope),[record,changes,scope]);

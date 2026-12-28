@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { api, type AdminFeedbackItem } from '../api'
+import { formatDay } from '../dates'
 import { FeedbackDialog, FeedbackTable } from './AdminFeedback'
 import { Heading, Icon, LoadStatus, Metrics, SectionHead, number, useAdminResource } from './AdminUi'
 
 const recentFeedback = (signal: AbortSignal) => api.getAdminFeedback({ query: '', status: 'all', type: 'all', page: 1 }, signal)
 const cocreateSummary = (signal: AbortSignal) => api.searchCocreateApplications({ query: '', status: 'pending', page: 1, includeSummary: true }, signal)
-const fullDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'long' })
 
 type Dashboard = Awaited<ReturnType<typeof api.getAdminDashboard>>
 type Trend = Dashboard['userGrowthTrend']
@@ -38,7 +38,7 @@ function TrendChart({ trend, label, unit }: { trend: Trend; label: string; unit:
   const x = (index: number) => left + (right - left) * index / Math.max(lastIndex, 1)
   const y = (value: number) => bottom - (bottom - top) * value / ceiling
   const path = trend.map((point, index) => `${x(index)},${y(point.value)}`).join(' ')
-  const tickIntervals = width < 350 ? 2 : 4
+  const tickIntervals = width < 320 ? 1 : width < 490 ? 2 : 4
   const ticks = [...new Set(Array.from({ length: tickIntervals + 1 }, (_, index) => Math.round(lastIndex * index / tickIntervals)))]
   const hasTotal = unit !== '累计用户'
   return <>
@@ -47,7 +47,7 @@ function TrendChart({ trend, label, unit }: { trend: Trend; label: string; unit:
     </p>
     <div className="adm-chart-wrap" ref={chartRef} role="region" aria-label={label}>
       <svg className="adm-chart-svg" viewBox={`0 0 ${width} ${height}`} height={height} role="img"
-        aria-label={`${label}，${trend[0].date}至${trend[lastIndex].date}，最高 ${number.format(max)}`}>
+        aria-label={`${label}，${formatDay(trend[0].date)}至${formatDay(trend[lastIndex].date)}，最高 ${number.format(max)}`}>
         {[0, step, step * 2, ceiling].map(value => <g key={value}>
           <line x1={left} x2={right} y1={y(value)} y2={y(value)} className="adm-chart-grid" />
           <text x={left - 8} y={y(value) + 4} textAnchor="end" className="adm-chart-tick">{number.format(value)}</text>
@@ -56,7 +56,7 @@ function TrendChart({ trend, label, unit }: { trend: Trend; label: string; unit:
         <polyline points={path} className="adm-chart-line" />
         <circle cx={x(lastIndex)} cy={y(trend[lastIndex].value)} r={4} className="adm-chart-dot" />
         {ticks.map((index, position) => <text key={index} x={x(index)} y={height - 5}
-          textAnchor={position === 0 ? 'start' : index === lastIndex ? 'end' : 'middle'} className="adm-chart-tick">{trend[index].label}</text>)}
+          textAnchor={position === 0 ? 'start' : index === lastIndex ? 'end' : 'middle'} className="adm-chart-tick">{formatDay(trend[index].date)}</text>)}
       </svg>
     </div>
   </>
@@ -88,12 +88,12 @@ export function AdminOverview() {
     ...point, value: point.value - (trend[index - 1]?.value ?? baseline),
   }))
   const consumed = data?.tokenConsumptionTrend.reduce((sum, point) => sum + point.value, 0)
-  const interval = first && last ? `${first.label} 至 ${last.label}` : '按北京时间统计'
+  const interval = first && last ? `${formatDay(first.date)} 至 ${formatDay(last.date)}` : '按北京时间统计'
   const pendingCocreate = cocreate.data?.summary?.pending ?? cocreate.data?.counts.pending
 
   return <>
     <Heading title="系统概览" description="查看平台增长、积分消耗和今天需要处理的事项。" action={
-      <span className="adm-date-pill"><Icon name="calendar" />{fullDate.format(new Date())}</span>
+      <span className="adm-date-pill"><Icon name="calendar" />{formatDay(new Date())}</span>
     } />
     {data && <Metrics items={[
       ['近 30 天新增用户', baseline == null || !last ? '—' : number.format(last.value - baseline), interval],

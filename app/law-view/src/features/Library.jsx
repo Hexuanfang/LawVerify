@@ -55,7 +55,8 @@ export function Auth({onEnter,initialError}){
     finally{setBusy(false);}
   }
   async function sendCode({phone,purpose}){
-    if(!native){setError('演示验证码为 123456（未发送短信）。');return {challengeId:'demo-code',retryAfterSeconds:10,expiresInSeconds:300};}
+    if(import.meta.env.DEV&&!native){setError('演示验证码为 123456（未发送短信）。');return {challengeId:'demo-code',retryAfterSeconds:10,expiresInSeconds:300};}
+    if(!native){setError('请使用 LawVerify 桌面端登录。');return;}
     setBusy(true);setError('');
     try{return await accountRequest('sms/send',{phone,purpose});}
     catch(issue){setError(issue.message||String(issue));}finally{setBusy(false);}
@@ -77,6 +78,7 @@ export function Auth({onEnter,initialError}){
       }finally{setBusy(false);}
       return;
     }
+    if(!import.meta.env.DEV){setError('请使用 LawVerify 桌面端登录。');return;}
     if(phoneMode&&(credentials.challengeId!=='demo-code'||credentials.code!=='123456')){setError('请输入演示验证码 123456。');return;}
     const identity=resume?credentials.identity:phoneMode?credentials.phone.slice(0,3)+'****'+credentials.phone.slice(-4):credentials.email.replace(/^(.).*?@/,'$1***@');
     if(resume && demoLogin().identity!==identity){
@@ -89,7 +91,7 @@ export function Auth({onEnter,initialError}){
     if(native)openAccountWebsite(page).catch(issue=>setError(issue.message||String(issue)));
     else setError(page==='register'?'当前为离线演示工作台，暂未接入官网注册。':'当前为离线演示工作台，可在正式版打开产品官网。');
   }
-  return <AuthEntry savedIdentity={savedIdentity} onSwitch={switchAccount} busy={busy} error={error} demo={!native} currentVersion={currentVersion} updateVersion={updateVersion} onClearError={()=>setError('')} onSubmit={submit}
+  return <AuthEntry savedIdentity={savedIdentity} onSwitch={switchAccount} busy={busy} error={error} demo={import.meta.env.DEV&&!native} currentVersion={currentVersion} updateVersion={updateVersion} onClearError={()=>setError('')} onSubmit={submit}
     onSendCode={sendCode} onWebsite={website} onUpdate={()=>website('download')}/>;
 }
 
@@ -232,7 +234,7 @@ export function CaseLibrary({cases,active,onOpen,onCreate,onDelete,busy=false,on
       {active.id&&<section className="recent-strip" aria-label="最近打开的案件">
         <div className="recent-main"><small>最近办理 · {caseReferenceNumbers(active)||active.id}</small><h2>{active.title}</h2><p>{active.type} · {active.documents.length} 份待核文书 · {active.materials.length} 份证据</p></div>
         <div className="recent-progress"><span><span className={'status '+(machinePending?'amber':activeReviewPending||total.pending?'blue':total.total?'green':'amber')}>{machinePending?'待核验':activeReviewPending||total.pending?'待复核':total.total?'复核完成':intakeState}</span></span><b>{completedDocs} / {activeDocs.length} 份文书完成</b><progress className="prototype-native-progress" aria-label="文书复核进度" value={completedDocs} max={activeDocs.length||1}/></div>
-        <div className="actions"><Button primary icon="arrow" disabled={busy} onClick={()=>onOpen(active.id,next?.id,true)} title={nextDescription}>继续办理</Button><Button className="light" icon="plus" disabled={busy} onClick={()=>{setExample(true);setModal(true);}}>从头体验</Button></div>
+        <div className="actions"><Button primary icon="arrow" disabled={busy} onClick={()=>onOpen(active.id,next?.id,true)} title={nextDescription}>继续办理</Button>{import.meta.env.DEV&&!nativeAvailable()&&<Button className="light" icon="plus" disabled={busy} onClick={()=>{setExample(true);setModal(true);}}>从头体验</Button>}</div>
       </section>}
       <div className="library-summary"><span><b>{entries.filter(row=>row.state==='pending').length}</b> 宗待办理</span><span><b>{supplementCount}</b> 项待补证</span><span><b>{entries.filter(row=>row.state==='complete').length}</b> 宗复核完成</span></div>
       <section className="panel prototype-case-table"><header className="panel-head between"><h2>全部案件 <small>{query.trim()||filter!=='all'?`${shown.length} / ${cases.length}`:cases.length} 宗</small></h2><label className="search" aria-label="搜索案件"><Icon name="search"/><input aria-label="搜索案件" placeholder="搜索案件、案号或案由" value={query} onChange={event=>setQuery(event.target.value)}/>{query&&<button type="button" className="icon-btn" aria-label="清空搜索" onClick={()=>setQuery('')}><Icon name="close" size={15}/></button>}</label></header>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
 import { ApiError } from '../api'
+export { formatDateTime as formatDate } from '../dates'
 
 const icons = {
   overview: 'M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z',
@@ -20,17 +21,7 @@ export function Icon({ name }: { name: keyof typeof icons }) {
 }
 
 export const number = new Intl.NumberFormat('zh-CN')
-export const dateTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-})
 export const dayKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' })
-
-export function formatDate(value?: string | null) {
-  // PostgreSQL 的日期文本含空格和小时级偏移，先转为浏览器通用的 ISO 格式。
-  const normalized = value?.includes(' ') ? value.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00') : value
-  const date = normalized ? new Date(normalized) : null
-  return date && Number.isFinite(date.getTime()) ? dateTime.format(date) : '—'
-}
 
 type AdminLoad<T> = (signal: AbortSignal) => Promise<T>
 

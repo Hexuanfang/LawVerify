@@ -104,7 +104,7 @@ export function AuthEntry({ busy, error, savedIdentity, onSwitch, demo = false, 
               <span>系统更新 <small>v{updateVersion}</small></span>
             </button>}
           </div>
-          {demo && <p className="lv-hint">离线演示 · 请使用示例账号信息</p>}
+          {import.meta.env.DEV && demo && <p className="lv-hint">离线演示 · 请使用示例账号信息</p>}
           {savedIdentity ? <div className="lv-confirm">
             <p>确认使用以下账号登录</p>
             <strong>{savedIdentity}</strong>

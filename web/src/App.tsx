@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import QRCode from 'qrcode'
+import { formatDay, formatDateTime } from './dates'
 
 import { api, authStorage, consumeDesktopTokenFromUrl, isAuthApiError } from './api'
 import { AccountFeatures } from './AccountFeatures'
@@ -433,10 +434,6 @@ function formatInvoiceStatus(status: InvoiceRequest['status']) {
   return '待申请'
 }
 
-function formatDateTime(value: string) {
-  return value ? value.replace('T', ' ').slice(0, 16) : '-'
-}
-
 function formatPointDelta(value: number) {
   const prefix = value > 0 ? '+' : ''
   return `${prefix}${value}`
@@ -752,7 +749,6 @@ function DownloadPage({ releases, releasesStatus }: { releases: ReleaseItem[]; r
   const checksums = downloadColumns
     .map((column) => ({ column, release: latestOf(column.value) }))
     .filter((item) => item.release && /^[a-f0-9]{64}$/i.test(item.release.sha256))
-  const formatDate = (value: string) => (value ? value.slice(0, 10) : '')
 
   return (
     <div className="public-page-stack site-v2 download-v3">
@@ -788,7 +784,7 @@ function DownloadPage({ releases, releasesStatus }: { releases: ReleaseItem[]; r
                     {release.channel && release.channel !== 'stable' ? <span className="dl-beta">测试版</span> : null}
                   </p>
                   <p className="dl-meta">
-                    {[formatDate(release.publishedAt) ? `${formatDate(release.publishedAt)} 发布` : '', release.platform === 'darwin' ? 'DMG 安装包' : 'EXE 安装包', release.sizeLabel].filter(Boolean).join(' · ')}
+                    {[release.publishedAt ? `${formatDay(release.publishedAt)} 发布` : '', release.platform === 'darwin' ? 'DMG 安装包' : 'EXE 安装包', release.sizeLabel].filter(Boolean).join(' · ')}
                   </p>
                   <a
                     className={isRec ? 'primary-button dl-btn' : 'ghost-button dl-btn'}
@@ -866,7 +862,7 @@ function DownloadPage({ releases, releasesStatus }: { releases: ReleaseItem[]; r
               {historical.map(({ column, release }) => (
                 <div key={release.id} className="dl-hist">
                   <strong>{column.full} {release.version}</strong>
-                  <span>{[formatDate(release.publishedAt), release.sizeLabel].filter(Boolean).join(' · ')}</span>
+                  <span>{[formatDay(release.publishedAt), release.sizeLabel].filter(Boolean).join(' · ')}</span>
                   <a className="text-link" href={release.downloadUrl} onClick={() => track('download_click', `${column.value}:${release.version}:history`)}>下载</a>
                 </div>
               ))}
@@ -1727,7 +1723,7 @@ function BillingPage({
   const requestedOrderNo = new URLSearchParams(window.location.search).get('orderNo')
   const pendingOrder = data.orders.find(order => order.status === 'pending' && order.orderNo === requestedOrderNo)
     ?? data.orders.find(order => order.status === 'pending')
-  const isDevelopmentPendingOrder = Boolean(pendingOrder?.providerOrderId?.startsWith(`dev-${pendingOrder.channel}-`))
+  const isDevelopmentPendingOrder = import.meta.env.DEV && Boolean(pendingOrder?.providerOrderId?.startsWith(`dev-${pendingOrder.channel}-`))
   const paymentLink = pendingOrder?.paymentUrl || pendingOrder?.qrCodeContent || ''
   const subscriptionPackages = data.packages.filter((item) => !isPointPackage(item))
   const pointPackages = data.packages.filter(isPointPackage)
@@ -2406,7 +2402,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
         setData((current) => ({ ...current, releases: releases.items }))
         setReleasesStatus('ready')
       } catch (error) {
-        console.error('Failed to load releases.', error)
+        if (import.meta.env.DEV) console.error('Failed to load releases.', error)
         if (!cancelled) {
           setReleasesStatus('error')
         }
@@ -2437,7 +2433,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
           setSelectedChannel(preferredProvider)
         }
       } catch (error) {
-        console.error('Failed to load public cloud data.', error)
+        if (import.meta.env.DEV) console.error('Failed to load public cloud data.', error)
       }
     }
 
@@ -2488,7 +2484,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
         }))
         setIsInitializing(false)
       } catch (error) {
-        console.error('Failed to load console data.', error)
+        if (import.meta.env.DEV) console.error('Failed to load console data.', error)
         if (cancelled) {
           return
         }
@@ -2531,7 +2527,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
           }))
         }
       } catch (error) {
-        console.error('Failed to refresh account balance.', error)
+        if (import.meta.env.DEV) console.error('Failed to refresh account balance.', error)
       } finally {
         refreshing = false
       }
@@ -2587,7 +2583,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
           )
         }
       } catch (error) {
-        console.error('Failed to refresh pending payment order.', error)
+        if (import.meta.env.DEV) console.error('Failed to refresh pending payment order.', error)
       }
     }
 
@@ -2678,7 +2674,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
       ])
       clearSiteSource()
     } catch (error) {
-      console.error('Failed to record register source.', error)
+      if (import.meta.env.DEV) console.error('Failed to record register source.', error)
     }
   }
 
@@ -2744,6 +2740,7 @@ function SiteApp({ route }: { route: SiteRoute }) {
   }
 
   async function handleCompleteDevelopmentOrder(orderId: string) {
+    if (!import.meta.env.DEV) return
     setBillingBusy(true)
     setBillingNotice('')
 

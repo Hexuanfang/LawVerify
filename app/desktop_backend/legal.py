@@ -83,7 +83,8 @@ class Legal:
         except ValueError:
             budget = 24
         self.budget = budget if 1 <= budget <= 200 else 24
-        self.primary = os.environ.get("LAWVERIFY_MCP_PRIMARY")
+        self.pkulaw_only = os.environ.get("LAWVERIFY_MCP_PROVIDERS") != "all"
+        self.primary = "pkulaw" if self.pkulaw_only else os.environ.get("LAWVERIFY_MCP_PRIMARY")
         self.jobs = {}
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.sessions = {}
@@ -150,6 +151,8 @@ class Legal:
             self.current_document(job["binding"])
 
     def rpc(self, tool, lane, method, parameters=None):
+        if self.pkulaw_only and provider(tool) != "pkulaw":
+            raise RequestError("当前只启用北大法宝，请重新检索法源。")
         request_id = self.last_request = str(uuid4())
         request = {"jsonrpc": "2.0", "method": method}
         notification = method.startswith("notifications/")
@@ -263,7 +266,7 @@ class Legal:
                         if self.primary == "pkulaw":
                             primary, backup = backup, primary
                         result, error = self.search(primary, kind, job)
-                        if ((error or article and result["state"] == "empty") and not isinstance(error, GatewayError)
+                        if (not self.pkulaw_only and (error or article and result["state"] == "empty") and not isinstance(error, GatewayError)
                                 and not job["cancelled"].is_set()):
                             if tried < self.budget:
                                 tried += 1

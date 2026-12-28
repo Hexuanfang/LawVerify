@@ -141,7 +141,9 @@ aiRouter.get('/status', (_request, response) => response.json({
   chat: Boolean(config.LLM_BASE_URL && config.LLM_API_KEY && config.LLM_MODEL),
   embedding: Boolean(config.EMBEDDING_BASE_URL && config.EMBEDDING_API_KEY && config.EMBEDDING_MODEL),
   ocr: Boolean(config.GLM_OCR_API_KEY),
-  cases: { yuandian: Boolean(config.YUANDIAN_API_KEY), wk: Boolean(config.WK_API_KEY), pkulaw: Boolean(config.PKULAW_API_KEY) },
+  cases: { yuandian: config.LAWVERIFY_MCP_PROVIDERS === 'all' && Boolean(config.YUANDIAN_API_KEY),
+    wk: config.LAWVERIFY_MCP_PROVIDERS === 'all' && Boolean(config.WK_API_KEY),
+    pkulaw: Boolean(config.PKULAW_API_KEY) },
 }))
 
 // 只读对账，拒绝返回其他账号的请求信息或供应商响应。
@@ -314,6 +316,9 @@ aiRouter.post('/ocr/document-parsing', async (request, response) => {
 
 aiRouter.post('/mcp/:provider', async (request, response) => {
   const provider = z.enum(['yuandian', 'wk', 'pkulaw']).parse(request.params.provider)
+  if (provider !== 'pkulaw' && config.LAWVERIFY_MCP_PROVIDERS !== 'all') {
+    throw new AppError('当前只启用北大法宝。', 503, 'MCP_NOT_CONFIGURED')
+  }
   const rpc = z.object({
     jsonrpc: z.literal('2.0'), id: z.union([z.string(), z.number()]).optional(),
     method: z.enum(['initialize', 'notifications/initialized', 'tools/list', 'tools/call']),

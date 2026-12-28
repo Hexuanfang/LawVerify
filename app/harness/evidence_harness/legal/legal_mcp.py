@@ -511,6 +511,8 @@ class LegalMCP:
                 self.urls[provider, kind] = configured.rstrip("/")
         self.timeout = bounded_int(opts.get("timeout_seconds", 18), "INVALID_LEGAL_MCP_CONFIG", 1, 60)
         if os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1":
+            if os.environ.get("LAWVERIFY_MCP_PROVIDERS") != "all":
+                self.order = ("pkulaw",)
             from desktop_backend.gateway import gateway_origin
             from desktop_backend.files import RequestError
             from evidence_harness.adapters.http import gateway_admission
@@ -519,6 +521,7 @@ class LegalMCP:
 
             def gateway_connect(endpoint, token, deadline):
                 provider = "pkulaw" if endpoint.startswith("https://apim-gateway.pkulaw.com/") else "yuandian"
+                require(provider in self.order, "NOT_CONFIGURED")
                 branches = {
                     URLS["pkulaw"]["law"]: "statute", PKULAW_STATUTE_HISTORY: "statute-history",
                     PKULAW_ARTICLE_DETAIL: "article-detail", PKULAW_CASE_KEYWORD: "case-keyword",
@@ -949,6 +952,8 @@ class LegalMCP:
         deadline = monotonic() + budget
         attempts, output = [], []
         for provider in order or self.order:
+            if provider not in self.order:
+                continue
             # 留一部分总预算给回退供应商。
             time_limit = min(deadline, monotonic() + budget / 2) if not attempts else deadline
             url = PKULAW_CASE_KEYWORD if exact_case and provider == "pkulaw" else self.urls[provider, kind]
@@ -966,7 +971,7 @@ class LegalMCP:
         budget = self.timeout if timeout is None else min(self.timeout, timeout)
         started = monotonic()
         ceiling = budget if exact else min(budget, SEMANTIC_CASE_PROVIDER_MAX_SECONDS)
-        deadlines = (started + min(budget / 2, ceiling), started + ceiling)
+        deadlines = (started + ceiling,) if len(self.order) == 1 else (started + min(budget / 2, ceiling), started + ceiling)
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="harness-case-provider") as providers:
             pending = []
             for provider, deadline in zip(self.order, deadlines, strict=True):

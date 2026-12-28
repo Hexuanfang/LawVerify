@@ -69,6 +69,7 @@ const schema = z.object({
   EMBEDDING_API_KEY: z.string().optional(),
   EMBEDDING_MODEL: z.string().optional(),
   EMBEDDING_DIMENSION: z.coerce.number().int().positive().default(1024),
+  LAWVERIFY_MCP_PROVIDERS: z.enum(['pkulaw', 'all']).default('pkulaw'),
   YUANDIAN_API_KEY: z.string().optional(),
   YUANDIAN_MCP_URL: z.string().default('https://open.chineselaw.com/mcp'),
   WK_API_KEY: z.string().optional(),

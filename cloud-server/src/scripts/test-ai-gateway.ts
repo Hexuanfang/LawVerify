@@ -38,6 +38,7 @@ Object.assign(config, {
   LLM_TEXT_FALLBACK_ENABLED: false,
   LLM_VISION_BASE_URL: 'https://secondary.test.invalid/v1', LLM_VISION_API_KEY: 'secondary-test-secret', LLM_VISION_MODEL: 'fallback-model',
   EMBEDDING_BASE_URL: 'https://model.test.invalid/v1', EMBEDDING_API_KEY: 'test-secret', EMBEDDING_MODEL: 'test-embedding',
+  LAWVERIFY_MCP_PROVIDERS: 'all',
   YUANDIAN_MCP_URL: 'https://model.test.invalid/mcp', YUANDIAN_API_KEY: 'test-secret',
   WK_MCP_URL: 'https://model.test.invalid/wk/mcp', WK_API_KEY: 'test-secret',
   PKULAW_MCP_URL: caseEndpoint, PKULAW_API_KEY: 'test-secret',
@@ -177,6 +178,20 @@ try {
   const charge = (id: string, token = session.token) => originalFetch(
     `http://127.0.0.1:${port}/api/ai/requests/${id}/charge`, { headers: { Authorization: `Bearer ${token}` } })
   const chat = { messages: [{ role: 'user', content: 'test' }] }
+  config.LAWVERIFY_MCP_PROVIDERS = 'pkulaw'
+  const beforeDisabled = upstreamCalls
+  const availability = await originalFetch(`http://127.0.0.1:${port}/api/ai/status`, {
+    headers: { Authorization: `Bearer ${session.token}` },
+  })
+  assert.deepEqual((await availability.json() as { cases: unknown }).cases, { yuandian: false, wk: false, pkulaw: true })
+  for (const provider of ['yuandian', 'wk']) {
+    for (const method of ['initialize', 'tools/call']) {
+      const response = await request(`mcp/${provider}`, { jsonrpc: '2.0', id: 1, method })
+      assert.equal(response.status, 503)
+    }
+  }
+  assert.equal(upstreamCalls, beforeDisabled)
+  config.LAWVERIFY_MCP_PROVIDERS = 'all'
   assert.equal((await request('chat/completions', chat, '')).status, 401)
   const beforeRejected = upstreamCalls
   assert.equal((await request('chat/completions', { ...chat, model: 'attacker-model' })).status, 400)

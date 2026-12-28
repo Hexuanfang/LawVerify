@@ -376,7 +376,8 @@ class GatewayTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         origin = f"http://127.0.0.1:{server.server_port}"
         self.enterContext(patch.dict(os.environ, {"LAWVERIFY_ACCOUNT_URL": origin, "LAWVERIFY_CLOUD_URL": origin,
-                                                 "LAWVERIFY_CLOUD_TOKEN": "mock-token", "LAWVERIFY_MCP_PRIMARY": "yuandian"}))
+                                                 "LAWVERIFY_CLOUD_TOKEN": "mock-token", "LAWVERIFY_MCP_PRIMARY": "yuandian",
+                                                 "LAWVERIFY_MCP_PROVIDERS": "all"}))
 
     def test_account_forwarding(self):
         reply = run_account(io.BytesIO(b'{"action":"profile","token":"mock-account"}'))
@@ -390,6 +391,24 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(reply["status"], 200)
         self.assertEqual(reply["envelope"]["data"]["pointsBalance"], -12)
         self.assertEqual(self.requests[-1], ("/api/account/entitlements", "Bearer mock-account", None))
+
+    def test_pkulaw_only_never_falls_back_to_yuandian(self):
+        with patch.dict(os.environ, {"LAWVERIFY_MCP_PROVIDERS": "pkulaw"}):
+            service = Legal()
+        self.addCleanup(service.close)
+        chunks = [{"id": 1, "start": 1, "end": 1, "text": "根据《民法典》第５０９条。"}]
+        job = service.handle("startLegalSearch", {"chunks": chunks})["jobId"]
+        for _ in range(100):
+            result = service.handle("readLegalJob", {"jobId": job})
+            if result["done"]:
+                break
+            sleep(0.01)
+        self.assertTrue(result["done"])
+        self.assertEqual([path for path, _, _ in self.requests], ["/api/ai/mcp/pkulaw"] * 3)
+        self.assertEqual(self.requests[-1][2]["params"]["name"], "search_law_articles")
+        with self.assertRaisesRegex(RequestError, "只启用北大法宝"):
+            service.rpc("yuandian_get_case_detail", "yuandian", "tools/call")
+        self.assertEqual(len(self.requests), 3)
 
     def test_legal_search_detail_session_and_deduplication(self):
         service = Legal()

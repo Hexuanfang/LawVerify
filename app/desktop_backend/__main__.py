@@ -1,5 +1,4 @@
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
@@ -7,7 +6,7 @@ from queue import Queue
 from threading import Event, Thread
 
 from .account import run_account
-from .files import MAX_MESSAGE, RequestError, directory, encode
+from .files import MAX_MESSAGE, RequestError, directory, encode, read_object
 from .legal import Legal
 from .materials import MaterialParser, process_material
 from .model_assets import configure_model_root, prepare_models, require_models
@@ -60,7 +59,7 @@ def serve(staging, *, root=None, downloads=None):
             request_id = "" if workspace else f"task-{serial}"
             op = None
             try:
-                request = json.loads(line)
+                request = read_object(line)
                 op = request.get("op")
                 if type(request.get("protocolVersion")) is not int or request["protocolVersion"] != 1:
                     raise RequestError("本机协议版本不兼容。")
@@ -88,7 +87,7 @@ def serve(staging, *, root=None, downloads=None):
                 response = {"result": result}
             except RequestError as error:
                 response = {"error": str(error)}
-            except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError, IndexError):
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError, IndexError, RecursionError, OverflowError):
                 response = {"error": "本机工作区读写失败，请检查应用数据目录和磁盘空间后重试。"
                             if op in STORAGE_OPERATIONS else "无法处理本机请求，请检查运行配置和所选文件。"}
             write({"requestId": request_id, **response})

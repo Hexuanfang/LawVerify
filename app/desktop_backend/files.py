@@ -29,6 +29,18 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
+def read_object(data):
+    """协议消息及持久化回执必须是有限、可重新编码的 JSON 对象。"""
+    try:
+        value = json.loads(data)
+        if not isinstance(value, dict):
+            raise ValueError("expected JSON object")
+        encode(value)
+        return value
+    except (ValueError, RecursionError, OverflowError) as error:
+        raise ValueError("invalid JSON object") from error
+
+
 def directory(path, *, create=False):
     path = Path(path)
     if create:

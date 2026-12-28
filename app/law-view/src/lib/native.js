@@ -33,8 +33,18 @@ export async function pickImportFiles(accept, {multiple=true, allowDirectory=tru
   return {files,rejected};
 }
 
+function bridgeReply(raw) {
+  let response;
+  try { response=JSON.parse(raw); }
+  catch { throw new Error('本机服务回执无效，请重试。'); }
+  if(!response||typeof response!=='object'||Array.isArray(response))throw new Error('本机服务回执无效，请重试。');
+  return response;
+}
+
 function result(raw) {
-  const response = JSON.parse(raw);
+  const response = bridgeReply(raw);
+  if(('error' in response)===('result' in response)||('error' in response&&(typeof response.error!=='string'||!response.error.trim())))
+    throw new Error('本机服务回执无效，请重试。');
   if (response.error === 'VERSION_CONFLICT') throw new Error('案卷版本已变化，请重新打开已保存的最新版本。');
   if (response.error === 'DUPLICATE_CASE_NAME') throw new Error('已经存在同名案卷。');
   if (response.error) throw new Error(reviewDisplayMessage(response.error));
@@ -50,6 +60,7 @@ export async function workspace(op, fields = {}) {
 export async function storeBlob(file, caseId) {
   const hash = result(await invoke('store_workspace_blob', new Uint8Array(await file.arrayBuffer()),
     {headers:{'x-lawverify-case':caseId}}));
+  if(typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))throw new Error('原件保存回执无效，请重新导入。');
   return {hash, name:file.name, type:file.type, size:file.size, lastModified:file.lastModified,
     relativePath:file.webkitRelativePath || ''};
 }
@@ -61,10 +72,15 @@ export async function readBlob(ref) {
 }
 
 export async function accountRequest(action, body, token) {
-  const {status,envelope}=JSON.parse(await invoke('account_request', {
+  const {status,envelope}=bridgeReply(await invoke('account_request', {
     payload:JSON.stringify({action,body,token}),
   }));
-  if(status>=200&&status<300&&envelope?.success===true) return envelope.data;
+  if(status>=200&&status<300&&envelope?.success===true) {
+    if(['profile','entitlements','login','register','phone/login','phone/register'].includes(action)
+        &&(!envelope.data||typeof envelope.data!=='object'||Array.isArray(envelope.data)))
+      throw new Error('账号服务回执无效，请重试。');
+    return envelope.data;
+  }
   throw Object.assign(new Error(envelope?.error?.message||'账号请求失败。'),{status});
 }
 
@@ -96,7 +112,12 @@ export async function parseMaterial(file, entry, caseId, supplement = false, upd
     },
   })); }
   finally { globalThis.removeEventListener?.('lawverify:parse-progress', listener); }
-  const regions = parsed.segments || [];
+  const pageCount=parsed?.coverage?.pageCount;
+  if(!Array.isArray(parsed?.segments)||('materialId' in parsed&&parsed.materialId!==entry.id)
+      ||('parseRevision' in parsed&&parsed.parseRevision!==revision)
+      ||(pageCount!=null&&(!Number.isInteger(pageCount)||pageCount<1||pageCount>500)))
+    throw new Error('材料解析回执与当前任务不符，请重试。');
+  const regions = parsed.segments;
   const pages = {};
   for (const region of regions) {
     const page=region.locator?.page || 1;
@@ -149,15 +170,24 @@ export function fromSnapshot(snapshot) {
   return restoreCoverage({...snapshot, title:snapshot.title||snapshot.name, documents, materials, items, history:snapshot.history||[]});
 }
 
-export async function loadCases() {
+export async function loadCases(onInvalid) {
   const ids=await workspace('listWorkspaceCases');
-  const rows=await Promise.all(ids.map(async caseId=>{
+  if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(id))||new Set(ids).size!==ids.length)
+    throw new Error('案卷清单回执无效，请重试。');
+  const rows=await Promise.allSettled(ids.map(async caseId=>{
     const saved=await workspace('loadWorkspaceCase',{caseId});
     if(!saved) return null;
-    if(saved.snapshot.schemaVersion!==1||saved.snapshot.id!==caseId) throw new Error('案卷快照版本或归属无效。');
+    if(!Number.isSafeInteger(saved.revision)||saved.revision<1||saved.snapshot?.schemaVersion!==1||saved.snapshot.id!==caseId)
+      throw new Error('案卷快照版本或归属无效。');
     return {revision:saved.revision,record:fromSnapshot(saved.snapshot)};
   }));
-  return rows.filter(Boolean);
+  const cases=[];
+  rows.forEach((row,index)=>{
+    if(row.status==='fulfilled'){if(row.value)cases.push(row.value);return;}
+    if(!onInvalid)throw row.reason;
+    onInvalid(ids[index]);
+  });
+  return cases;
 }
 
 function reviewInput(document,stage,allowOnline){
@@ -188,18 +218,23 @@ async function runEvidenceTask(op,caseId,revision,review,{update=()=>{},active=(
   }
   if(!started)started=await workspace(op,{caseId,revision,review});
   if(started.identity&&!sameTaskIdentity(started.identity,{...expected,forceFull:review.forceFull,runId:started.identity.runId}))throw new Error('本机任务的案卷或输入身份不符。');
-  onJob({...started,identity:started.identity||expected});
   let after=0;
   let ownsTask=true;
   try {
+    onJob({...started,identity:started.identity||expected});
     while(active()){
       const reply=await workspace('readEvidenceReview',{caseId,revision,review:{jobId:started.jobId,after}});
       if(!active())break;
+      if(typeof reply?.done!=='boolean')throw new Error('后台任务回执无效，请重新打开任务。');
       if(started.identity&&!sameTaskIdentity(reply.identity,started.identity)){
         ownsTask=false;
         throw new Error('后台任务的案卷或输入版本不符，请重新打开任务。');
       }
-      if(reply.progress){after=reply.progress.version;update(reply.progress);}
+      if(reply.progress){
+        if(!Number.isSafeInteger(reply.progress.version)||reply.progress.version<after)
+          throw new Error('后台任务进度无效，请重新打开任务。');
+        after=reply.progress.version;update(reply.progress);
+      }
       if(reply.done){
         if(reply.error) throw new Error(reviewDisplayMessage(reply.error));
         return reply.result;

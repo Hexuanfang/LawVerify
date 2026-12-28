@@ -14,6 +14,16 @@ from desktop_backend.files import RequestError
 
 
 class AccountConnectionTest(unittest.TestCase):
+    def test_non_object_and_malformed_response_is_rejected(self):
+        with patch("desktop_backend.account.build_opener") as opener:
+            response = opener.return_value.open.return_value
+            response.code = 200
+            for raw in (b"null", b"[]", b'{"success":1}', b'{"success":true,"data":NaN}', b"[" * 1500 + b"]" * 1500):
+                with self.subTest(raw=raw[:16]):
+                    response.read.return_value = raw
+                    with self.assertRaisesRegex(RequestError, "无效回执"):
+                        run_account(io.BytesIO(b'{"action":"profile"}'))
+
     def test_handshake_eof_reconnects_once_before_sending_request(self):
         connection = account.HandshakeRetryHTTPSConnection("example.invalid", timeout=12)
         failed_socket = Mock()

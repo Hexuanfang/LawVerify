@@ -1,11 +1,10 @@
 """常驻解析子进程，复用原生格式解析器与 GLM-OCR 缓存。"""
 
-import json
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from .files import MAX_MESSAGE, STAGED, encode, is_digest
+from .files import MAX_MESSAGE, STAGED, encode, is_digest, read_object
 
 
 def main():
@@ -24,9 +23,11 @@ def main():
     with redirect_stdout(sys.stderr):
         for line in sys.stdin.buffer:
             try:
-                request = json.loads(line)
+                request = read_object(line)
                 name, digest = request["file"], request["sha256"]
-                if not STAGED.fullmatch(name) or not is_digest(digest):
+                if (not STAGED.fullmatch(name) or not is_digest(digest)
+                        or type(request.get("supplement", False)) is not bool
+                        or type(request.get("cloud", False)) is not bool):
                     raise ValueError("invalid material")
                 path = staging / name
                 result = parse_material(path, digest, supplement=request.get("supplement", False), cloud=request.get("cloud") is True,

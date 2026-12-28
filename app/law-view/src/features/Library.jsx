@@ -151,7 +151,7 @@ function PointsBalanceWarning({balance,onClose}){
   </Modal>;
 }
 
-export function CaseLibrary({cases,active,onOpen,onCreate,busy=false,onAccount,onTasks,taskCount=0,notice,pointsWarning,onDismissPointsWarning}){
+export function CaseLibrary({cases,active,onOpen,onCreate,busy=false,onAccount,onTasks,taskCount=0,notice,caseLoadError,pointsWarning,onDismissPointsWarning}){
   const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[modal,setModal]=useState(false),[example,setExample]=useState(false);
   const entries=cases.map(record=>{const docs=caseDocuments(record,nativeAvailable());const count=progress(docs.filter(row=>!row.stale&&row.state!=='reference').flatMap(row=>row.items));const machine=docs.some(row=>row.state==='machine'),review=docs.some(row=>row.state==='review');return {record:{...record,type:reviewCaseCause(record)},count,state:machine||review?'pending':docs.some(row=>row.state==='complete')?'complete':'intake',label:machine?'待核验':review?'待复核':docs.some(row=>row.state==='complete')?'复核完成':record.documents.length?'专项对照':'待入卷'};});
   const filters=[['all','全部'],['pending','待处理'],['complete','已完成'],['intake','待入卷']];
@@ -166,6 +166,7 @@ export function CaseLibrary({cases,active,onOpen,onCreate,busy=false,onAccount,o
   return <div className="library-screen"><WorkflowBrandBar onAccount={onAccount} onTasks={onTasks} taskCount={taskCount} demo={active.demo===true}/>
     <main className="page library-page">
       <header className="heading"><div><h1>案件库</h1><p>按最近办理和待办状态恢复工作。</p></div><Button primary icon="plus" disabled={busy} onClick={()=>{setExample(false);setModal(true);}}>新建案件</Button></header>
+      {caseLoadError&&<p className="notice" role="alert">{caseLoadError}</p>}
       {notice&&<p className="notice" role="status">{notice.message}</p>}
       {active.id&&<section className="recent-strip" aria-label="最近打开的案件">
         <div className="recent-main"><small>最近办理 · {caseReferenceNumbers(active)||active.id}</small><h2>{active.title}</h2><p>{active.type} · {active.documents.length} 份待核文书 · {active.materials.length} 份证据</p></div>

@@ -1,6 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {saveWord,fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable} from '../src/lib/native.js';
+import {saveWord,fromSnapshot,toSnapshot,runReview,runPreparation,preparationStatus,currentReview,parseMaterial,pickImportFiles,nativeImportPickerAvailable,loadCases,workspace,storeBlob} from '../src/lib/native.js';
+
+test('one unreadable case leaves the other cases available and reports the failed ID',async()=>{
+  const invalid=[];
+  globalThis.__TAURI__={core:{invoke:async (_,args)=>{
+    const {op,caseId}=JSON.parse(args.payload);
+    if(op==='listWorkspaceCases')return JSON.stringify({result:['good','broken','other']});
+    if(caseId==='broken')return JSON.stringify({error:'案卷快照损坏'});
+    return JSON.stringify({result:{revision:1,snapshot:{id:caseId,name:caseId,schemaVersion:1,documents:[],materials:[]}}});
+  }}};
+  try{
+    const cases=await loadCases(id=>invalid.push(id));
+    assert.deepEqual(cases.map(row=>row.record.id),['good','other']);
+    assert.deepEqual(invalid,['broken']);
+  }finally{delete globalThis.__TAURI__;}
+});
+
+test('malformed bridge output and stale material callbacks cannot be accepted',async()=>{
+  let response;
+  globalThis.__TAURI__={core:{invoke:async()=>JSON.stringify(response)}};
+  try{
+    for(response of [null,[],{},{error:1},{error:'错误',result:true}])
+      await assert.rejects(workspace('listWorkspaceCases'),/回执无效/);
+    const file=new File(['fixture'],'sample.pdf');
+    response={result:'not-a-digest'};
+    await assert.rejects(storeBlob(file,'case-1'),/原件保存回执/);
+    for(const fields of [{materialId:'other'},{parseRevision:5},{coverage:{pageCount:501}}]){
+      response={result:{segments:[],...fields}};
+      await assert.rejects(parseMaterial(file,{id:'mat',parseRevision:1},'case-1'),/材料解析回执/);
+    }
+  }finally{delete globalThis.__TAURI__;}
+});
+
+test('a failed start callback releases the started task before allowing retries',async()=>{
+  const requests=[];
+  globalThis.__TAURI__={core:{invoke:async (_,args)=>{
+    const {op}=JSON.parse(args.payload);
+    requests.push(op);
+    return JSON.stringify({result:op==='startEvidenceReview'?{jobId:'job-1'}:true});
+  }}};
+  try{
+    await assert.rejects(runReview('case-1',1,{id:'doc',file:{hash:'a'.repeat(64)}},'first_instance',
+      {onJob:()=>{throw new Error('记录失败');}}),/记录失败/);
+    assert.deepEqual(requests,['startEvidenceReview','cancelEvidenceReview']);
+  }finally{delete globalThis.__TAURI__;}
+});
 
 test('Word export checks current revision and conflicting reviews after serialization',async()=>{
   const decisions=[{decision_id:'one'}],calls=[];

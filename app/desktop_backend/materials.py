@@ -1,4 +1,3 @@
-import json
 import math
 import os
 import subprocess
@@ -11,7 +10,7 @@ from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
 
-from .files import MAX_FILE, MAX_MESSAGE, STAGED, RequestError, encode, read_file
+from .files import MAX_FILE, MAX_MESSAGE, STAGED, RequestError, encode, read_file, read_object
 from .runtime import ENTRY, ROOT, collect_progress, python_module
 
 
@@ -63,17 +62,25 @@ class MaterialParser:
                     continue
                 if line is None:
                     raise RequestError("本机解析进程已退出，请重试。")
-                value = json.loads(line)
+                value = read_object(line)
                 if "progress" in value:
-                    progress(*value["progress"])
-                elif "result" in value:
+                    event = value["progress"]
+                    if (not isinstance(event, list) or len(event) != 3
+                            or any(type(n) is not int for n in event[:2])
+                            or not 0 <= event[0] <= event[1] <= 500
+                            or event[2] not in ("local", "regions", "cache", "finalize")):
+                        raise RequestError("本机解析进度无效，请重试。")
+                    progress(*event)
+                elif isinstance(value.get("result"), dict):
                     return value["result"]
                 else:
-                    raise RequestError(value.get("error", "本机解析回执无效。"))
+                    raise RequestError(value["error"] if isinstance(value.get("error"), str) else "本机解析回执无效。")
             raise RequestError("本机任务已取消或超时。")
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError) as error:
             self.close()
-            raise
+            if isinstance(error, RequestError):
+                raise
+            raise RequestError("本机解析回执无效或进程已退出，请重试。") from error
 
     def close(self):
         process, self.process = self.process, None
@@ -107,32 +114,66 @@ def render_pdf(data, page):
         raise RequestError("无法预览此 PDF，可下载原件查看。") from None
 
 
+def valid_location(location, count, *, require_page=False):
+    if not isinstance(location, dict):
+        return False
+    page, paragraph = location.get("page", 0), location.get("paragraph", 0)
+    if (type(page) is not int or not int(require_page) <= page <= (count or 500)
+            or type(paragraph) is not int or paragraph < 0):
+        return False
+    boxes = location.get("boxes", [])
+    if not isinstance(boxes, list):
+        return False
+    if "box" in location:
+        boxes = [*boxes, location["box"]]
+    return all(page >= 1 and isinstance(box, list) and len(box) == 4
+               and all(type(value) in (int, float) for value in box)
+               and 0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1 for box in boxes)
+
+
 def valid_artifact(artifact, metadata):
-    if any(artifact.get(key) != value for key, value in metadata.items()) or artifact.get("schemaVersion") != 1:
+    if (not isinstance(artifact, dict) or type(artifact.get("schemaVersion")) is not int
+            or artifact["schemaVersion"] != 1 or any(type(artifact.get(key)) is not type(value)
+            or artifact.get(key) != value for key, value in metadata.items())):
         return False
-    segments = artifact["segments"]
-    if artifact.get("status") != ("ready" if segments else "needs_input"):
+    segments = artifact.get("segments")
+    if (not isinstance(segments, list) or len(segments) > 20_000
+            or artifact.get("status") != ("ready" if segments else "needs_input")):
         return False
-    coverage = artifact["coverage"]
+    coverage = artifact.get("coverage")
+    if not isinstance(coverage, dict):
+        return False
     count = coverage.get("pageCount")
+    readable, gaps = coverage.get("readablePages", []), coverage.get("gaps", [])
+    if (not isinstance(readable, list) or not isinstance(gaps, list)
+            or any(type(page) is not int for page in readable)
+            or any(not isinstance(gap, dict) or type(gap.get("page")) is not int
+                   or not isinstance(gap.get("reason"), str) or not gap["reason"].strip() for gap in gaps)):
+        return False
     if count is not None:
-        readable, gaps = coverage.get("readablePages", []), coverage.get("gaps", [])
+        if type(count) is not int or not 1 <= count <= 500 or len(readable) + len(gaps) != count:
+            return False
         pages = readable + [gap["page"] for gap in gaps]
-        if (not 1 <= count <= 500 or len(pages) != count or sorted(pages) != list(range(1, count + 1))
-                or any(not gap.get("reason") for gap in gaps)):
+        if sorted(pages) != list(range(1, count + 1)):
             return False
     seen = set()
+    actual_pages = set()
+    text_size = 0
     for index, segment in enumerate(segments, 1):
-        identity, location = segment["id"], segment["locator"]
-        if segment["sequence"] != index or not identity or identity in seen or not segment["text"].strip():
+        if not isinstance(segment, dict):
+            return False
+        identity, location = segment.get("id"), segment.get("locator")
+        if (type(segment.get("sequence")) is not int or segment["sequence"] != index
+                or not isinstance(identity, str) or not identity.strip() or identity in seen
+                or not isinstance(segment.get("text"), str) or not segment["text"].strip()
+                or not valid_location(location, count)):
             return False
         seen.add(identity)
-        page = location.get("page", 0)
-        if page < 0 or count is not None and page > count or location.get("paragraph", 0) < 0:
-            return False
-        for box in [*location.get("boxes", []), *([location["box"]] if location.get("box") else [])]:
-            if (page < 1 or len(box) != 4 or not 0 <= box[0] < box[2] <= 1 or not 0 <= box[1] < box[3] <= 1):
-                return False
+        text_size += len(segment["text"])
+        if "page" in location:
+            actual_pages.add(location["page"])
+    if text_size > 500_000 or sorted(actual_pages) != readable:
+        return False
     unparsed = artifact.get("unparsedRegions", [])
     if not isinstance(unparsed, list) or ("requiresManualInput" in artifact and
             artifact["requiresManualInput"] is not bool(unparsed or not segments)):
@@ -149,14 +190,7 @@ def valid_artifact(artifact, metadata):
                 or not isinstance(region.get("reason"), str) or not region["reason"].strip()):
             return False
         seen.add(identity)
-        page = location.get("page")
-        if type(page) is not int or not 1 <= page <= (count or 500):
-            return False
-        boxes = location.get("boxes", [])
-        if not isinstance(boxes, list) or any(
-                not isinstance(box, list) or len(box) != 4
-                or any(type(value) not in (int, float) for value in box)
-                or not 0 <= box[0] < box[2] <= 1 or not 0 <= box[1] < box[3] <= 1 for box in boxes):
+        if not valid_location(location, count, require_page=True):
             return False
     return True
 
@@ -176,9 +210,11 @@ def process_material(staging, request, identifier, cancelled, progress, *, parse
     revision = request.get("parseRevision")
     if type(revision) is not int or revision < 1:
         raise RequestError("材料解析修订无效。")
+    if type(request.get("supplement", False)) is not bool:
+        raise RequestError("材料补充识别参数无效。")
     digest = sha256(data).hexdigest()
     if parser is not None:
-        artifact = parser.parse(staging, name, digest, bool(request.get("supplement")), cancelled, progress,
+        artifact = parser.parse(staging, name, digest, request.get("supplement", False), cancelled, progress,
                                 cloud=request.get("allowVisualOcr") is True)
     else:
         options = ["--supplement"] if request.get("supplement") else []
@@ -194,7 +230,9 @@ def process_material(staging, request, identifier, cancelled, progress, *, parse
                                        on_progress=lambda: collect_progress(stream, lambda event: progress(*event)))
         finally:
             progress_file.unlink(missing_ok=True)
-        artifact = json.loads(output)
+        artifact = read_object(output)
+    if not isinstance(artifact, dict):
+        raise RequestError("分段产物与当前材料任务不匹配。")
     metadata = {"jobId": identifier, "materialId": request["materialId"], "parseRevision": revision,
                 "sourceSha256": digest}
     artifact.update(jobId=identifier, materialId=request["materialId"], parseRevision=revision)

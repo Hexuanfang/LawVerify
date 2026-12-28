@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-26
+            runner: macos-latest
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
@@ -67,7 +67,25 @@ jobs:
         shell: bash
         run: |
           bundle="$GITHUB_WORKSPACE/.work/app/macos-release/Installed Applications/LawVerify.app/Contents/Resources/local-evidence-cpu"
+          export LAWVERIFY_MODEL_CACHE_DIR="$GITHUB_WORKSPACE/.work/app/macos-release/model-cache"
+          export LAWVERIFY_EVIDENCE_HARNESS_PYTHON="$bundle/harness/runtime/bin/python3"
+          export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
           "$bundle/parsing/docling-cpu/runtime/bin/python3" -I -B -c 'import sys,unittest; from pathlib import Path; bundle=Path(sys.argv[1]); sys.path[:0]=[str(bundle),str(bundle/"parsing/docling-cpu")]; unittest.main(module=None,argv=["unittest","discover","-s","app/parsing/tests","-q"])' "$bundle"
+          "$bundle/parsing/docling-cpu/runtime/bin/python3" -I -B - "$bundle" <<'PY'
+          import sys
+          import unittest
+          from pathlib import Path
+
+          bundle = Path(sys.argv[1])
+          sys.path[:0] = [str(bundle), str(bundle / "parsing/docling-cpu"), str(bundle / "harness"),
+                          str(bundle / "harness/runtime/lib/python3.13/site-packages"),
+                          str(Path("app/desktop_backend/tests").resolve())]
+          from desktop_backend.model_assets import configure_model_root
+          configure_model_root()
+          suite = unittest.defaultTestLoader.loadTestsFromNames(["test_account", "test_backend", "test_review_history"])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(not result.wasSuccessful())
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: LawVerify-Mac-0.4.2-${{ matrix.arch }}

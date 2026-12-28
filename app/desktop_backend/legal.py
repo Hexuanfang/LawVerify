@@ -61,7 +61,9 @@ def valid_chunks(chunks):
         return False
     previous = 0
     for index, chunk in enumerate(chunks, 1):
-        if (chunk.get("id") != index or chunk.get("start") != previous + 1 or type(chunk.get("end")) is not int
+        if (not isinstance(chunk, dict) or type(chunk.get("id")) is not int or chunk["id"] != index
+                or type(chunk.get("start")) is not int or chunk["start"] != previous + 1
+                or type(chunk.get("end")) is not int
                 or not chunk["start"] <= chunk["end"] <= 3000 or not value(chunk,"text")):
             return False
         previous = chunk["end"]

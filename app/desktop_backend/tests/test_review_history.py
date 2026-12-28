@@ -14,6 +14,9 @@ from desktop_backend.workspace import Workspace
 from document_review.decomposition import fingerprint
 
 
+WORD_FIXTURE = (Path(__file__).resolve().parents[2] / "law-view/public/fixtures/claim.docx").read_bytes()
+
+
 class HistoryTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -55,7 +58,7 @@ class HistoryTests(unittest.TestCase):
         self.save(2, snapshot)
         request = {"name": "报告.docx", "file": "word-1.bin",
                    "guard": {"caseId": "case-1", "revision": 3, "reviews": {"run-1": []}}}
-        (self.workspace.staging / request["file"]).write_bytes(b"PK\x03\x04fixture")
+        (self.workspace.staging / request["file"]).write_bytes(WORD_FIXTURE)
         with self.assertRaisesRegex(RequestError, "补证材料尚待定向重核"):
             self.history.publish_word(request, downloads)
         task["checked"]["doc-1"] = {"binding": supplement_binding(snapshot, task)}
@@ -94,7 +97,7 @@ class HistoryTests(unittest.TestCase):
         self.save(1, snapshot)
         request = {"name": "报告.docx", "file": "word-1.bin",
                    "guard": {"caseId": "case-1", "revision": 2, "reviews": {"run-1": []}}}
-        (self.workspace.staging / request["file"]).write_bytes(b"PK\x03\x04fixture")
+        (self.workspace.staging / request["file"]).write_bytes(WORD_FIXTURE)
         for invalid in ({"name": "../报告.docx"}, {"file": "input-1.bin"},
                         {"guard": request["guard"] | {"reviews": {}}},
                         {"guard": request["guard"] | {"reviews": {"run-1": [{"decision_id": "stale"}]}}}):
@@ -102,7 +105,7 @@ class HistoryTests(unittest.TestCase):
                 self.history.publish_word(request | invalid, downloads)
         self.assertFalse(list(downloads.iterdir()))
         original = self.history.publish_word(request, downloads)
-        self.assertEqual(Path(original).read_bytes(), b"PK\x03\x04fixture")
+        self.assertEqual(Path(original).read_bytes(), WORD_FIXTURE)
         started, release, competing = Event(), Event(), Event()
 
         def paused_publish(path, data):
@@ -147,7 +150,7 @@ class HistoryTests(unittest.TestCase):
         downloads.mkdir()
         request = {"name": "报告.docx", "file": "word-1.bin",
                    "guard": {"caseId": "case-1", "revision": 3, "reviews": {"run-1": []}}}
-        (self.workspace.staging / request["file"]).write_bytes(b"PK\x03\x04fixture")
+        (self.workspace.staging / request["file"]).write_bytes(WORD_FIXTURE)
         decision = {"checkId": "payment", "decision": "CONFIRMED", "reviewer": "测试", "reason": "核对原件"}
         for value in (material, self.sha):
             path = self.workspace.root / "blobs" / value
@@ -171,7 +174,7 @@ class HistoryTests(unittest.TestCase):
     def test_native_export_and_check_reject_stale_inputs_even_with_current_revision(self):
         downloads = self.root / "downloads"
         downloads.mkdir()
-        (self.workspace.staging / "word-1.bin").write_bytes(b"PK\x03\x04fixture")
+        (self.workspace.staging / "word-1.bin").write_bytes(WORD_FIXTURE)
         with self.workspace.lock():
             self.history.save("case-1", "doc-1", 1, "run-1", self.receipt(), self.dependency(), {})
         current = self.case | {"harnessReceipts": {"doc-1": {"historyRunId": "run-1"}}}
@@ -575,6 +578,36 @@ class HistoryTests(unittest.TestCase):
                 self.history.read("case-1", "run-1")
             self.assertEqual(self.history.list("case-1")[0]["status"], "INVALID")
 
+    def test_corrupt_history_and_decisions_are_isolated(self):
+        folder = self.history.folder("case-1", create=True)
+        decisions = folder / "run-1.decisions"
+        decisions.mkdir()
+        for raw in (b"null", b"[]", b"{", b"[" * 1500 + b"]" * 1500):
+            with self.subTest(raw=raw[:8]):
+                (folder / "run-1.json").write_bytes(raw)
+                (decisions / "item.json").write_bytes(raw)
+                self.assertEqual(self.history.list("case-1")[0]["status"], "INVALID")
+                self.assertIsNone(self.history.select("case-1", "doc-1", 1))
+                with self.assertRaisesRegex(RequestError, "复核记录损坏"):
+                    self.history.decisions("case-1", "run-1")
+
+    def test_truncated_or_damaged_word_is_not_published(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        request = {"name": "报告.docx", "file": "word-1.bin", "guard": {"caseId": "case-1", "revision": 1, "reviews": {}}}
+        damaged = BytesIO()
+        with ZipFile(BytesIO(WORD_FIXTURE)) as source, ZipFile(damaged, "w") as target:
+            for name in source.namelist():
+                target.writestr(name, b"<broken>" if name == "word/document.xml" else source.read(name))
+        for data in (WORD_FIXTURE[:64], damaged.getvalue()):
+            (self.workspace.staging / request["file"]).write_bytes(data)
+            with self.assertRaisesRegex(RequestError, "无效的 Word"):
+                self.history.publish_word(request, downloads)
+            self.assertEqual(list(downloads.iterdir()), [])
+
     def test_duplicate_submission_and_full_incremental_competition(self):
         reviews = Reviews(self.workspace)
         self.addCleanup(reviews.close)
@@ -676,7 +709,7 @@ class HistoryTests(unittest.TestCase):
         self.save(1, snapshot)
         downloads = self.root / "downloads"
         downloads.mkdir()
-        (self.workspace.staging / "word-1.bin").write_bytes(b"PK\x03\x04fixture")
+        (self.workspace.staging / "word-1.bin").write_bytes(WORD_FIXTURE)
         request = {"name": "报告.docx", "file": "word-1.bin",
                    "guard": {"caseId": "case-1", "revision": 2, "reviews": {"unregistered": []}}}
         with self.assertRaisesRegex(RequestError, "未完成发布"):

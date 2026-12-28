@@ -6,7 +6,7 @@ import socket
 import ssl
 from queue import Empty, Queue
 from threading import Thread
-from time import monotonic
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
@@ -18,6 +18,34 @@ from evidence_harness.runtime.plugins import metered
 MAX_RESPONSE_BYTES = 4_000_000
 MAX_STREAM_BYTES = 16 * 1024 * 1024
 CONNECT_ATTEMPT_SECONDS = 8
+
+
+def gateway_rejection(error, request_id):
+    """只有网关明确在计费前拒绝的并发请求可以再次提交。"""
+    if error.code != 429:
+        return None
+    from desktop_backend.gateway import GatewayHTTPError
+
+    rejection = GatewayHTTPError.from_response(error, request_id)
+    if rejection.code != "AI_CONCURRENCY_LIMIT":
+        return None
+    failure = HarnessError(rejection.code)
+    failure.before_send = True
+    return failure
+
+
+def gateway_admission(send, deadline):
+    """同一请求编号、原截止时间内有限等待，不重试结果未知的请求。"""
+    for delay in (0.25, 0.75, 1.5, None):
+        remaining = deadline - monotonic()
+        require(remaining > 0, "AI_CONCURRENCY_LIMIT")
+        try:
+            return send(remaining)
+        except HarnessError as error:
+            if (error.code != "AI_CONCURRENCY_LIMIT" or not getattr(error, "before_send", False)
+                    or delay is None or monotonic() + delay >= deadline):
+                raise
+            sleep(delay)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -183,8 +211,10 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
         except HTTPError as exc:
             if diagnostics is not None:
                 diagnostics["http_status"] = exc.code
-            exc.close()
-            result.put((None, HarnessError(f"HTTP_{exc.code}", retryable=not gateway and (exc.code == 429 or 500 <= exc.code < 600))))
+            with exc:
+                rejection = gateway_rejection(exc, headers["X-Ai-Request-Id"]) if gateway else None
+            result.put((None, rejection or HarnessError(
+                f"HTTP_{exc.code}", retryable=not gateway and (exc.code == 429 or 500 <= exc.code < 600))))
         except TimeoutError as exc:
             if diagnostics is not None:
                 diagnostics["network_exception"] = type(exc).__name__
@@ -203,7 +233,9 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
             result.put((None, error))
 
     # 给调用方设置完整响应的等待上限；底层迟到的结果不再参与核验。
-    def send():
+    def send(remaining):
+        nonlocal timeout
+        timeout = remaining
         Thread(target=exchange, daemon=True).start()
         try:
             response, error = result.get(timeout=timeout)
@@ -214,11 +246,15 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
         return response
 
     if not gateway:
-        return send()
-    try:
-        with metered("evidence_summary", headers["X-Ai-Request-Id"]):
-            return send()
-    except ValueError as error:
-        blocked = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
-        blocked.before_send = getattr(error, "before_send", False)
-        raise blocked from error
+        return send(timeout)
+
+    def admit(remaining):
+        try:
+            with metered("evidence_summary", headers["X-Ai-Request-Id"]):
+                return send(remaining)
+        except ValueError as error:
+            blocked = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
+            blocked.before_send = getattr(error, "before_send", False)
+            raise blocked from error
+
+    return gateway_admission(admit, monotonic() + timeout)

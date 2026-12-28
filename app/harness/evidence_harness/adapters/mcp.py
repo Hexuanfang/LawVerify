@@ -7,7 +7,7 @@ from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
-from .http import NoRedirect
+from .http import NoRedirect, gateway_rejection
 from evidence_harness.core.contracts import HarnessError, get_object, require
 
 
@@ -84,7 +84,11 @@ def exchange(url, headers, payload, deadline, method="POST"):
             return body, session
     except HTTPError as error:
         status = error.code
-        error.close()
+        with error:
+            if "X-Ai-Request-Id" in headers:
+                rejection = gateway_rejection(error, headers["X-Ai-Request-Id"])
+                if rejection is not None:
+                    raise rejection from None
         names = {401: "MCP_ACCESS_DENIED", 403: "MCP_ACCESS_DENIED", 408: "MCP_TIMEOUT",
                  429: "MCP_RATE_LIMITED", 404: "MCP_ENDPOINT_OR_SESSION_UNAVAILABLE"}
         raise HarnessError(names.get(status, "MCP_HTTP_ERROR")) from None

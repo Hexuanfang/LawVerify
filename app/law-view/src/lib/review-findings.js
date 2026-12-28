@@ -1,4 +1,4 @@
-import { claimDecisionCurrent, fieldReviewCurrent, reviewDiagnosticGroups, reviewDisplayMessage } from './harness.js';
+import { businessLabel, claimDecisionCurrent, fieldReviewCurrent, providerProblems, reviewDiagnosticGroups, reviewDisplayMessage } from './harness.js';
 import { closed, needsSupply } from './review.js';
 
 export const findingGroups = [
@@ -7,6 +7,11 @@ export const findingGroups = [
 ];
 
 const legalFailures = {
+  MODEL_REQUEST_UNCONFIRMED:businessLabel('MODEL_REQUEST_UNCONFIRMED'),
+  MCP_GATEWAY_STATUS_UNKNOWN:businessLabel('MCP_GATEWAY_STATUS_UNKNOWN'),
+  AI_CONCURRENCY_LIMIT:businessLabel('AI_CONCURRENCY_LIMIT'),
+  CASE_BALANCE_INSUFFICIENT:businessLabel('CASE_BALANCE_INSUFFICIENT'),
+  CASE_BUDGET_EXCEEDED:businessLabel('CASE_BUDGET_EXCEEDED'),
   MCP_EGRESS_NOT_AUTHORIZED: '未获法源查询授权', ACCESS_DENIED: '法源访问权限不足',
   RATE_LIMITED: '法源调用额度受限', MCP_QUOTA_EXHAUSTED: '法源调用额度受限',
   TIMEOUT: '法源查询超时', NETWORK_ERROR: '法源网络请求失败',
@@ -53,8 +58,9 @@ function legalFindings(item) {
     const name = [identity.name || identity.public_case_label || identity.case_number, identity.provision].filter(Boolean).join(' ');
     if (issue) represented.add(issue);
     const candidate = statuteReplacement(reference);
+    const providers = reference.status === 'INCOMPLETE' ? providerProblems(verification).join('，') : '';
     const reason = candidate ? `原条文超出适用期，建议复核${candidate.label}（${candidate.authority} · ${candidate.version}）` :
-      legalFailures[code] || (verification.temporal_status === 'OUTSIDE_DOCUMENTED_WINDOW' ? '事实日期超出原条文适用期' :
+      providers || legalFailures[code] || (verification.temporal_status === 'OUTSIDE_DOCUMENTED_WINDOW' ? '事实日期超出原条文适用期' :
         verification.citation?.status ? '引用文本仍待核实' : verification.temporal_status ? '法源适用时点仍待核实' : '法源仍待核实');
     return [{key:reference.citation_id || reference.id || name || code, title:name, reason}];
   });

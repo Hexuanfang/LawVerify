@@ -6,7 +6,7 @@ import { config } from '../config.js'
 import { AppError } from '../core/app-error.js'
 import { authenticate, requirePermission } from '../middleware/authenticate.js'
 import type { AuthenticatedActor } from '../commercial/types.js'
-import { getAiCharge, beginAiRequest, completeAiRequest, failAiRequest, touchAiRequest } from '../ai-request-store.js'
+import { getAiCharge, beginAiRequest, completeAiRequest, failAiRequest, touchAiRequest, finishAiReview } from '../ai-request-store.js'
 import { requestChatProvider } from '../integrations/chat-provider.js'
 import { inspectMcpResult, readMcpBody } from '../integrations/mcp-result.js'
 
@@ -83,7 +83,7 @@ async function upstream(url: string, key: string, body: unknown, extra: Record<s
 
 export async function billedAiRequest<T>(
   actor: AuthenticatedActor, actionType: 'evidence_summary' | 'document_parse' | 'case_reference' | null,
-  task: (commitSuccess: () => Promise<void>) => Promise<T>, requestId: string = randomUUID(),
+  task: (commitSuccess: () => Promise<void>) => Promise<T>, requestId: string = randomUUID(), reviewId?: string,
 ) {
   requestId = requestId.toLowerCase()
   const key = `${actor.organizationId}:${actor.userId}`
@@ -98,7 +98,7 @@ export async function billedAiRequest<T>(
     committed = true
   }
   try {
-    await beginAiRequest(requestId, actor, actionType)
+    await beginAiRequest(requestId, actor, actionType, reviewId)
     started = true
     heartbeat = setInterval(() => {
       void touchAiRequest(requestId).catch(() => console.error('AI lease renewal failed:', requestId))
@@ -130,7 +130,7 @@ aiRouter.use((_request, _response, next) => {
   next()
 })
 aiRouter.use((request, _response, next) => {
-  if (request.method === 'POST') {
+  if (request.method === 'POST' && !request.path.startsWith('/reviews/')) {
     const result = z.string().uuid().safeParse(request.header('x-ai-request-id'))
     if (!result.success) { next(new AppError('缺少有效的分析请求编号。', 400, 'AI_REQUEST_ID_REQUIRED')); return }
   }
@@ -146,13 +146,24 @@ aiRouter.get('/status', (_request, response) => response.json({
     pkulaw: Boolean(config.PKULAW_API_KEY) },
 }))
 
+function reviewIdFor(request: import('express').Request) {
+  return z.string().uuid().optional().parse(request.header('x-ai-review-run-id'))?.toLowerCase()
+}
+
+aiRouter.post('/reviews/:reviewId/finish', async (request, response) => {
+  const reviewId = z.string().uuid().parse(request.params.reviewId).toLowerCase()
+  response.set('Cache-Control', 'no-store')
+  response.json(await finishAiReview(reviewId, request.actor!))
+})
+
 // 只读对账，拒绝返回其他账号的请求信息或供应商响应。
 aiRouter.get('/requests/:requestId/charge', async (request, response) => {
   const requestId = z.string().uuid().parse(request.params.requestId).toLowerCase()
-  const charge = await getAiCharge(requestId, request.actor!)
+  const reviewId = reviewIdFor(request)
+  const charge = await getAiCharge(requestId, request.actor!, reviewId)
   response.set('Cache-Control', 'no-store')
   if (!charge) throw new AppError('未找到可确认的请求账务。', 404, 'AI_CHARGE_UNAVAILABLE')
-  response.json({ requestId, ...charge })
+  response.json({ requestId, ...charge, ...(charge.status === 'refund_pending' ? { reviewId } : {}) })
 })
 
 aiRouter.get('/assistant/capabilities', (_request, response) => response.json({
@@ -183,7 +194,7 @@ aiRouter.post('/audio/transcriptions', raw({ type: ['audio/webm', 'audio/mp4', '
     if (response.destroyed) throw new Error('Client disconnected')
     await commitSuccess()
     response.json({ text: data.text.trim().slice(0, 6000) })
-  }, z.string().uuid().parse(request.header('x-ai-request-id')))
+  }, z.string().uuid().parse(request.header('x-ai-request-id')), reviewIdFor(request))
 })
 
 aiRouter.post('/chat/completions', async (request, response) => {
@@ -196,51 +207,88 @@ aiRouter.post('/chat/completions', async (request, response) => {
   }
   const model = vision ? config.LLM_VISION_MODEL || config.LLM_MODEL : parsed.model || config.LLM_MODEL
   if (!base || !key || !model) throw new AppError('智能分析服务尚未配置。', 503, 'AI_NOT_CONFIGURED')
-  await billedAiRequest(request.actor!, 'evidence_summary', async commitSuccess => {
-    const { mode: _mode, ...payload } = parsed
-    const upstreamResponse = await requestChatProvider(payload, vision, parsed.model)
-    if (!parsed.stream) {
-      const result = await upstreamResponse.json() as { choices?: Array<{ message?: { content?: string } }> }
-      if (!result.choices?.[0]?.message?.content?.trim()) throw new AppError('分析未返回有效内容。', 502, 'AI_EMPTY_RESPONSE')
-      if (response.destroyed) throw new Error('Client disconnected')
-      await commitSuccess()
-      response.json({ choices: result.choices })
-      return
-    }
-    if (!upstreamResponse.body) throw new AppError('分析未返回内容。', 502, 'AI_EMPTY_RESPONSE')
-    response.status(200).set({
-      'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no',
-    })
-    const reader = upstreamResponse.body.getReader()
-    const decoder = new TextDecoder()
-    let tail = ''
-    let completed = false
-    try {
-      while (!completed) {
-        const { done, value } = await reader.read()
-        if (done) break
+  const requestId = z.string().uuid().parse(request.header('x-ai-request-id')).toLowerCase()
+  const disconnected = new AbortController()
+  const started = Date.now()
+  let stage = 'admission'
+  const onClose = () => {
+    if (response.writableFinished) return
+    disconnected.abort()
+    console.warn('AI chat client disconnected:', { requestId, stage, elapsedMs: Date.now() - started })
+  }
+  response.once('close', onClose)
+  try {
+    await billedAiRequest(request.actor!, 'evidence_summary', async commitSuccess => {
+      const { mode: _mode, ...payload } = parsed
+      if (disconnected.signal.aborted) throw new AppError('客户端已断开连接。', 499, 'AI_CLIENT_DISCONNECTED')
+      stage = 'provider_headers'
+      const upstreamResponse = await requestChatProvider(payload, vision, parsed.model, disconnected.signal)
+      stage = 'provider_body'
+      if (!parsed.stream) {
+        const result = await upstreamResponse.json() as { choices?: Array<{ message?: { content?: string } }> }
+        if (!result.choices?.[0]?.message?.content?.trim()) throw new AppError('分析未返回有效内容。', 502, 'AI_EMPTY_RESPONSE')
         if (response.destroyed) throw new Error('Client disconnected')
-        tail += decoder.decode(value, { stream: true })
-        let newline = tail.indexOf('\n')
-        while (newline >= 0) {
-          const line = tail.slice(0, newline + 1)
-          tail = tail.slice(newline + 1)
-          if (/^data:[ \t]*\[DONE\][ \t]*\r?\n$/.test(line)) {
-            // 在成功状态持久化后，才允许客户端收到完整终止事件。
-            await commitSuccess()
-            response.write(line + '\n')
-            completed = true
-            break
-          }
-          response.write(line)
-          newline = tail.indexOf('\n')
-        }
-        response.flush?.()
+        stage = 'settlement'
+        await commitSuccess()
+        stage = 'delivery'
+        response.json({ choices: result.choices })
+        return
       }
-      if (!completed) throw new AppError('分析输出中断，请重试。', 502, 'AI_STREAM_INTERRUPTED')
-      response.end()
-    } finally { await reader.cancel().catch(() => {}) }
-  }, z.string().uuid().parse(request.header('x-ai-request-id')))
+      if (!upstreamResponse.body) throw new AppError('分析未返回内容。', 502, 'AI_EMPTY_RESPONSE')
+      response.status(200).set({
+        'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no',
+      })
+      const reader = upstreamResponse.body.getReader()
+      // 只在完整 SSE 行之间发注释，避免在分片数据中插入字节。
+      const keepAlive = setInterval(() => {
+        if (!response.destroyed && !response.writableEnded && stage === 'provider_body') {
+          response.write(': keep-alive\n')
+          response.flush?.()
+        }
+      }, 5000)
+      keepAlive.unref()
+      const decoder = new TextDecoder()
+      let tail = ''
+      let completed = false
+      try {
+        while (!completed) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (response.destroyed) throw new Error('Client disconnected')
+          tail += decoder.decode(value, { stream: true })
+          let newline = tail.indexOf('\n')
+          while (newline >= 0) {
+            const line = tail.slice(0, newline + 1)
+            tail = tail.slice(newline + 1)
+            if (/^data:[ \t]*\[DONE\][ \t]*\r?\n$/.test(line)) {
+              // 在成功状态持久化后，才允许客户端收到完整终止事件。
+              if (disconnected.signal.aborted) throw new AppError('客户端已断开连接。', 499, 'AI_CLIENT_DISCONNECTED')
+              stage = 'settlement'
+              await commitSuccess()
+              stage = 'delivery'
+              response.write(line + '\n')
+              completed = true
+              break
+            }
+            response.write(line)
+            newline = tail.indexOf('\n')
+          }
+          response.flush?.()
+        }
+        if (!completed) throw new AppError('分析输出中断，请重试。', 502, 'AI_STREAM_INTERRUPTED')
+        response.end()
+      } finally {
+        clearInterval(keepAlive)
+        await reader.cancel().catch(() => {})
+      }
+    }, requestId, reviewIdFor(request))
+  } catch (error) {
+    const code = error instanceof AppError ? error.code : error instanceof Error ? error.name : 'UNKNOWN'
+    console.warn('AI chat failed:', { requestId, stage, code, elapsedMs: Date.now() - started })
+    throw error
+  } finally {
+    if (response.writableFinished || response.destroyed) response.off('close', onClose)
+  }
 })
 
 aiRouter.post('/embeddings', async (request, response) => {
@@ -257,7 +305,7 @@ aiRouter.post('/embeddings', async (request, response) => {
     if (response.destroyed) throw new Error('Client disconnected')
     await commitSuccess()
     response.json({ data: vectors.data })
-  }, z.string().uuid().parse(request.header('x-ai-request-id')))
+  }, z.string().uuid().parse(request.header('x-ai-request-id')), reviewIdFor(request))
 })
 
 aiRouter.post('/ocr/layout-parsing', async (request, response) => {
@@ -277,7 +325,7 @@ aiRouter.post('/ocr/layout-parsing', async (request, response) => {
     if (response.destroyed) throw new Error('Client disconnected')
     await commitSuccess()
     response.json(result)
-  }, requestId)
+  }, requestId, reviewIdFor(request))
 })
 
 aiRouter.post('/ocr/document-parsing', async (request, response) => {
@@ -311,7 +359,7 @@ aiRouter.post('/ocr/document-parsing', async (request, response) => {
     if (response.destroyed) throw new Error('Client disconnected')
     await commitSuccess()
     response.json(result)
-  }, requestId)
+  }, requestId, reviewIdFor(request))
 })
 
 aiRouter.post('/mcp/:provider', async (request, response) => {
@@ -397,7 +445,7 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
       const outcome = inspectMcpResult(rpc, provider, body, safeContentType)
       if (outcome !== 'success') {
         console.warn('MCP business failure:', provider, request.header('x-ai-request-id'), outcome)
-        // 继续使用现有失败事务，并在退款处理后把合法的业务错误回包交给调用方。
+        // 先登记待退，再将合法的业务错误回包交给调用方。
         throw new McpBusinessFailure(body, safeContentType)
       }
       await commitSuccess()
@@ -409,7 +457,7 @@ aiRouter.post('/mcp/:provider', async (request, response) => {
       }
       response.setHeader('content-type', safeContentType)
       response.send(body)
-    }, z.string().uuid().parse(request.header('x-ai-request-id')))
+    }, z.string().uuid().parse(request.header('x-ai-request-id')), rpc.method === 'tools/call' ? reviewIdFor(request) : undefined)
   } catch (error) {
     if (!(error instanceof McpBusinessFailure)) throw error
     if (!response.destroyed) {

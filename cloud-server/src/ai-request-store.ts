@@ -15,7 +15,7 @@ type RecoveryRequest = {
 }
 
 // 在一个数据库快照内读取终态和实际流水。只认当前组织、账号、成员和角色。
-export async function getAiCharge(id: string, actor: AuthenticatedActor) {
+export async function getAiCharge(id: string, actor: AuthenticatedActor, reviewId?: string) {
   const result = await query<{ status: string; points: number; actionType: string }>(
     `SELECT r.status, -c.change_points AS points, c.action_type AS "actionType"
      FROM ai_gateway_requests r
@@ -27,18 +27,28 @@ export async function getAiCharge(id: string, actor: AuthenticatedActor) {
        AND r.actor->>'membershipId'=$4 AND r.actor->>'role'=$5
        AND ((r.status='succeeded' AND f.id IS NULL)
          OR (r.status='refunded' AND f.organization_id=r.organization_id AND f.commercial_user_id=r.user_id
-           AND f.operation_key='ai-refund:' || r.id AND f.change_points=-c.change_points))`,
-    [id, actor.organizationId, actor.userId, actor.membershipId, actor.role])
+           AND f.operation_key='ai-refund:' || r.id AND f.change_points=-c.change_points)
+         OR (r.status='refund_pending' AND r.review_id=$6 AND f.id IS NULL))`,
+    [id, actor.organizationId, actor.userId, actor.membershipId, actor.role, reviewId ?? null])
   return result.rows.length === 1 ? result.rows[0] : undefined
 }
 
-export async function beginAiRequest(id: string, actor: AuthenticatedActor, actionType: PointActionType | null) {
+export async function beginAiRequest(id: string, actor: AuthenticatedActor, actionType: PointActionType | null, reviewId?: string) {
   if (!isDatabaseEnabled()) throw new AppError('智能分析需要持久化账务数据库。', 503, 'AI_DATABASE_REQUIRED')
   await withTransaction(async client => {
+    if (reviewId) {
+      const run = await client.query(`INSERT INTO ai_review_runs(id,organization_id,user_id,membership_id,role)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET updated_at=NOW()
+        WHERE ai_review_runs.closed_at IS NULL AND ai_review_runs.organization_id=EXCLUDED.organization_id
+          AND ai_review_runs.user_id=EXCLUDED.user_id AND ai_review_runs.membership_id=EXCLUDED.membership_id
+          AND ai_review_runs.role=EXCLUDED.role RETURNING id`,
+        [reviewId,actor.organizationId,actor.userId,actor.membershipId,actor.role])
+      if (!run.rowCount) throw new AppError('核验任务已结束或账号不匹配。', 409, 'AI_REVIEW_CLOSED')
+    }
     const result = await client.query(
-      `INSERT INTO ai_gateway_requests(id, organization_id, user_id, actor, status, consumption_key)
-       VALUES($1,$2,$3,$4::jsonb,'running',$5) ON CONFLICT DO NOTHING RETURNING id`,
-      [id, actor.organizationId, actor.userId, JSON.stringify(actor), 'ai:' + id],
+      `INSERT INTO ai_gateway_requests(id, organization_id, user_id, actor, status, consumption_key, review_id)
+       VALUES($1,$2,$3,$4::jsonb,'running',$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
+      [id, actor.organizationId, actor.userId, JSON.stringify(actor), 'ai:' + id, reviewId ?? null],
     )
     if (!result.rowCount) throw new AppError('此请求已经处理，请使用新的请求编号。', 409, 'AI_REQUEST_DUPLICATE')
     if (actionType !== null) {
@@ -54,7 +64,8 @@ export async function beginAiRequest(id: string, actor: AuthenticatedActor, acti
 }
 
 export async function touchAiRequest(id: string) {
-  const result = await query("UPDATE ai_gateway_requests SET updated_at=NOW() WHERE id=$1 AND status='running'", [id])
+  const result = await query<{review_id: string | null}>("UPDATE ai_gateway_requests SET updated_at=NOW() WHERE id=$1 AND status='running' RETURNING review_id", [id])
+  if (result.rows[0]?.review_id) await query('UPDATE ai_review_runs SET updated_at=NOW() WHERE id=$1 AND closed_at IS NULL', [result.rows[0].review_id])
   return Boolean(result.rowCount)
 }
 
@@ -94,44 +105,75 @@ async function recoverLockedRequest(client: PoolClient, item: RecoveryRequest, n
   await client.query("UPDATE ai_gateway_requests SET status='refunded', entry_id=COALESCE(entry_id,$2), updated_at=NOW() WHERE id=$1", [item.id, consumption?.id ?? null])
 }
 
-async function recoverRequest(id: string, note: string) {
-  await withTransaction(async client => {
-    const result = await client.query<RecoveryRequest>(
-      `SELECT id, organization_id, user_id, actor, consumption_key, entry_id
-       FROM ai_gateway_requests WHERE id=$1 AND status='refund_pending' FOR UPDATE SKIP LOCKED`, [id])
-    if (result.rows[0]) await recoverLockedRequest(client, result.rows[0], note)
-  })
+export async function failAiRequest(id: string) {
+  // 所有失败入口只登记待退。任务结束或定时对账后才变动余额。
+  await query("UPDATE ai_gateway_requests SET status='refund_pending', updated_at=NOW() WHERE id=$1 AND status='running'", [id])
 }
 
-export async function failAiRequest(id: string) {
-  // 先持久化退款意图。退款或终态提交失败时由对账任务接管。
-  await query("UPDATE ai_gateway_requests SET status='refund_pending', updated_at=NOW() WHERE id=$1 AND status='running'", [id])
-  try {
-    await recoverRequest(id, '智能分析失败退回')
-  } catch {
-    console.error('AI refund requires reconciliation:', id)
-  }
+// 锁定同一轮任务，先封住新请求，再在一个事务内按原消费流水逐笔冲回。
+export async function finishAiReview(id: string, actor?: AuthenticatedActor) {
+  return withTransaction(async client => {
+    const run = await client.query(`UPDATE ai_review_runs SET closed_at=COALESCE(closed_at,NOW())
+      WHERE id=$1 AND (closed_at IS NOT NULL OR updated_at<NOW()-INTERVAL '15 minutes'
+        OR $2::uuid IS NOT NULL)
+        AND ($2::uuid IS NULL OR (organization_id=$2 AND user_id=$3 AND membership_id=$4 AND role=$5))
+      RETURNING id`, [id, actor?.organizationId ?? null, actor?.userId ?? null, actor?.membershipId ?? null, actor?.role ?? null])
+    if (!run.rowCount) {
+      if (actor) throw new AppError('未找到当前账号的核验任务。', 404, 'AI_REVIEW_UNAVAILABLE')
+      return
+    }
+    const rows = await client.query<RecoveryRequest & {status: string}>(`SELECT id,organization_id,user_id,actor,consumption_key,entry_id,status
+      FROM ai_gateway_requests WHERE review_id=$1 ORDER BY id FOR UPDATE`, [id])
+    const running = rows.rows.filter(row => row.status === 'running').length
+    if (running) return { reviewId: id, refunded: [], running }
+    const refunded: string[] = []
+    for (const row of rows.rows) {
+      if (row.status === 'refund_pending') await recoverLockedRequest(client, row, '智能核验结束统一退回')
+      if (row.status === 'refund_pending' || row.status === 'refunded') refunded.push(row.id)
+    }
+    return { reviewId: id, refunded, running }
+  })
 }
 
 export async function reconcileAiRequests() {
   if (!isDatabaseEnabled()) return
-  // 仅接管租约失效或已有明确退款意图的请求，状态条件在数据库锁内重新检查。
-  // 先提交退款意图，确保恢复过程中退款失败的请求留在待退款状态。
-  const candidates = await withTransaction(async client => {
-    const result = await client.query<{ id: string }>(
-      `SELECT id FROM ai_gateway_requests
-       WHERE status='refund_pending' OR (status='running' AND updated_at < NOW() - INTERVAL '15 minutes')
-       ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED`)
-    for (const item of result.rows) {
-      await client.query("UPDATE ai_gateway_requests SET status='refund_pending', updated_at=NOW() WHERE id=$1", [item.id])
-    }
-    return result.rows
-  })
-  for (const item of candidates) {
+  // 独立请求和旧客户端没有任务结束信号，按账号在定时对账中统一处理。
+  await query(`UPDATE ai_gateway_requests SET status='refund_pending',updated_at=NOW()
+    WHERE status='running' AND updated_at<NOW()-INTERVAL '15 minutes'`)
+  const accounts = await query<{organization_id: string; user_id: string}>(`SELECT organization_id,user_id
+    FROM ai_gateway_requests WHERE review_id IS NULL AND status='refund_pending'
+    GROUP BY organization_id,user_id ORDER BY min(updated_at) LIMIT 100`)
+  for (const account of accounts.rows) {
     try {
-      await recoverRequest(item.id, '未完成智能分析退回')
+      await withTransaction(async client => {
+        const pending = await client.query<RecoveryRequest>(`SELECT id,organization_id,user_id,actor,consumption_key,entry_id
+          FROM ai_gateway_requests WHERE review_id IS NULL AND status='refund_pending'
+            AND organization_id=$1 AND user_id=$2 ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`,
+          [account.organization_id, account.user_id])
+        // 旧记录中损坏的消费引用单独留待核查，正常流水仍在本次事务统一入账。
+        for (const item of pending.rows) {
+          await client.query('SAVEPOINT legacy_refund')
+          try {
+            await recoverLockedRequest(client, item, '智能服务定时统一退回')
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT legacy_refund')
+            console.error('AI reconciliation pending:', item.id)
+          }
+          await client.query('RELEASE SAVEPOINT legacy_refund')
+        }
+      })
     } catch {
-      console.error('AI reconciliation pending:', item.id)
+      console.error('AI reconciliation pending for account batch')
     }
+  }
+  // 客户端异常退出时回收过期任务，已关闭任务的迟到失败也由同一入口结算。
+  const groups = await query<{id: string}>(`SELECT id FROM ai_review_runs r
+    WHERE (closed_at IS NULL AND updated_at<NOW()-INTERVAL '15 minutes')
+      OR (closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM ai_gateway_requests a
+          WHERE a.review_id=r.id AND a.status='refund_pending'))
+    ORDER BY updated_at LIMIT 100`)
+  for (const row of groups.rows) {
+    try { await finishAiReview(row.id) }
+    catch { console.error('AI review refund requires reconciliation:', row.id) }
   }
 }

@@ -178,6 +178,8 @@ try {
     const f = await fixture(100)
     await billedAiRequest(f.actor, 'case_reference', async commit => { await commit(); return 'ok' })
     await assert.rejects(billedAiRequest(f.actor, 'document_parse', async () => { throw Error('mock upstream failure') }))
+    assert.equal(await f.points(), 93)
+    await reconcileAiRequests()
     assert.equal(await f.points(), 95)
     assert.deepEqual(await f.ledger(), { count: 3, delta: -5 })
   })

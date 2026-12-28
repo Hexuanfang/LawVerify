@@ -352,6 +352,7 @@ try {
   ] }] })).status >= 400, true)
   failed = true
   assert.equal((await request('chat/completions', chat)).status, 502)
+  await reconcileAiRequests()
   const refunds = await query<{ count: string }>("SELECT count(*) FROM point_ledger_entries WHERE entry_type='refund'")
   assert.equal(Number(refunds.rows[0].count), 1)
   failed = false
@@ -361,6 +362,51 @@ try {
   const currentBalance = async () => (await query<{ balance_points: number }>(
     'SELECT balance_points FROM point_accounts WHERE user_id=$1', [session.user.id])).rows[0].balance_points
   const state = async (id: string) => (await query<{ status: string }>('SELECT status FROM ai_gateway_requests WHERE id=$1', [id])).rows[0]?.status
+
+  const reviewId = randomUUID()
+  const reviewHeader = { 'x-ai-review-run-id': reviewId }
+  const failures = [randomUUID(), randomUUID()]
+  const successful = randomUUID()
+  const balanceBeforeReview = await currentBalance()
+  failed = true
+  for (const id of failures) {
+    assert.equal((await request('chat/completions', chat, session.token, id, reviewHeader)).status, 502)
+    assert.equal(await state(id), 'refund_pending')
+  }
+  failed = false
+  assert.equal((await request('chat/completions', chat, session.token, successful, reviewHeader)).status, 200)
+  await reconcileAiRequests()
+  assert.equal(await currentBalance(), balanceBeforeReview - 6)
+  assert.equal((await charge(failures[0])).status, 404)
+  const deferred = await originalFetch(`http://127.0.0.1:${port}/api/ai/requests/${failures[0]}/charge`, {
+    headers: { Authorization: 'Bearer ' + session.token, ...reviewHeader },
+  })
+  assert.deepEqual(await deferred.json(), { requestId: failures[0], reviewId, status: 'refund_pending', actionType: 'evidence_summary', points: 2 })
+  const finish = () => request(`reviews/${reviewId}/finish`, {})
+  const settled = await Promise.all([finish(), finish()])
+  for (const reply of settled) {
+    assert.equal(reply.status, 200)
+    const data = await reply.json() as { refunded: string[]; running: number }
+    assert.deepEqual(data.refunded.sort(), failures.slice().sort())
+    assert.equal(data.running, 0)
+  }
+  assert.equal(await currentBalance(), balanceBeforeReview - 2)
+  assert.equal(await state(successful), 'succeeded')
+  assert.equal((await billingFor(failures)).length, 4)
+  assert.equal((await request('chat/completions', chat, session.token, randomUUID(), reviewHeader)).status, 409)
+  const abandoned = randomUUID()
+  const abandonedId = randomUUID()
+  failed = true
+  assert.equal((await request('chat/completions', chat, session.token, abandonedId, {'x-ai-review-run-id': abandoned})).status, 502)
+  failed = false
+  await reconcileAiRequests()
+  assert.equal(await state(abandonedId), 'refund_pending')
+  await query("UPDATE ai_review_runs SET updated_at=NOW()-INTERVAL '16 minutes' WHERE id=$1", [abandoned])
+  await Promise.all([reconcileAiRequests(), reconcileAiRequests()])
+  assert.equal(await state(abandonedId), 'refunded')
+  assert.equal((await billingFor([abandonedId])).length, 2)
+  assert.equal(await currentBalance(), balanceBeforeReview - 2)
+  console.log('PASS: review-wide refunds, repeated finish, immutable settled batch')
 
   // A37/A38：三家供应商同一账本口径、错误和零余额协议回归。
   config.YUANDIAN_MCP_URL = 'https://model.test.invalid/mcp'
@@ -384,6 +430,7 @@ try {
     failed = true
     assert.equal((await request('mcp/' + provider, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session.token, errorId)).status, 502)
     failed = false
+    await reconcileAiRequests()
     assert.equal(await state(errorId), 'refunded')
   }
   assert.deepEqual(await billingFor(allProtocolIds), [])
@@ -402,6 +449,7 @@ try {
     failed = false
     assert.equal((await request('mcp/' + provider, payload, session.token, errorId)).status, 409)
     assert.equal(upstreamCalls - before, 2)
+    await reconcileAiRequests()
     const entries = await billingFor([paidId, errorId])
     assert.equal(entries.length, 3)
     assert.deepEqual(entries.map(e => e.change_points).sort(), [-5, -5, 5])
@@ -443,6 +491,7 @@ try {
         const reply = await request('mcp/' + provider, payload, session.token, id)
         assert.equal(reply.status, example.status, `${provider}/${format}/${example.label} HTTP`)
         if (reply.status === 200) assert.equal(await reply.text(), encoded)
+        if (!example.charge) await reconcileAiRequests()
         assert.equal(await state(id), example.charge ? 'succeeded' : 'refunded', `${provider}/${format}/${example.label} ledger state`)
         assert.deepEqual((await billingFor([id])).map(e => e.change_points).sort(), example.charge ? [-5] : [-5, 5])
         assert.equal(await currentBalance(), balance - (example.charge ? 5 : 0))
@@ -486,6 +535,7 @@ try {
     mcpReply = () => new Response(body, { headers: { 'content-type': type } })
     const balance = await currentBalance()
     assert.equal((await request('mcp/pkulaw', mcpPayload, session.token, id)).status, expectedStatus, label)
+    if (expectedStatus !== 200) await reconcileAiRequests()
     assert.equal(await state(id), expectedStatus === 200 ? 'succeeded' : 'refunded')
     assert.deepEqual((await billingFor([id])).map(e => e.change_points).sort(), expectedStatus === 200 ? [-5] : [-5, 5])
     assert.equal(await currentBalance(), balance - (expectedStatus === 200 ? 5 : 0))
@@ -501,6 +551,7 @@ try {
     const id = randomUUID()
     const balance = await currentBalance()
     assert.equal((await request(`mcp/${provider}`, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session.token, id)).status, 200)
+    await reconcileAiRequests()
     assert.equal(await state(id), 'refunded')
     assert.deepEqual(await billingFor([id]), [])
     assert.equal(await currentBalance(), balance)
@@ -513,6 +564,7 @@ try {
   const parallelMcp = await Promise.all(Array.from({ length: 3 }, () => request('mcp/pkulaw', mcpPayload, session.token, parallelMcpId)))
   assert.deepEqual(parallelMcp.map(response => response.status).sort(), [200, 409, 409])
   assert.equal(upstreamCalls - beforeParallelMcp, 1)
+  await reconcileAiRequests()
   assert.equal(await state(parallelMcpId), 'refunded')
   assert.deepEqual((await billingFor([parallelMcpId])).map(e => e.change_points).sort(), [-5, 5])
   assert.equal(await currentBalance(), balanceBeforeParallelMcp)
@@ -553,6 +605,7 @@ try {
   streamMode = 'interrupted'
   const interrupted = await request('chat/completions', { ...chat, stream: true }, session.token, interruptedId)
   await assert.rejects(interrupted.text())
+  await reconcileAiRequests()
   assert.equal(await state(interruptedId), 'refunded')
   assert.deepEqual((await billingFor([interruptedId])).map(e => e.change_points).sort(), [-2, 2])
   streamMode = 'normal'
@@ -564,6 +617,7 @@ try {
   await query('CREATE TRIGGER test_success BEFORE UPDATE ON ai_gateway_requests FOR EACH ROW EXECUTE FUNCTION reject_gateway_success()')
   try { assert.equal((await request('chat/completions', chat, session.token, faultId)).status, 500) }
   finally { await query('DROP TRIGGER test_success ON ai_gateway_requests'); await query('DROP FUNCTION reject_gateway_success()') }
+  await reconcileAiRequests()
   assert.equal(await state(faultId), 'refunded')
   assert.deepEqual((await billingFor([faultId])).map(e => e.change_points).sort(), [-2, 2])
 
@@ -610,6 +664,8 @@ try {
     // 等待本机 HTTP 连接关闭事件传递到服务端后再返回供应商结果。
     await new Promise(resolve => setTimeout(resolve, 50))
   } finally { abort.abort(); releaseChat(); chatGate = undefined }
+  for (let i = 0; i < 200 && await state(disconnectId) !== 'refund_pending'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  await reconcileAiRequests()
   for (let i = 0; i < 200 && await state(disconnectId) !== 'refunded'; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(await state(disconnectId), 'refunded')
   assert.deepEqual((await billingFor([disconnectId])).map(e => e.change_points).sort(), [-2, 2])

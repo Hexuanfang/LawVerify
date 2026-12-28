@@ -31,6 +31,21 @@ test('busy default model switches provider before a stream starts', async t => {
   assert.equal(calls.length, 2)
 })
 
+test('client disconnect cancels the pending request and suppresses provider failover', async t => {
+  fixture(t)
+  const controller = new AbortController()
+  let calls = 0
+  globalThis.fetch = async (_input, init) => {
+    calls++
+    controller.abort()
+    assert.equal(init?.signal?.aborted, true)
+    throw new Error('disconnected')
+  }
+  await assert.rejects(requestChatProvider({ stream: true }, false, undefined, controller.signal),
+    { code: 'AI_CLIENT_DISCONNECTED' })
+  assert.equal(calls, 1)
+})
+
 test('explicit model selection and vision requests never silently switch provider', async t => {
   fixture(t)
   let calls = 0

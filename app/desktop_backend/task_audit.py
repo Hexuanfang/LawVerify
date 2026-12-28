@@ -46,6 +46,8 @@ class TaskAudit:
             points INTEGER, account_sha256 TEXT)""")
         db.execute("CREATE INDEX IF NOT EXISTS attempt_tasks ON attempts(run_id,task_id,end_event)")
         db.execute("CREATE INDEX IF NOT EXISTS attempt_requests ON attempts(request_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS review_refunds(
+            run_id TEXT PRIMARY KEY, account_sha256 TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS budget(
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), cap INTEGER NOT NULL, account_sha256 TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS budget_extensions(
@@ -286,22 +288,35 @@ def _execute_locked(workspace, request, job, mode, action):
         audit.start([job["identity"], snapshot["snapshot"] if snapshot else None, mode, limit],
                     max_points=limit, account=account_identity() if limit is not None else None)
     job["audit"] = audit
+    from .task_cost import finish_review_refunds
+    review = request["review"]
+    online_review = job["identity"]["kind"] in ("review", "preparation", "caseLookup") and review.get("allowOnline") and not review.get("auditOnly")
     try:
-        review = request["review"]
-        if job["identity"]["kind"] == "review" and review.get("allowOnline") and not review.get("auditOnly"):
+        if online_review:
             # 已有未决请求时，在整篇核验前提示对账，避免为每个段落重复生成阻断结果。
-            from .task_cost import totals
+            from .task_cost import refresh_review_charges, totals
+            finish_review_refunds(audit)
+            refresh_review_charges(audit)
             with audit.connect() as db:
                 if totals(db)["unknownRequests"]:
                     raise RequestError("本案有请求尚未确认扣费，请先在任务中心核对扣费。")
+            audit.check_dispatch()
         with bind(audit.flow()):
             result = action(request, job)
     except BaseException:
         audit.finish("cancelled" if job["cancelled"].is_set() else "failed")
+        if online_review:
+            finish_review_refunds(audit)
         raise
     state = "cancelled" if job["cancelled"].is_set() else (
         "partial" if result.get("summary", {}).get("complete") is False else "completed")
     if state != "cancelled" and job["identity"]["kind"] == "review" and not result.get("history_run_id"):
         state = "partial"
     audit.finish(state)
+    if online_review:
+        finish_review_refunds(audit)
+    if state == "partial" and online_review:
+        # 片段可共享一次网关请求，待核账笔数以实际发送的请求为准。
+        from .task_cost import refresh_review_charges
+        result["pending_charge_count"] = refresh_review_charges(audit, current_only=True)
     return result

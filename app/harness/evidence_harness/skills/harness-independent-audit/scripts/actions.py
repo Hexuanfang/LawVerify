@@ -16,10 +16,11 @@ def verify(authority, evidence, reference):
     return verify_reference(authority, evidence, reference)
 
 
-def ledger(plan, receipt, mapping, index, authority, *, sources=None):
+def ledger(plan, receipt, mapping, index, authority, *, sources=None, completion=None):
     """独立核对账本，按主张或缺失原文范围生成定向重核项。"""
     from .recheck import targeted_recheck
-    review = claims(plan, receipt, mapping, index, authority, sources=sources)
+    from .claim_results import build_claim_review
+    review = build_claim_review(plan, receipt, mapping, index, authority, sources=sources, completion=completion)
     tasks = targeted_recheck(review, receipt)
     coverage = receipt.get("coverage", {})
     uncovered = [unit for unit in coverage.get("units", [])

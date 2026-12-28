@@ -585,6 +585,13 @@ def status(workspace, request, cancelled):
         check_current(workspace, request, cancelled)
         index = cached(workspace, request["caseId"], "indexes", index_key)
         document = cached(workspace, request["caseId"], "documents", document_key) if document_key else None
+        if request["review"].get("viewSaved") and document_key:
+            from .claim_operations import saved_plan
+            saved = saved_plan(workspace, request, upstream, restrictions)
+            if saved:
+                return {"ready": True, "viewSaved": True, "revision": request["revision"],
+                        "documentId": request["review"]["documentId"], "document": saved[2],
+                        "materialScope": restrictions, "omittedMaterials": omitted}
         snapshot = workspace.latest(request["caseId"])["snapshot"] if index and not document_key else None
     inventory = None
     if snapshot is not None and not snapshot["documents"]:
@@ -897,7 +904,7 @@ def prepare(workspace, request, job, *, model_host=None, online_slots=None):
                     if plan["input_identity"]["document_version"] != review["hash"]:
                         raise RequestError("文书拆解准备产物与当前工作稿不符，请重新准备。")
                     if policy["mode"] == "online" and preparation_network_interrupted(plan):
-                        raise RequestError("云端主张处理连接中断。已完成批次已保存，恢复网络后可继续办理。")
+                        raise RequestError(PREPARATION_NETWORK_WAIT)
                     decomposition_meta = {"decompositionVersion": plan["schema_version"]}
                     if (work / "associated" / REVIEWED_FILE).is_file():
                         decomposition_meta.update(reviewedDecomposition=True, claimReuseKey=reuse_key)
@@ -921,6 +928,9 @@ def prepare(workspace, request, job, *, model_host=None, online_slots=None):
         flow.checkpoint("prepare.publish", [index_key, document_key, result["indexGeneration"]], "completed",
                         previous=(audit.published("F2.coverage") or audit.published("D6")) if audit else None)
     return result
+
+
+PREPARATION_NETWORK_WAIT = "云端主张处理暂未完成。已保存完成的批次，服务恢复后可继续办理。"
 
 
 def preparation_network_interrupted(plan):

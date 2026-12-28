@@ -80,7 +80,7 @@ def plan_reference(reference, context, event_date, schedule, fragment, procedure
     if reference.kind == "statute":
         return invoke_skill("S5", "plan", reference, context, event_date, schedule, fragment, procedure, mode)
     if (reference.kind == "case" and not asserted and reference.identity.get("case_number")
-            and re.fullmatch(r"\s*案号\s*[:：]\s*", fragment[:reference.start])
+            and re.fullmatch(r"\s*(?:本案)?案号\s*[:：]\s*", fragment[:reference.start])
             and not fragment[reference.end:].strip()):
         from .legal_egress import identity_text
 

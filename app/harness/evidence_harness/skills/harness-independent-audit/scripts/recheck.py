@@ -43,7 +43,7 @@ def targeted_recheck(review, receipt):
             reason = sorted(invalid)[0]
         elif row["status"] == "CONTRADICTED" or "PROFESSIONAL_CONFLICT" in reasons:
             action = "REVIEW_CONFLICT"
-        elif row["status"] == "MISSING_EVIDENCE":
+        elif row["status"] == "MISSING_EVIDENCE" or reason == "CLAIM_SUPPLEMENT_GAP":
             action = "SUPPLEMENT"
         elif row["status"] == "INCOMPLETE" and row["fragment_id"] in by_fragment:
             action = "REVERIFY"

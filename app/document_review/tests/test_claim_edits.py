@@ -150,6 +150,50 @@ class ClaimEditTests(unittest.TestCase):
         scope = selection_scope(plan, [{"checkId": first, "binding": claim_binding(plan, self.requests[0])}])
         self.assertEqual(scope["required_fragment_ids"], ["one", "two"])
 
+    def test_saved_receipt_allows_bound_pagination_but_not_edits_or_stale_sources(self):
+        from desktop_backend import preparation
+        from desktop_backend.claim_operations import current_plan
+        from document_review.decomposition import PLAN_FILE
+
+        workspace = MagicMock()
+        workspace.root = Path(self.enterContext(TemporaryDirectory()))
+        root = workspace.root / "cases" / "case" / "prepared"
+        index, doc = root / "indexes" / ("a" * 64), root / "documents" / ("b" * 64)
+        index.mkdir(parents=True)
+        associated = doc / "associated"
+        associated.mkdir(parents=True)
+        plan = deepcopy(self.plan)
+        identity = plan["input_identity"]
+        confirmed = {"confirmed": True, "sourceInputsKey": "inputs"}
+        identity.update(document_id="draft", confirmed_context_digest=fingerprint(confirmed),
+                        source_key="source", material_restrictions=[])
+        plan["association"] = {"run_key": "saved-association"}
+        binding = plan_binding(plan)
+        summary = {"upstream": {"decomposition": {"planBinding": binding}}}
+        saved = {"document_version": identity["document_version"], "index_generation": "generation",
+                 "association_run_key": "saved-association"}
+        workspace.latest.return_value = {"revision": 2, "snapshot": {"documents": [{"id": "draft"}],
+            "harnessReceipts": {"draft": {"claimReview": {"binding": saved}}}}}
+        request = {"caseId": "case", "revision": 2, "review": {"documentId": "draft",
+            "hash": identity["document_version"], "stage": identity["stage"]},
+            "claimPage": {"planBinding": binding, "limit": 1}}
+        upstream = {"confirmed": confirmed, "sourceInputsKey": "inputs", "sourceKey": "source"}
+        self.enterContext(patch.object(preparation, "inputs", return_value=({}, {}, [], "new", "new", {}, [], upstream)))
+        caches = {index.name: (index, {"generation": "generation"}),
+                  doc.name: (doc, {"generation": "generation", "summary": summary})}
+        self.enterContext(patch.object(preparation, "cached", side_effect=lambda w, case, kind, key: caches.get(key)))
+        preparation.write_json(associated / PLAN_FILE, plan)
+        preparation.write_json(associated / "connections.json", {"snapshot": plan["snapshot"], "scope": {}})
+        self.enterContext(patch("desktop_backend.claim_operations.rebind_decomposition"))
+        self.assertEqual(page(workspace, request)["total"], len(plan["checks"]))
+        with self.assertRaises(RequestError):
+            current_plan(workspace, request)
+        with self.assertRaises(RequestError):
+            page(workspace, {**request, "claimPage": {"planBinding": binding, "targets": []}})
+        upstream["sourceInputsKey"] = "changed"
+        with self.assertRaises(RequestError):
+            page(workspace, request)
+
     def test_complete_pagination_over_200_independent_claims(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         path = folder / "many.docx"

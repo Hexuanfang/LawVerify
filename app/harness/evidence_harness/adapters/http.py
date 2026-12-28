@@ -66,6 +66,14 @@ class PreSendHTTPSConnection(HTTPSConnection):
         self.diagnostics = diagnostics
 
     def connect(self):
+        try:
+            self._connect()
+        except OSError as error:
+            # HTTPSConnection 仅在 connect 返回后才开始发送请求头和正文。
+            error.before_send = True
+            raise
+
+    def _connect(self):
         started = monotonic()
         budget = self.timeout if isinstance(self.timeout, (int, float)) else None
         if budget is not None:
@@ -218,14 +226,17 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
         except TimeoutError as exc:
             if diagnostics is not None:
                 diagnostics["network_exception"] = type(exc).__name__
-            result.put((None, HarnessError("TIMEOUT", retryable=not gateway)))
+            error = HarnessError("TIMEOUT", retryable=not gateway)
+            error.before_send = gateway and getattr(exc, "before_send", False)
+            result.put((None, error))
         except (URLError, OSError, HTTPException) as exc:
             cause = exc.reason if isinstance(exc, URLError) else exc
             if diagnostics is not None:
                 diagnostics["network_exception"] = type(cause).__name__
             error = HarnessError("NETWORK_ERROR", retryable=not gateway)
-            # 仅连接建立被拒绝可确认 POST 未发出。断连、读取超时和迟到响应仍按未知处理。
-            error.before_send = gateway and isinstance(exc, URLError) and isinstance(cause, ConnectionRefusedError)
+            # 只认连接阶段的明确失败。发送后的断连、读取超时和迟到响应仍按未知处理。
+            error.before_send = gateway and (getattr(cause, "before_send", False) or
+                                             isinstance(exc, URLError) and isinstance(cause, ConnectionRefusedError))
             result.put((None, error))
         except (ValueError, RecursionError):
             result.put((None, HarnessError("INVALID_HTTP_RESPONSE")))
@@ -250,7 +261,9 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
 
     def admit(remaining):
         try:
-            with metered("evidence_summary", headers["X-Ai-Request-Id"]):
+            with metered("evidence_summary", headers["X-Ai-Request-Id"]) as review_id:
+                if review_id:
+                    request.add_header("X-Ai-Review-Run-Id", review_id)
                 return send(remaining)
         except ValueError as error:
             blocked = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))

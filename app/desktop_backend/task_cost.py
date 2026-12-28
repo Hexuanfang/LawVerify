@@ -73,28 +73,31 @@ def _legacy_refund(origin, headers, request_id, kind):
     return "refunded", points
 
 
-def _charge(request_id, kind):
-    """只读取已结算流水。超时、缺失记录和不匹配回执均保持原预留。"""
+def _charge(request_id, kind, *, timeout=10, allow_legacy=True, review_id=None):
+    """只接受已结算流水或本轮网关明确登记的待退请求。"""
     origin = gateway_origin()
     headers = {"Authorization": "Bearer " + gateway_token()}
+    if review_id:
+        headers["X-Ai-Review-Run-Id"] = review_id
     path = "/api/ai/requests/" + request_id + "/charge"
     request = Request(origin + path, headers=headers)
     try:
         try:
-            with build_opener(NoRedirect()).open(request, timeout=10) as response:
+            with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
                 data = json.loads(response.read(65537))
         except HTTPError as error:
             if error.code != 404:
                 raise
             with error:
                 body = json.loads(error.read(8193))
-            if (body.get("success") is False and
+            if (allow_legacy and body.get("success") is False and
                     body.get("error") == {"message": "Route not found: GET " + path}):
                 return _legacy_refund(origin, headers, request_id, kind)
             raise
         points = data["points"]
+        deferred = data["status"] == "refund_pending" and review_id and data.get("reviewId") == review_id
         if (data["requestId"] != request_id or data["actionType"] != kind
-                or data["status"] not in ("succeeded", "refunded")
+                or not (data["status"] in ("succeeded", "refunded") or deferred)
                 or type(points) is not int or not 0 < points <= 2**31):
             raise ValueError
     except HTTPError as error:
@@ -114,6 +117,11 @@ def _charge(request_id, kind):
 
 def reconcile(audit, request_id):
     """显式对账只处理本案已结束作业的未知请求，不触发模型、重发或退款。"""
+    return _settle(audit, request_id)
+
+
+def _settle(audit, request_id, *, interrupted_task=None, automatic=False, review_id=None):
+    """运行中只允许查询刚刚断开的这一次请求，已结束作业仍走显式对账。"""
     try:
         if not isinstance(request_id, str) or str(UUID(request_id)) != request_id:
             raise ValueError
@@ -125,17 +133,22 @@ def reconcile(audit, request_id):
         rows = db.execute("""SELECT a.attempt_id,a.task_id,a.charge_kind,a.end_event,e.state,e.action,e.dependencies
             FROM attempts a JOIN events e ON e.sequence=a.end_event
             JOIN runs r ON r.run_id=a.run_id
-            WHERE a.run_id=? AND a.request_id=? AND a.account_sha256=? AND r.state<>'running'
-              AND e.run_id=a.run_id AND e.task_id=a.task_id""", (audit.run_id, request_id, account)).fetchall()
-        if len(rows) != 1 or rows[0][4] not in ("unknown", "completed", "refunded"):
+            WHERE a.run_id=? AND a.request_id=? AND a.account_sha256=?
+              AND (r.state<>'running' OR a.task_id=?)
+              AND e.run_id=a.run_id AND e.task_id=a.task_id""",
+                          (audit.run_id, request_id, account, interrupted_task)).fetchall()
+        if len(rows) != 1 or rows[0][4] not in ("unknown", "completed", "refunded", "refund_pending"):
             raise RequestError("当前账号或核验任务与待对账请求不符。")
         return rows[0]
 
     with audit.connect() as db:
         original = lookup(db)
-    if original[4] != "unknown":
+    if original[4] not in ("unknown", "refund_pending"):
         return {"requestId": request_id, "state": original[4]}
-    state, points = _charge(request_id, original[2])
+    state, points = _charge(request_id, original[2], timeout=2 if automatic else 10,
+                            allow_legacy=not automatic, **({"review_id": review_id} if review_id else {}))
+    if state == original[4]:
+        return {"requestId": request_id, "state": state}
     if account_identity() != account:
         raise RequestError("对账期间账号已变化。")
     with audit.connect() as db, db:
@@ -152,6 +165,114 @@ def reconcile(audit, request_id):
         elif row[4] != state:
             raise RequestError("核验请求终态不一致。")
     return {"requestId": request_id, "state": state}
+
+
+def finish_gateway_review(origin, token, review_id):
+    request = Request(origin + "/api/ai/reviews/" + review_id + "/finish",
+                      headers={"Authorization": "Bearer " + token}, method="POST")
+    with build_opener(NoRedirect()).open(request, timeout=10) as reply:
+        data = json.loads(reply.read(1024 * 1024 + 1))
+    if (not isinstance(data, dict) or data.get("reviewId") != review_id
+            or type(data.get("running")) is not int or not isinstance(data.get("refunded"), list)):
+        raise RequestError("统一退款回执无效。")
+    return data
+
+
+def finish_review_refunds(audit):
+    """统一结算已结束的任务。关闭请求可重放，供应商调用和扣费不可重放。"""
+    with audit.connect() as db:
+        batches = db.execute("""SELECT b.run_id,b.account_sha256 FROM review_refunds b
+            JOIN runs r ON r.run_id=b.run_id WHERE b.settled=0 AND r.state<>'running'
+            ORDER BY r.start_ns LIMIT 4""").fetchall()
+    for run_id, owner in batches:
+        try:
+            if account_identity() != owner:
+                continue
+            review_id = str(UUID(run_id))
+            data = finish_gateway_review(gateway_origin(), gateway_token(), review_id)
+            if data["running"] != 0:
+                continue
+            if account_identity() != owner:
+                continue
+            with audit.connect() as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                for request_id in data["refunded"]:
+                    rows = db.execute("""SELECT a.attempt_id,a.task_id,a.end_event,e.action,e.dependencies,e.state
+                        FROM attempts a JOIN events e ON a.end_event=e.sequence
+                        WHERE a.run_id=? AND a.account_sha256=? AND a.request_id=? AND e.state<>'not_sent'""",
+                        (run_id, owner, request_id)).fetchall()
+                    if len(rows) != 1:
+                        raise RequestError("统一退款回执与当前任务不符。")
+                    attempt, task, end, action, parents, state = rows[0]
+                    if state != "refunded":
+                        audit._append(db, run_id, task, action, "refunded", json.loads(parents))
+                        db.execute("UPDATE attempts SET end_event=last_insert_rowid() WHERE attempt_id=? AND end_event=?",
+                                   (attempt, end))
+                db.execute("UPDATE review_refunds SET settled=1 WHERE run_id=? AND account_sha256=?", (run_id, owner))
+        except (RequestError, OSError, ValueError, sqlite3.Error, KeyError, TypeError, RecursionError):
+            # 离线、旧网关或结算未完成时保留批次，下一轮开始前再次核对。
+            continue
+
+
+def refresh_review_charges(audit, *, current_only=False):
+    """重新读取已结束核验的未决账务。只查询同一账号，未结算时保持原阻断。"""
+    from .task_audit import TaskAudit
+
+    with audit.connect() as db:
+        pending = db.execute("""SELECT a.run_id,a.request_id,a.account_sha256,a.charge_kind
+            FROM attempts a JOIN events e ON e.sequence=a.end_event
+            JOIN runs r ON r.run_id=a.run_id
+            WHERE e.state IN ('unknown','refund_pending') AND r.state<>'running' AND (?=0 OR a.run_id=?)
+            ORDER BY a.start_event""", (current_only, audit.run_id)).fetchall()
+    if not pending:
+        return 0
+    # 一次断连可能同时影响多个正在执行的批次。避免在离线时连续长时间等待。
+    remaining = len(pending)
+    for run_id, request_id, owner, kind in pending[:4]:
+        if kind not in KINDS:
+            continue
+        try:
+            if owner != account_identity():
+                continue
+            prior = TaskAudit(audit.path, run_id, audit.mode)
+            _settle(prior, request_id, automatic=True)
+        except (RequestError, OSError, ValueError, sqlite3.Error):
+            continue
+        remaining -= 1
+    return remaining
+
+
+def recovery_status(audit, *, preparation=False):
+    """恢复探测只检查网关和已登记的请求，不执行分析或新增消费。"""
+    with audit.connect() as db:
+        run = db.execute("SELECT state FROM runs WHERE run_id=?", (audit.run_id,)).fetchone()
+        owners = {row[0] for row in db.execute(
+            "SELECT DISTINCT account_sha256 FROM attempts WHERE run_id=? AND request_id IS NOT NULL", (audit.run_id,))}
+    expected = "failed" if preparation else "partial"
+    if not run or run[0] != expected or not owners or owners != {account_identity()}:
+        return "hold"
+    try:
+        request = Request(gateway_origin() + "/api/ai/status", headers={"Authorization": "Bearer " + gateway_token()})
+        with build_opener(NoRedirect()).open(request, timeout=4) as response:
+            status = json.loads(response.read(65537))
+        if not isinstance(status, dict) or status.get("chat") is not True:
+            return "hold"
+    except HTTPError as error:
+        return "hold" if error.code in (401, 403, 404) else "waiting"
+    except (OSError, ValueError, RecursionError):
+        return "waiting"
+    finish_review_refunds(audit)
+    refresh_review_charges(audit)
+    with audit.connect() as db:
+        if totals(db)["unknownRequests"]:
+            return "waiting"
+        # 已扣费但回包丢失时保留人工确认，避免对同一次中断自动再次计费。
+        lost = db.execute("""SELECT 1 FROM attempts a JOIN events e ON e.sequence=a.end_event
+            WHERE a.run_id=? AND a.request_id IS NOT NULL AND e.state='completed'
+            AND EXISTS (SELECT 1 FROM events u WHERE u.task_id=a.task_id AND u.run_id=a.run_id
+                        AND u.sequence BETWEEN a.start_event AND a.end_event AND u.state='unknown')""",
+                          (audit.run_id,)).fetchone()
+    return "hold" if lost else "ready"
 
 
 def ocr_charges(path):
@@ -230,7 +351,7 @@ def totals(db):
             LEFT JOIN events e ON e.sequence=a.end_event WHERE a.request_id IS NOT NULL ORDER BY a.start_event"""):
         if state in ("not_sent", "refunded"):
             continue
-        if state in ("unknown", None):
+        if state in ("unknown", "refund_pending", None):
             result["unknownRequests"].append(request)
             result["unknownAttempts"].append({"requestId": request, "runId": run_id})
         if points is None:
@@ -294,7 +415,7 @@ def configure(db, cap, account):
         db.execute("INSERT INTO budget VALUES(1,?,?)", (cap, account))
 
 
-def reserve(audit, kind, request_id, parent):
+def reserve(audit, kind, request_id, parent, *, grouped=False):
     if kind not in KINDS or str(UUID(request_id)) != request_id:
         raise BudgetError("INVALID_GATEWAY_ATTEMPT")
     account = account_identity()
@@ -315,9 +436,9 @@ def reserve(audit, kind, request_id, parent):
         if cap != effective_budget(db):
             raise BudgetError("CASE_BUDGET_CHANGED")
         if db.execute("""SELECT 1 FROM attempts a LEFT JOIN events e ON e.sequence=a.end_event
-                WHERE a.request_id IS NOT NULL AND (e.state='unknown' OR
+                WHERE a.request_id IS NOT NULL AND (e.state='unknown' OR (e.state='refund_pending' AND a.run_id<>?) OR
                 (a.end_event IS NULL AND a.run_id<>?) OR (a.request_id=? AND COALESCE(e.state,'started')<>'not_sent'))""",
-                      (audit.run_id, request_id)).fetchone():
+                      (audit.run_id, audit.run_id, request_id)).fetchone():
             raise BudgetError(UNCONFIRMED)
         if cap:
             status = totals(db)
@@ -327,11 +448,17 @@ def reserve(audit, kind, request_id, parent):
         task = digest([audit.run_id, kind, request_id, parents])
         audit._append(db, audit.run_id, task, "gateway." + kind, "started", parents,
                       payment=(request_id, kind, price, account))
+        if grouped:
+            db.execute("INSERT OR IGNORE INTO review_refunds(run_id,account_sha256) VALUES(?,?)",
+                       (audit.run_id, account))
+            if not db.execute("SELECT 1 FROM review_refunds WHERE run_id=? AND account_sha256=? AND settled=0",
+                              (audit.run_id, account)).fetchone():
+                raise BudgetError("CASE_BUDGET_ACCOUNT_MISMATCH")
     return task, parents
 
 
 @contextmanager
-def paid_request(kind, request_id, *, before_send=None):
+def paid_request(kind, request_id, *, before_send=None, settle_interrupted=False):
     """在真实发送边界登记请求；没有案卷作业的独立调用保持原有协议。"""
     from document_review.task_flow import current, gateway_parent
 
@@ -342,24 +469,47 @@ def paid_request(kind, request_id, *, before_send=None):
         yield
         return
     audit = flow.audit
-    task, parents = reserve(audit, kind, request_id, gateway_parent())
+    review_id = None
+    if settle_interrupted and kind in KINDS:
+        try:
+            review_id = str(UUID(audit.run_id))
+        except ValueError:
+            pass
+    task, parents = reserve(audit, kind, request_id, gateway_parent(), grouped=bool(review_id))
     state = "not_sent"
+    interrupted = None
     try:
         audit.check_dispatch()
         # 预留成功后才允许落盘发送标记。标记写入失败时尚未进入传输层。
         if before_send is not None:
             before_send()
         state = "unknown"
-        yield
+        yield review_id
         state = "completed"
     except BaseException as error:
         if (getattr(error, "before_send", False) or isinstance(error, URLError)
                 and isinstance(error.reason, ConnectionRefusedError)
                 or getattr(error, "code", None) == "AI_CONCURRENCY_LIMIT" and getattr(error, "status", None) == 429):
             state = "not_sent"
+        code = getattr(error, "code", "")
+        if settle_interrupted and state == "unknown" and (isinstance(error, (HTTPError, OSError)) or
+                isinstance(code, str) and (code.startswith("HTTP_") or code in {
+                "NETWORK_ERROR", "TIMEOUT", "MODEL_OUTPUT_INCOMPLETE", "MCP_TIMEOUT", "MCP_UNAVAILABLE",
+                "MCP_INCOMPLETE_RESPONSE", "MCP_HTTP_ERROR"})):
+            interrupted = error
         raise
     finally:
         with audit.connect() as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM attempts WHERE task_id=? AND end_event IS NULL", (task,)).fetchone():
                 audit._append(db, audit.run_id, task, "gateway." + kind, state, parents)
+        if interrupted is not None:
+            # 先持久化未知状态，查询失败或未结算时保留原预留和阻断条件。
+            try:
+                settlement = _settle(audit, request_id, interrupted_task=task, automatic=True, review_id=review_id)
+            except (RequestError, OSError, ValueError, sqlite3.Error):
+                pass
+            else:
+                interrupted.charge_state = settlement["state"]
+                interrupted.retryable = (interrupted.charge_state == "refunded" and kind == "evidence_summary"
+                                         and code in {"NETWORK_ERROR", "TIMEOUT", "MODEL_OUTPUT_INCOMPLETE"})

@@ -549,7 +549,9 @@ class LegalMCP:
                         if payload.get("method") != "tools/call":
                             return exchange(url, headers, payload, limit)
                         from evidence_harness.runtime.plugins import metered
-                        with metered("case_reference", headers["X-Ai-Request-Id"]):
+                        with metered("case_reference", headers["X-Ai-Request-Id"]) as review_id:
+                            if review_id:
+                                headers["X-Ai-Review-Run-Id"] = review_id
                             return exchange(url, headers, payload, limit)
 
                     try:
@@ -563,7 +565,8 @@ class LegalMCP:
                         failure.before_send = getattr(error, "before_send", False)
                         raise failure from error
                     except HarnessError as error:
-                        if error.code in {"MCP_TIMEOUT", "MCP_UNAVAILABLE"}:
+                        if (payload.get("method") == "tools/call" and error.code in {"MCP_TIMEOUT", "MCP_UNAVAILABLE"}
+                                and not getattr(error, "before_send", False) and not getattr(error, "charge_state", None)):
                             raise HarnessError("MCP_GATEWAY_STATUS_UNKNOWN") from None
                         raise
 
@@ -1257,7 +1260,33 @@ class LegalMCP:
             return attempts, output
         return self._iterate("case", process, exact_case=True, timeout=timeout, order=order)
 
-    def search_cases(self, query, *, timeout=None):
+    def search_statutes(self, query, *, timeout=None):
+        """Semantic leads only. Never populate the verified citation cache from search hits."""
+        def process(provider, conn):
+            response = (conn.tool("yuandian_semantic_search_legal_articles",
+                                  {"query": query, "limit": 3, "rewrite_enabled": False})
+                        if provider == "yuandian" else conn.tool("search_law_articles", {"query_text": query, "size": 3}))
+            leads, seen = [], set()
+            for row in _search_rows(response, provider, "law")[:12]:
+                name = _get(row, "law_title", "regulation_name")
+                article = _get(row, "article_number", "article_label", "number")
+                source_id = _get(row, "article_id", "gid")
+                text = _plain(_get(row, "article_content", "content", "full_text", "full_content"))
+                if not (name and article and text and (source_id or _link(row))) or (name, article) in seen:
+                    continue
+                seen.add((name, article))
+                leads.append({"name": name[:240], "article": article[:80], "source_id": source_id[:160],
+                              "provider": provider, "url": _link(row), "text": text[:1600],
+                              "effective": _get(row, "effective_date", "implementation_date", "implement_date")[:40],
+                              "validity": _get(row, "validity_status", "timeliness", "effectiveness")[:40],
+                              "version": _get(row, "regulation_id", "doc_no", "law_gid", "version", "revision")[:120],
+                              "status": "CANDIDATE_ONLY"})
+                if len(leads) == 3:
+                    break
+            return ("LOCATED" if leads else "NOT_FOUND", leads)
+        return self._iterate("law", process, timeout=timeout)
+
+    def search_cases(self, query, *, timeout=None, include_excerpt=False):
         def process(provider, conn):
             result = (conn.tool("yuandian_semantic_search_cases", {"query": query, "limit": 3, "rewrite_enabled": False})
                       if provider == "yuandian" else conn.tool("search_cases", {"text": query, "size": 3}))
@@ -1271,6 +1300,11 @@ class LegalMCP:
                 leads.append({"provider": provider, "case_number": number,
                               "court": _get(row, "court", "court_name", "courthouse_name"),
                               "url": _link(row) or None, "status": "CANDIDATE_ONLY"})
+                if include_excerpt:
+                    excerpt = _get(row, "reasoning_text", "court_reasoning", "referee_result", "judgment_result",
+                                   "identified", "snippet", "summary", "excerpt", "abstract", "content")
+                    leads[-1]["excerpt"] = _plain(excerpt)[:800]
+                    leads[-1]["source_id"] = _get(row, "gid", "case_id", "scid", "doc_id", "id")[:160]
                 if len(leads) == 3:
                     break
             return ("LOCATED" if leads else "NOT_FOUND", leads)

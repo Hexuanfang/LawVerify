@@ -7,7 +7,7 @@ from hashlib import sha256
 import errno
 import json
 from pathlib import Path
-from threading import BrokenBarrierError
+from threading import BrokenBarrierError, Lock
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -65,6 +65,8 @@ class ClaimBatchCache:
         self.retry = retry
         self.prior_failures = {}
         self.layouts = {}
+        self.closure = None
+        self.closure_lock = Lock()
 
     def key(self, phase, payload):
         return sha256(json.dumps({"version": CACHE_VERSION, "identity": self.identity, "phase": phase,
@@ -144,6 +146,12 @@ class ClaimBatchCache:
                 raise PriorBatchUnresolved(self.prior_failures[key])
             if not allow_provider:
                 raise BatchDeferred("MODEL_CIRCUIT_OPEN")
+            if self.closure is not None and (self.closure.get("replay", True) or phase.startswith(self.closure["phase"])):
+                # 正式核验时只允许一次定域复读。前两轮和抽取、独立清单仅回放已验证检查点。
+                with self.closure_lock:
+                    if not phase.startswith(self.closure["phase"]) or self.closure["remaining"] <= 0:
+                        raise BatchDeferred("MODEL_CIRCUIT_OPEN")
+                    self.closure["remaining"] -= 1
             if gateway:
                 # 先登记请求号。只有完整回包通过校验并发布后，才允许清除待确认标记。
                 request_id = str(uuid4())

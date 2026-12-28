@@ -231,7 +231,9 @@ class QwenParagraphMarker:
                     if not self.gateway:
                         return self.request_once(body, headers, deadline, enforce_deadline)
                     from desktop_backend.task_cost import paid_request
-                    with paid_request("evidence_summary", headers["X-Ai-Request-Id"]):
+                    with paid_request("evidence_summary", headers["X-Ai-Request-Id"], settle_interrupted=True) as review_id:
+                        if review_id:
+                            headers["X-Ai-Review-Run-Id"] = review_id
                         return self.request_once(body, headers, deadline, enforce_deadline)
             except GatewayHTTPError as error:
                 delay = next(delays, None)

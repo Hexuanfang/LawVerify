@@ -21,7 +21,7 @@ _MESSAGES = {
     "RETRY_DEPENDENCIES_CHANGED": "原回执无法完整复用，请核对文书、证据范围及专项配置。",
     "MODEL_TIMEOUT": "云端段落筛选请求超时，请继续核验重试未完成批次。",
     "MODEL_TLS_ERROR": "云端段落筛选 HTTPS 证书校验失败，请检查网络与本机证书配置。",
-    "MODEL_CONNECTION_ERROR": "云端段落筛选连接中断，请继续核验重试未完成批次。",
+    "MODEL_CONNECTION_ERROR": "云端段落筛选连接中断，已保留完成的批次。请在网络恢复后继续核验。",
     "MODEL_RESPONSE_INVALID": "云端模型未完整标记本批待核段落，请继续核验重试未完成批次。",
     "MODEL_RESPONSE_LIMIT": "云端模型响应超过大小上限，请联系平台管理员。",
     "DEPENDENCY_MISSING": "本机文书关联缺少运行依赖，请检查桌面运行时或重新构建。",

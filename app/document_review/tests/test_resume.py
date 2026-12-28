@@ -119,6 +119,21 @@ class ResumeTests(unittest.TestCase):
         completed["receipt_sha256"] = fingerprint(completed["receipt"])
         same, _ = plan_resume(work, authority, settings, dependencies, connections, completed)
         self.assertEqual(set(same), {"b1", "b2", "b5"})
+        # 唯有绑定仍有效且仅缺少主张映射，才复用完整段落。真实冲突必须保留重核。
+        pending = copy.deepcopy(completed)
+        pending["receipt"]["claim_review"] = {"checks": [{"check_id": "a", "binding": "same"}]}
+        task = {"check_id": "a", "fragment_id": "b1", "reason": "CLAIM_RESULT_MISSING", "action": "REVERIFY"}
+        pending["receipt"]["recheck"] = {"tasks": [task]}
+        def may_reuse(binding):
+            pending["receipt_sha256"] = fingerprint(pending["receipt"])
+            return "b1" in plan_resume(work, authority, settings, dependencies, connections, pending,
+                                       profile={"claim_completion": {"a": binding}})[0]
+        self.assertTrue(may_reuse("same"))
+        self.assertFalse(may_reuse("stale"))
+        task["causes"] = ["CLAIM_RESULT_MISSING", "REFERENCE_REVALIDATION_FAILED"]
+        self.assertFalse(may_reuse("same"))
+        task.update(action="REVIEW_CONFLICT", causes=[])
+        self.assertFalse(may_reuse("same"))
         with patch("document_review.run_local.search_server", unused_search):
             _, output, _ = verify(work, None, 5, work / "managed-repeat.json", previous=completed,
                                   dependency_output=work / "managed-repeat-dependencies.json")

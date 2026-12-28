@@ -7,6 +7,7 @@ from threading import Barrier, Event, Lock
 from time import sleep
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 import numpy as np
@@ -24,6 +25,28 @@ def layout(index, label, content, width=100, height=200):
 class DocumentOCRTests(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
+
+    def test_ocr_pending_reasons_keep_only_known_gateway_and_budget_details(self):
+        import os
+        from desktop_backend.task_cost import BudgetError
+        from parsing.adapter.glm_ocr import GlmOcr
+        source = self.root / "test.png"
+        Image.new("RGB", (100, 200), "white").save(source)
+        digest = sha256(source.read_bytes()).hexdigest()
+        with patch.dict(os.environ, {"LAWVERIFY_DESKTOP_GATEWAY": "1"}):
+            client = GlmOcr("test", self.root)
+
+        def rejected(*args, before_send):
+            before_send()
+            payload = b'{"error":{"code":"POINTS_INSUFFICIENT","message":"private"}}'
+            raise HTTPError("https://gateway.invalid", 403, "private", {}, BytesIO(payload))
+
+        for failure, expected in [(rejected, "积分不足"), (BudgetError("CASE_BUDGET_EXCEEDED"), "超出案卷积分预算"),
+                                  (ValueError("private"), "识别请求未发出")]:
+            with patch.object(client, "_gateway_request", side_effect=failure):
+                _, pending, _, _ = parse_document(source, digest, client)
+            self.assertIn(expected, pending[0]["reason"])
+            self.assertNotIn("private", str(pending))
 
     def test_rendered_page_keeps_rgb_pixels_after_pdf_close(self):
         source = self.root / "colored.pdf"

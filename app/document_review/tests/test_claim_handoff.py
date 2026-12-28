@@ -20,6 +20,28 @@ class Marker(d6.d5.FixedReview):
 
 
 class D7Tests(unittest.TestCase):
+    def test_party_statement_requires_same_explicit_roles_name_and_anchor(self):
+        from document_review.claim_results import ordinary_matches
+
+        text = "答辩人（被告）：陈某甲"
+        mapping = {"primary_anchor_refs": [{"start": 6, "end": 6 + len(text), "quote": text}]}
+        check = {"statement": text, "element_type": "E-SUBJ", "polarity": "AFFIRM", "modality": "ASSERTED"}
+
+        def matches(statement, offset=6, **changes):
+            row = {"claim_id": "party", "start": 0, "end": len(text), "quote": text, "statement": statement}
+            item = {"text": text, "result": {"evidence": {"claims": [row]}}}
+            return ordinary_matches({**check, **changes}, mapping, {"start": offset}, item)
+
+        full = "陈某甲是本案的答辩人及被告"
+        self.assertEqual(matches(full)[0][0], "EVIDENCE_CLAIM")
+        for value in ("陈某乙是本案的答辩人及被告", "陈某甲是本案的答辩人及原告", "陈某甲是本案被告",
+                      "陈某甲不是本案的答辩人及被告", "据称" + full, full + "并承认欠款"):
+            self.assertFalse(matches(value), value)
+        self.assertFalse(matches(full, offset=7))
+        self.assertFalse(matches(full, polarity="NEGATE"))
+        self.assertFalse(matches(full, modality="REPORTED"))
+        self.assertFalse(matches(full, element_type="E-FACT"))
+
     def test_payment_after_explicit_denial_requires_review_of_both_originals(self):
         from document_review.claim_results import payment_period_conflicts
 
@@ -471,6 +493,73 @@ class D7Tests(unittest.TestCase):
                     online=True, specialty_status=statuses)
         self.assertEqual(statuses[0]["state"], "NEEDS_INPUT")
 
+    def test_automatic_research_after_audit_without_any_manual_specialty(self):
+        work, _, draft, candidates, catalog, authority, first, second, upstream, _ = self.make_case()
+        upstream["confirmed"] = {
+            "scope": "full", "modelTransfer": True, "checkCategories": ["legal", "facts"],
+            "legal": {"statutes": True, "relatedCases": True, "automaticResearch": "public-topics-v1"},
+            "claimApproval": {row["candidate_id"]: {"binding": row["claim"]["binding"], "decision": decision}
+                              for row, decision in ((first, "approved"), (second, "deferred"))}}
+        profile = profile_for(upstream, authority["snapshot"], candidates, draft, catalog, online=True)
+        attempts = [{"provider": "test", "status": "LOCATED"}]
+        sources = [{"name": "合成规则", "article": "第一条", "text": "举证示例中的交付"}]
+        responses = [{"rows": [{"row": 0, "candidate": 0, "relation": "SUPPORT"}]},
+                     {"topics": [{"terms": ["民间借贷", "交付"], "rows": [0]}]},
+                     {"elements": [{"law": 0, "quote": "交付", "row": 0, "fact": "实际转账",
+                                    "relation": "match", "reason": "核对交付记录"}]}]
+        with patch.dict(os.environ, {"LAWVERIFY_DESKTOP_GATEWAY":"1", "LAWVERIFY_CLOUD_TOKEN":"synthetic-test"}), \
+                patch("desktop_backend.gateway.gateway_origin", return_value="https://example.invalid"), \
+                patch("document_review.automatic_research.model_json", side_effect=responses) as model, \
+                patch("document_review.run_local.LegalMCP.search_statutes", return_value=(attempts, sources)), \
+                patch("document_review.run_local.LegalMCP.search_cases", return_value=(attempts, [])) as cases:
+            result, _ = self.run_case(work, profile, "research.json", bind_desktop_policy=True)
+        self.assertEqual(len(model.call_args_list), 3)
+        self.assertEqual(model.call_args_list[0].args[1]["rows"][0]["mode"], "evidence")
+        verified = next(r for r in result["claim_review"]["checks"] if r["check_id"] == first["candidate_id"])
+        self.assertEqual(verified["reason"], "CLAIM_SUPPLEMENT_REVIEW")
+        self.assertTrue(verified["supplement"]["references"])
+        self.assertFalse(any(t["action"] == "REVERIFY" and t["check_id"] == first["candidate_id"]
+                             for t in result.get("recheck", {}).get("tasks", [])))
+        self.assertEqual(cases.call_count, 2)
+        self.assertNotIn("TX-02", str(model.call_args_list))
+        topic, = result["case_review"]["automatic_research"]["topics"]
+        self.assertEqual(topic["elements"][0]["check_id"], first["candidate_id"])
+        self.assertNotIn("direction_review", profile)
+
+    def test_closure_conflict_missing_allocation_and_budget_are_distinct(self):
+        work, plan, _, _, _, authority, first, second, _, _ = self.make_case()
+        receipt, _ = self.run_case(work, {}, "unmatched.json")
+        cid = first["candidate_id"]
+        binding = {cid: first["claim"]["binding"]}
+
+        def audit(current, decision):
+            def complete(tasks):
+                self.assertEqual(list(tasks), [cid])
+                self.assertEqual(tasks[cid]["mode"], "evidence")
+                return {cid: decision}
+            review = build_claim_review(current, receipt, None, work/"index.sqlite", authority, completion=(binding, complete))
+            return next(row for row in review["checks"] if row["check_id"] == cid)
+
+        opposed = audit(plan, {"relation": "OPPOSE", "candidate": 0})
+        self.assertEqual(opposed["status"], "CONTRADICTED")
+        self.assertEqual(opposed["supplement"]["references"][0]["relation"], "OPPOSE")
+        insufficient = audit(plan, {"relation": "NONE", "candidate": None})
+        self.assertEqual(insufficient["reason"], "CLAIM_SUPPLEMENT_GAP")
+        self.assertFalse(insufficient["supplement"]["references"])
+        stopped = audit(plan, {"blocked": "CASE_BUDGET_EXCEEDED"})
+        self.assertEqual(stopped["reason"], "CASE_BUDGET_EXCEEDED")
+        self.assertEqual(stopped["dispatch_state"], "NOT_EXECUTED")
+        self.assertNotIn("supplement", stopped)
+        changed = deepcopy(plan)
+        mapping = next(m for m in changed["dispatch_mapping"] if m["check_id"] == cid)
+        mapping["initial_evidence_ids"] = []
+        evidence = next(s for s in changed["association"]["source_results"]
+                        if s["check_id"] == cid and s["source_kind"] == "CASE_EVIDENCE")
+        for state, reason in (("QUERY_FAILED", "CLAIM_CANDIDATE_PENDING"),
+                              ("CANDIDATES", "CLAIM_CANDIDATE_PENDING"), ("NO_RESULTS", "CLAIM_NO_CANDIDATE")):
+            evidence["state"] = state
+            self.assertEqual(audit(changed, {})["reason"], reason)
+
     def test_dc23_three_procedures_real_http_approved_and_unapproved_same_fragment(self):
         for stage in ("first_instance","second_instance","final_award"):
             with self.subTest(stage=stage):
@@ -553,6 +642,27 @@ class D7Tests(unittest.TestCase):
         self.assertEqual(rows[second["candidate_id"]]["dispatch_state"],"ORDINARY_EXECUTED")
         self.assertEqual(rows[second["candidate_id"]]["status"],"SUPPORTED")
         self.assertEqual(rows[second["candidate_id"]]["approval_state"],"NOT_APPROVED")
+        # 同一锚点的改写只能在绑定相同、独立引用校验通过后参与自动复核。
+        changed = deepcopy(receipt)
+        cid = second["candidate_id"]
+        source = next(item["result"]["evidence"]["claims"][0] for item in changed["items"]
+                      if item["fragment_id"] == second["fragment_id"])
+        source["statement"] = statement + "。经流水核对"
+        from unittest.mock import Mock
+        compare = Mock(return_value={cid: {"candidate": 0, "relation": "PARTIAL"}})
+        def completed(binding):
+            review = build_claim_review(plan, changed, None, work/"index.sqlite", authority,
+                                        completion=({cid: binding}, compare))
+            return next(row for row in review["checks"] if row["check_id"] == cid)
+        self.assertEqual(completed("old")["reason"], "CLAIM_RESULT_MISSING")
+        compare.assert_not_called()
+        partial = completed(rows[cid]["binding"])
+        self.assertEqual(partial["status"], "NEEDS_REVIEW")
+        self.assertEqual(partial["reason"], "CLAIM_PARTIAL_MATCH")
+        self.assertTrue(partial["result_refs"])
+        source["references"][0]["quote"] = "伪造证据"
+        self.assertEqual(completed(rows[cid]["binding"])["dispatch_state"], "NOT_EXECUTED")
+        compare.assert_called_once()
         forged=deepcopy(receipt)
         result=next(item["result"] for item in forged["items"] if item["fragment_id"]==second["fragment_id"])
         ordinary=next(row for row in result["evidence"]["claims"] if row["quote"]==statement)

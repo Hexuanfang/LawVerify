@@ -353,6 +353,8 @@ class GatewayTests(unittest.TestCase):
     def setUp(self):
         self.requests = []
         requests = self.requests
+        self.finished = []
+        finished = self.finished
 
         class Mock(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -361,6 +363,11 @@ class GatewayTests(unittest.TestCase):
                 self.send_json({"success": True, "data": data})
 
             def do_POST(self):
+                if self.path.startswith("/api/ai/reviews/"):
+                    review_id = self.path.split("/")[-2]
+                    finished.append(review_id)
+                    self.send_json({"reviewId": review_id, "refunded": [], "running": 0})
+                    return
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append((self.path, self.headers.get("Authorization"), body))
                 if self.path.startswith("/api/account/"):
@@ -455,6 +462,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(len(hits), 2)
         detail = finish("startLegalDetail", {"source": hits[0]["sources"][0]})
         self.assertEqual(detail["detail"]["text"], "样例条文。")
+        self.assertEqual(len(set(self.finished)), 2)
         self.assertEqual([body["method"] for _, _, body in self.requests],
                          ["initialize", "notifications/initialized", "tools/call", "tools/call"])
         self.assertEqual(statute_citations("《民法典》第五百零九条第一款、第510条")[-1]["key"], "《中华人民共和国民法典》第510条")
@@ -549,10 +557,21 @@ class MaterialTests(unittest.TestCase):
         self.assertIs(parser.process, process)
         self.assertNotEqual(first["sourceSha256"], second["sourceSha256"])
         (staging / "input-3.bad").write_bytes(b"unsupported")
-        with self.assertRaises(RequestError):
+        with self.assertRaisesRegex(RequestError, "不支持此文件格式"):
             parse("input-3.bad")
         self.assertIsNone(parser.process)
+        (staging / "input-4.txt").write_bytes(b"private\xff")
+        with self.assertRaisesRegex(RequestError, "UTF-8") as caught:
+            parse("input-4.txt")
+        self.assertNotIn("private", str(caught.exception))
         self.assertEqual(parse("input-2.txt")["segments"], second["segments"])
+
+    def test_private_parser_errors_do_not_enter_case(self):
+        from desktop_backend.parse_worker import parse_error_message
+        from pypdfium2 import PdfiumError, raw
+        self.assertIn("需要密码", parse_error_message(PdfiumError("private", err_code=raw.FPDF_ERR_PASSWORD)))
+        for error in (ValueError("DOCX 缺少正文部件 private"), OSError("/private/path"), ImportError("private")):
+            self.assertNotIn("private", parse_error_message(error))
 
     def test_text_import_uses_current_backend_and_keeps_source_lines(self):
         staging = Path(self.enterContext(TemporaryDirectory()))

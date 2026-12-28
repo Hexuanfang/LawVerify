@@ -522,6 +522,38 @@ class D5ReviewTests(unittest.TestCase):
         self.assertTrue(plan["review"]["first_pass"]["checks"] and plan["review"]["independent_pass"]["checks"])
         self.integrity(plan)
 
+    def test_approved_gap_replays_verified_batches_and_only_rereads_gap(self):
+        from document_review.claim_batches import ClaimBatchCache
+        from document_review.claim_completion import approved_gaps, prefer_repaired
+
+        statement = "甲实际交付100元"
+        spec = (statement, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)
+        structure = self.structure("诉讼请求", "请求支付100元。", "事实与理由", statement + "。", online=True)
+        marker = FixedReview([], first=[spec])
+        folder = self.root / "first"
+        folder.mkdir()
+        marker.claim_batch_cache = ClaimBatchCache(folder, {})
+        initial = self.reviewed(structure, marker)
+        gap, = [r for r in initial["checks"] if r["state"] != "VERIFIED" and r["statement"] == statement]
+        cid = gap["check_id"]
+        entry = {"decision": "deferred", "anchors": gap["anchors"]}
+        upstream = {"confirmed": {"modelTransfer": True, "originalApproval": {cid: entry}}}
+        self.assertFalse(approved_gaps(initial, upstream))
+        entry["decision"] = "approved"
+        gaps = approved_gaps(initial, upstream)
+        self.assertIn(cid, gaps)
+        marker = FixedReview([spec])
+        new = self.root / "new"
+        new.mkdir()
+        cache = marker.claim_batch_cache = ClaimBatchCache(new, {}, prior_paths=[{"path": str(folder), "generation": 0}])
+        cache.configure_prior(initial)
+        cache.closure = {"phase": "decomposition_repair_3:", "remaining": 4, "checks": gaps}
+        result = review_decomposition(structure, extract_decomposition(structure, marker), marker, prior_reviewed=initial)
+        self.assertEqual([event for event, _ in marker.events], ["repair"])
+        self.assertNotIn("请求支付", str(marker.events))
+        self.assertIn(cid, prefer_repaired(initial, result, gaps)["review"]["released_check_ids"])
+        self.assertIs(prefer_repaired(initial, result, {}), initial)
+
     def test_timeout_two_attempts_preserves_mechanical_and_no_false_semantic_release(self):
         marker = FixedReview([], failed_review=True, repair="TIMEOUT")
         structure = self.structure("诉讼请求", "请求支付100元。", "事实与理由", "甲实际交付100元。", online=True)

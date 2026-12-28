@@ -207,7 +207,8 @@ class HistoryTests(unittest.TestCase):
             with paid_request("evidence_summary", str(uuid4())):
                 raise TimeoutError()
 
-        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
+        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64), \
+                patch("desktop_backend.task_cost._charge", side_effect=RequestError("未结算")) as charge:
             with self.assertRaises(TimeoutError):
                 execute(self.workspace, request, job, "candidate", timeout)
             job["run_id"] = "second"
@@ -215,9 +216,17 @@ class HistoryTests(unittest.TestCase):
                 execute(self.workspace, request, job, "candidate", lambda *_: self.fail("review started"))
             self.assertEqual(job["audit"].replay()["state"], "failed")
             self.assertEqual(len(job["audit"].replay()["budget"]["unknownRequests"]), 1)
+            charge.assert_called_once()
             job["run_id"] = "local"
             request["review"]["allowOnline"] = False
             self.assertEqual(execute(self.workspace, request, job, "candidate", lambda *_: {}), {})
+            charge.assert_called_once()
+            job["run_id"] = "resumed"
+            request["review"]["allowOnline"] = True
+            charge.side_effect = None
+            charge.return_value = ("refunded", 2)
+            self.assertEqual(execute(self.workspace, request, job, "candidate", lambda *_: {}), {"pending_charge_count": 0})
+            self.assertEqual(job["audit"].replay()["budget"]["unknownRequests"], [])
 
     def test_saved_case_budget_applies_to_online_jobs_and_rejects_unsafe_changes(self):
         from desktop_backend.task_audit import execute
@@ -488,6 +497,31 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RequestError,"确认定向重核"):
                 reviews.run(request,job)
             restore.assert_not_called()
+
+    def test_first_review_passes_confirmed_case_number_to_local_harness(self):
+        number = "（2026）京0101民初1号"
+        self.case["documents"][0]["reviewContext"] = {"confirmed": True, "caseDetails": {"caseNumber": number}}
+        self.save(1, self.case)
+        reviews = Reviews(self.workspace)
+        self.addCleanup(reviews.close)
+        request = {"caseId": "case-1", "revision": 2, "review": {"documentId": "doc-1", "hash": self.sha, "stage": "first_instance"}}
+        job = {"run_id": "first", "cancelled": Event(), "step": 0, "progress": ReviewProgress()}
+
+        def restore(_workspace, _request, folder, _cancelled, *, audit=None):
+            associated = folder / "review" / "associated"
+            associated.mkdir(parents=True)
+            (associated / "connections.json").write_text(json.dumps({"blocks": [{}]}), encoding="utf-8")
+            return {"case_id": "case-1", "snapshot_id": "app-2", "documents": []}, [], []
+
+        def process(python, cwd, module, command, folder, *args, **options):
+            self.assertEqual(json.loads((folder / "current-case-number.json").read_bytes()), number)
+            self.assertFalse((folder / "retry-incomplete.json").exists())
+            raise RuntimeError("checked local profile")
+
+        with patch("desktop_backend.review.preparation.restore", side_effect=restore), \
+                patch("desktop_backend.review.python_module", side_effect=process), \
+                self.assertRaisesRegex(RuntimeError, "checked local profile"):
+            reviews.run(request, job)
 
     def test_p1_c03_current_and_stale_tasks_are_published_to_their_revisions(self):
         reviews = Reviews(self.workspace)

@@ -319,6 +319,12 @@ class Reviews:
                 (folder / "claim-selection.json").write_bytes(encode(scope))
             audit = job.get("audit")
             manifest, omitted, options = preparation.restore(self.workspace, request, folder, job["cancelled"], audit=audit)
+            # 本案案号只用于本机核对案号栏，首次核验和续跑均使用已确认的当前文书。
+            context = document.get("reviewContext") or {}
+            details = context.get("caseDetails") or {}
+            number = details.get("caseNumber") if isinstance(details, dict) else None
+            if context.get("confirmed") is True and isinstance(number, str) and number.strip():
+                (folder / "current-case-number.json").write_bytes(encode(number.strip()))
             from document_review.task_flow import current as current_flow
             flow = current_flow()
             prepared = flow.prepared if flow is not None else None
@@ -335,9 +341,7 @@ class Reviews:
                     # 避免文件损坏后继续使用旧索引并派发新的请求。
                     with self.workspace.lock():
                         self.history.current_review(prior, snapshot, require_projection=True)
-                    details = document.get("reviewContext", {}).get("caseDetails", {})
-                    number = details.get("caseNumber", "")
-                    (folder / "retry-incomplete.json").write_bytes(encode({"runId": retry, "caseNumber": number,
+                    (folder / "retry-incomplete.json").write_bytes(encode({"runId": retry,
                                                                             "auditOnly": audit_only}))
                 if prior is not None and ((prior["status"] == "PARTIAL" and prior["receipt"].get("omitted_materials", []) == omitted)
                                           or (prior["status"] == "COMPLETE" and not omitted)):
@@ -518,7 +522,7 @@ class Reviews:
                 audit = TaskAudit(path, run_id, self.mode)
                 with audit.connect() as db, db:
                     audit.initialize(db)
-                if op == "getEvidenceTaskAudit":
+                if op == "getEvidenceTaskAudit" and "checkRecovery" not in review:
                     state_only = review.get("stateOnly", False)
                     if type(state_only) is not bool:
                         raise RequestError("任务审计读取参数无效。")
@@ -536,6 +540,20 @@ class Reviews:
                     if len(encode(result)) > MAX_MESSAGE - 512:
                         raise RequestError("任务审计记录超过单次读取上限。")
                     return result
+            if op == "getEvidenceTaskAudit":
+                if review.get("checkRecovery") is not True:
+                    raise RequestError("任务恢复参数无效。")
+                from .task_cost import recovery_status
+                with self.workspace.task_lock(case_id):
+                    with self.workspace.lock():
+                        current = self.workspace.latest(case_id)
+                        if not current or current["revision"] != request.get("revision"):
+                            raise RequestError("案卷已更新，请核对当前版本。")
+                        if review.get("preparation") is not True:
+                            receipt = current["snapshot"].get("harnessReceipts", {}).get(review.get("documentId"), {})
+                            if receipt.get("historyRunId") != run_id:
+                                raise RequestError("当前核验回执已变化。")
+                    return {"state": recovery_status(audit, preparation=review.get("preparation") is True)}
             from .task_cost import reconcile
             with self.workspace.task_lock(case_id):
                 with self.workspace.lock():
@@ -559,6 +577,8 @@ class Reviews:
                     or review.get("stage") not in STAGES or type(request.get("revision")) is not int or request["revision"] < 1
                     or type(review.get("forceFull", False)) is not bool
                     or type(review.get("allowOnline", False)) is not bool
+                    or ("viewSaved" in review and (op != "getEvidencePreparation" or index_only
+                        or type(review["viewSaved"]) is not bool or "retryIncomplete" in review))
                     or type(review.get("auditOnly", False)) is not bool
                     or review.get("auditOnly") and (op != "startEvidenceReview" or not review.get("retryIncomplete")
                                                       or review.get("resumeRunId") or review.get("claimSelection"))
@@ -662,6 +682,11 @@ class Reviews:
                 result["result"] = job["future"].result()
             except RequestError as error:
                 result["error"] = str(error)
+                if identity.get("kind") == "preparation" and identity.get("allowOnline"):
+                    from .association_errors import _MESSAGES
+                    result["recoverable"] = str(error) in {
+                        _MESSAGES["MODEL_TIMEOUT"], _MESSAGES["MODEL_CONNECTION_ERROR"],
+                        preparation.PREPARATION_NETWORK_WAIT}
             except (OSError, ValueError, KeyError, TypeError):
                 result["error"] = "无法读取或处理当前案卷的核验资料。"
         after = review.get("after")

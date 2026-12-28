@@ -7,7 +7,7 @@ from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
-from .http import NoRedirect, gateway_rejection
+from .http import NoRedirect, PreSendHTTPSHandler, gateway_rejection
 from evidence_harness.core.contracts import HarnessError, get_object, require
 
 
@@ -63,11 +63,18 @@ def _sse(response, message_id, deadline):
 
 def exchange(url, headers, payload, deadline, method="POST"):
     timeout = deadline - monotonic()
-    require(timeout > 0, "MCP_TIMEOUT")
+    if timeout <= 0:
+        failure = HarnessError("MCP_TIMEOUT")
+        failure.before_send = True
+        raise failure
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = Request(url, data=data, headers=headers, method=method)
+    gateway = "X-Ai-Request-Id" in headers
+    handlers = [NoRedirect()]
+    if gateway and url.startswith("https://"):
+        handlers.append(PreSendHTTPSHandler())
     try:
-        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+        with build_opener(*handlers).open(request, timeout=timeout) as response:
             session = response.headers.get("Mcp-Session-Id")
             if payload is None or "id" not in payload:
                 require(monotonic() < deadline, "MCP_TIMEOUT")
@@ -92,15 +99,22 @@ def exchange(url, headers, payload, deadline, method="POST"):
         names = {401: "MCP_ACCESS_DENIED", 403: "MCP_ACCESS_DENIED", 408: "MCP_TIMEOUT",
                  429: "MCP_RATE_LIMITED", 404: "MCP_ENDPOINT_OR_SESSION_UNAVAILABLE"}
         raise HarnessError(names.get(status, "MCP_HTTP_ERROR")) from None
-    except TimeoutError:
-        raise HarnessError("MCP_TIMEOUT") from None
+    except TimeoutError as error:
+        failure = HarnessError("MCP_TIMEOUT")
+        failure.before_send = gateway and getattr(error, "before_send", False)
+        raise failure from None
     except URLError as error:
         reason = error.reason
         timed_out = (isinstance(reason, TimeoutError) or getattr(reason, "errno", None) == ETIMEDOUT
                      or getattr(reason, "winerror", None) == 10060)
-        raise HarnessError("MCP_TIMEOUT" if timed_out else "MCP_UNAVAILABLE") from None
-    except OSError:
-        raise HarnessError("MCP_UNAVAILABLE") from None
+        failure = HarnessError("MCP_TIMEOUT" if timed_out else "MCP_UNAVAILABLE")
+        failure.before_send = gateway and (getattr(reason, "before_send", False) or
+                                           isinstance(reason, ConnectionRefusedError))
+        raise failure from None
+    except OSError as error:
+        failure = HarnessError("MCP_UNAVAILABLE")
+        failure.before_send = gateway and getattr(error, "before_send", False)
+        raise failure from None
     except (ValueError, RecursionError):
         raise HarnessError("MCP_INVALID_RESPONSE") from None
 

@@ -31,13 +31,76 @@ def unresolved_range_count(ranges):
     return count
 
 
-def current_plan(workspace, request):
-    _, _, _, index_key, doc_key, _, _, _ = preparation.inputs(workspace, request, Event())
+def summary_binding(doc):
+    upstream = doc[1].get("summary", {}).get("upstream") or {}
+    return (upstream.get("decomposition") or {}).get("planBinding")
+
+
+def saved_plan(workspace, request, upstream, restrictions, binding=None):
+    """只读回看当前回执对应的拆解。新发现和运行时升级会改变下轮准备键。"""
+    case_id, review = request["caseId"], request["review"]
+    snapshot = workspace.latest(case_id)["snapshot"]
+    document = next(row for row in snapshot["documents"] if row["id"] == review["documentId"])
+    receipt = snapshot.get("harnessReceipts", {}).get(document["id"]) or {}
+    saved = (receipt.get("claimReview") or {}).get("binding") or {}
+    confirmed = upstream.get("confirmed") or {}
+    generation = saved.get("index_generation")
+    if (not generation or not saved.get("association_run_key") or saved.get("document_version") != review["hash"]
+            or not confirmed or confirmed.get("claimConfirmationPending") or document.get("evidenceScopeStale")
+            or confirmed.get("sourceInputsKey") != upstream.get("sourceInputsKey")
+            or not confirmed.get("sourceInputsKey")):
+        return None
+    root = workspace.root / "cases" / case_id / "prepared"
+    try:
+        indexes = preparation.directory(root / "indexes")
+        documents = preparation.directory(root / "documents")
+    except (OSError, ValueError):
+        return None
+    index = next((item for path in indexes.iterdir() if preparation.is_digest(path.name)
+                  and (item := preparation.cached(workspace, case_id, "indexes", path.name))
+                  and item[1]["generation"] == generation), None)
+    if not index:
+        return None
+    for path in documents.iterdir():
+        if not preparation.is_digest(path.name):
+            continue
+        doc = preparation.cached(workspace, case_id, "documents", path.name)
+        if not doc or doc[1].get("generation") != generation:
+            continue
+        cached_binding = summary_binding(doc)
+        if not cached_binding or binding is not None and binding != cached_binding:
+            continue
+        associated = doc[0] / "associated"
+        plan = preparation.read_json(associated / PLAN_FILE)
+        identity = plan["input_identity"]
+        if (plan.get("association", {}).get("run_key") != saved["association_run_key"]
+                or identity.get("confirmed_context_digest") != fingerprint(confirmed)
+                or identity.get("source_key") != upstream["sourceKey"]
+                or identity.get("stage") != review["stage"] or identity.get("material_restrictions") != restrictions
+                or identity.get("document_id") != document["id"] or identity.get("document_version") != review["hash"]
+                or identity.get("case_id") != case_id or identity.get("index_generation") != generation
+                or plan_binding(plan) != cached_binding):
+            continue
+        connections = preparation.read_json(associated / "connections.json")
+        rebind_decomposition(plan, connections["snapshot"], connections["snapshot"], connections["scope"])
+        return plan, associated, doc[1]["summary"]
+    return None
+
+
+def current_plan(workspace, request, *, read_only=False):
+    _, _, _, index_key, doc_key, _, restrictions, upstream = preparation.inputs(workspace, request, Event())
     with workspace.lock():
         preparation.check_current(workspace, request, Event())
         index = preparation.cached(workspace, request["caseId"], "indexes", index_key)
         doc = preparation.cached(workspace, request["caseId"], "documents", doc_key) if doc_key else None
-        if not doc or not index or doc[1]["generation"] != index[1]["generation"]:
+        query = request.get("claimPage") or {}
+        readable = read_only and query.get("planBinding") and not any(k in query for k in ("targets", "editRevision", "supplementTaskIds"))
+        current = doc and index and doc[1]["generation"] == index[1]["generation"]
+        if readable and (not current or query["planBinding"] != summary_binding(doc)):
+            saved = saved_plan(workspace, request, upstream, restrictions, query["planBinding"])
+            if saved:
+                return saved[:2]
+        if not current:
             raise RequestError("当前拆解结果尚未准备，请重新准备文书。")
         associated = doc[0] / "associated"
         plan = preparation.read_json(associated / PLAN_FILE)
@@ -277,7 +340,7 @@ def edit_selection_scope(plan, document, receipt, revision, max_fragments, *, al
 def page(workspace, request):
     from document_review.upstream import check_candidates
 
-    plan, associated = current_plan(workspace, request)
+    plan, associated = current_plan(workspace, request, read_only=True)
     query = request.get("claimPage", {})
     binding = plan_binding(plan)
     if query.get("planBinding") not in (None, binding):

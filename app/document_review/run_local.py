@@ -421,7 +421,7 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 prior_profile = {
                     name: {**section, "snapshot": old["snapshot"]}
                     if isinstance(section, dict) and section.get("snapshot") == dependencies["snapshot"]
-                    else section for name, section in (profile or {}).items()
+                    else section for name, section in (profile or {}).items() if name != "claim_completion"
                 }
                 compatible = {**compatible, "profile_sha256": fingerprint(prior_profile)}
             if old["runtime_sha256"] != dependencies["runtime_sha256"]:
@@ -457,7 +457,7 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
         else:
             reused, reuse_report = plan_reuse(work, authority, settings, profile or {}, dependencies, anchors, None if force_full else previous)
             if not force_full and previous and previous.get("status") == "COMPLETE":
-                exact, exact_report = plan_resume(work, authority, settings, dependencies, connections, previous)
+                exact, exact_report = plan_resume(work, authority, settings, dependencies, connections, previous, profile=profile)
                 reused.update(exact)
                 reuse_report["reasons"].update({key: exact_report["reasons"][key] for key in exact})
                 reuse_report["reused_fragment_ids"] = [key for key in dependencies["fragments"] if key in reused]
@@ -505,9 +505,12 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 return False
         return all(closed_result(value, entries[key]["check_ids"]) for key, value in results.items())
 
-    if retry and not retry.get("auditOnly"):
-        # 案号栏只在本机和已确认的案卷案号核对，不扩大外部检索许可。
-        profile = {**(profile or {}), "current_case_number": retry["caseNumber"]}
+    # 在依赖核对之后注入本机案号，兼容旧回执的准备配置摘要。
+    case_number_path = work.parent / "current-case-number.json"
+    if bind_desktop_policy and not (retry and retry.get("auditOnly")):
+        number = get_json(case_number_path) if case_number_path.is_file() else (retry or {}).get("caseNumber")
+        if isinstance(number, str) and number.strip():
+            profile = {**(profile or {}), "current_case_number": number.strip()}
     guard = None
     if checkpoint_path is not None and settings.allow_model_transfer and checkpoint_identity.get("allowOnline"):
         # 仅桌面网关的闭合付款批次可延后标记，模型与法源发送均经过计费入口。
@@ -579,6 +582,46 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                                   settings.catalog, profile, mapping, anchors, receipt, draft, legal_results,
                                   sources=sources)
 
+        from evidence_harness.verification.case_review import fingerprint
+        prior_receipt = None if force_full or not previous else previous.get("receipt")
+        if prior_receipt and fingerprint(prior_receipt) != previous.get("receipt_sha256"):
+            prior_receipt = None
+
+        def complete_claims(tasks):
+            from .claim_completion import run_alignment
+            if progress:
+                progress({"kind": "phase", "stage": "claim_completion", "done": 0, "total": len(tasks)})
+            budget = document_timeout - (monotonic() - started) if document_timeout is not None else 90
+            allowed = None
+            if claim_selection is not None:
+                allowed = set(claim_selection["required_fragment_ids"])
+            elif retry:
+                allowed = set(reuse_report["rerun_fragment_ids"])
+            aligned = run_alignment(tasks, previous=prior_receipt, timeout=budget, flow=flow, allowed_fragments=allowed)
+            if progress:
+                progress({"kind": "phase", "stage": "claim_completion",
+                          "done": sum(not r.get("blocked") for r in aligned.values()), "total": len(tasks)})
+            return aligned
+
+        completion = None
+        if (bind_desktop_policy and settings.allow_model_transfer and (profile or {}).get("claim_completion")
+                and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1" and not legacy and not (retry and retry.get("auditOnly"))):
+            completion = (profile["claim_completion"], complete_claims)
+
+        def research(receipt):
+            if (not bind_desktop_policy or not settings.allow_model_transfer or not (profile or {}).get("automatic_research")
+                    or os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") != "1" or (retry and retry.get("auditOnly"))):
+                return
+            if any(r.get("alignment", {}).get("blocked") for r in receipt.get("claim_review", {}).get("checks", [])):
+                return
+            from .automatic_research import run_research
+            if progress:
+                progress({"kind": "phase", "stage": "legal_research", "done": 0, "total": 1})
+            budget = document_timeout - (monotonic() - started) if document_timeout is not None else 150
+            run_research(receipt, profile, legal, timeout=budget, previous=prior_receipt, flow=flow)
+            if progress:
+                progress({"kind": "phase", "stage": "legal_research", "done": 1, "total": 1})
+
         def batch_observer(payload):
             record = flow.batch_observer(payload)
 
@@ -597,7 +640,7 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
 
             def meter(kind, request_id):
                 before_send = (lambda: guard.before_send(payload)) if guard is not None else None
-                return paid_request(kind, request_id, before_send=before_send)
+                return paid_request(kind, request_id, before_send=before_send, settle_interrupted=True)
 
             with bind(flow, flow.batch_identity(payload)), meter_scope(meter):
                 yield
@@ -614,7 +657,7 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
             result = finish(work, port, service_token, timeout, output=output, progress=progress,
                           review_mapping=mapping, document_timeout=remaining,
                           shared_audit=not legacy,
-                          case_aggregate=aggregate,
+                          case_aggregate=aggregate, research=research, completion=completion,
                           reused_results=reused, reuse_report=reuse_report, batch_workers=1 if legacy else min(2, limit),
                           on_checkpoint=save_checkpoint if checkpoint_path is not None else None,
                           defer_checkpoint_audit=defer_payment_audit if checkpoint_path is not None else None,

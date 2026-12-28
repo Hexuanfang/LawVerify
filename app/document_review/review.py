@@ -167,7 +167,7 @@ def publish_receipt(path, value, *, replace_existing=False, compact=False):
 def finish(work, port, token, timeout, output=None, transport=request_review, *, progress=None, review_mapping=None,
            document_timeout=None, case_aggregate=None, reused_results=None, reuse_report=None, batch_workers=1,
            on_checkpoint=None, dispatch_guard=None, shared_audit=False, on_published=None,
-           defer_checkpoint_audit=None):
+           defer_checkpoint_audit=None, research=None, completion=None):
     if len(token) < 24 or any(not 33 <= ord(character) <= 126 for character in token):
         raise ValueError("请设置至少 24 个可见 ASCII 字符的 HARNESS_SERVICE_TOKEN。")
     work = work.resolve(strict=True)
@@ -300,8 +300,12 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
             receipt["case_review"] = case_aggregate(receipt, draft, sources) if shared_audit else case_aggregate(receipt, draft)
         if decomposition is not None:
             action = "ledger" if final and shared_audit else "claims"
+            options = {}
+            if (action == "ledger" and completion and receipt["summary"]["complete"]
+                    and receipt.get("case_review", {}).get("status") != "INVALID"):
+                options["completion"] = completion
             result = invoke_skill("F9", action, decomposition, receipt, review_mapping, work / "index.sqlite",
-                                  authority_data, sources=sources)
+                                  authority_data, sources=sources, **options)
             if action == "ledger":
                 receipt["claim_review"] = result["review"]
                 if result["recheck"] or result["uncovered"]:
@@ -374,6 +378,9 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
         flow.stage("F9.audit", audit.identities["audit"])
     else:
         aggregate(result, final=True)
+    # Research uses audited claims. Partial checkpoints must never start paid searches.
+    if research is not None and not incomplete and "case_review" in result:
+        research(result)
     if reuse_report is not None:
         result["reuse"] = current_reuse()
     publish_receipt(output, result)

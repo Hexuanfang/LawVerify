@@ -99,6 +99,28 @@ def content_anchor(anchor):
     return start + utf16_size(quote[:len(quote)-len(left)]), end - utf16_size(left[len(right):]), right
 
 
+_PARTY_ROLE = r"(?:被答辩人|答辩人|原告|被告|被申请人|申请人|被上诉人|上诉人)"
+_PARTY_NAME = r"[\u3400-\u9fff·]{2,12}"
+_PARTY_LABEL = re.compile(
+    rf"(?P<role>{_PARTY_ROLE})(?:（(?P<extra>{_PARTY_ROLE})）|\((?P<ascii_extra>{_PARTY_ROLE})\))?[：:]\s*(?P<name>{_PARTY_NAME})")
+_PARTY_PREDICATE = re.compile(
+    rf"(?P<name>{_PARTY_NAME})(?:是|为|系)本案(?:的)?(?P<role>{_PARTY_ROLE})(?:[及和、](?P<extra>{_PARTY_ROLE}))?")
+
+
+def same_party_declaration(check, quote, statement):
+    """仅识别完整身份标签与其直接陈述，不能凭同一引文推定任意改写等价。"""
+    if (check["element_type"] != "E-SUBJ" or check.get("polarity") != "AFFIRM"
+            or check.get("modality") != "ASSERTED" or not isinstance(statement, str)
+            or check["statement"].strip() != quote.strip()):
+        return False
+    label = _PARTY_LABEL.fullmatch(quote.strip())
+    declaration = _PARTY_PREDICATE.fullmatch(statement.strip().removesuffix("。"))
+    if not label or not declaration or label["name"] != declaration["name"]:
+        return False
+    roles = {label["role"], label["extra"] or label["ascii_extra"]}
+    return roles == {declaration["role"], declaration["extra"]}
+
+
 def ordinary_matches(check, mapping, fragment, item):
     if not fragment or not item or len(expected_anchors(mapping)) != 1:
         return []
@@ -111,10 +133,55 @@ def ordinary_matches(check, mapping, fragment, item):
                 if content_anchor(fragment_anchor(row.get("anchor", {}), fragment, item["text"])) == expected
                 and str(row.get("kind", "")).upper() in ({"STATUTE", "LAW"} if source_kind == "STATUTE" else {"CASE", "PRECEDENT", "GUIDING_CASE"})]
     if check["element_type"] in {"E-FACT", "E-SUBJ", "E-EVID", "E-PURP", "E-CLAIM", "E-FOCUS"}:
-        return [("EVIDENCE_CLAIM", row) for row in result.get("evidence", {}).get("claims", [])
-                if content_anchor(fragment_anchor(row, fragment, item["text"])) == expected and
-                compact(row.get("statement", row.get("quote", ""))).rstrip("。！？；，、,;!?") == compact(check["statement"]).rstrip("。！？；，、,;!?")]
+        matches = []
+        for row in result.get("evidence", {}).get("claims", []):
+            if content_anchor(fragment_anchor(row, fragment, item["text"])) != expected:
+                continue
+            statement = row.get("statement", row["quote"])
+            if isinstance(statement, str) and (
+                    compact(statement).rstrip("。！？；，、,;!?") == compact(check["statement"]).rstrip("。！？；，、,;!?")
+                    or same_party_declaration(check, expected[2], statement)):
+                matches.append(("EVIDENCE_CLAIM", row))
+        return matches
     return []
+
+
+def nested_citation(check, mapping, fragment, item):
+    """引文在主张内部时仅复用出处核验，不外推整句适用性。"""
+    kinds = {"E-LAW": {"STATUTE", "LAW"}, "E-CASE": {"CASE", "PRECEDENT", "GUIDING_CASE"}}
+    allowed = kinds.get(check["element_type"])
+    if not allowed or not fragment or not item or len(expected_anchors(mapping)) != 1:
+        return None
+    start, end, quote = expected_anchors(mapping)[0]
+    matches = []
+    for law in item["result"].get("legal_references", {}).get("items", []):
+        anchor = fragment_anchor(law.get("anchor", {}), fragment, item["text"])
+        if (anchor and start <= anchor[0] < anchor[1] <= end and anchor[2] in quote
+                and str(law.get("kind", "")).upper() in allowed):
+            matches.append(law)
+    if len(matches) == 1:
+        law = matches[0]
+        if (law.get("status") == "SOURCE_LINKED" and law.get("identity") and isinstance(law.get("verification"), dict)
+                and law["verification"].get("source_status") == "LOCATED"):
+            return law
+
+
+def alignment_options(check, mapping, fragment, item, actual, hits):
+    if (check["element_type"] not in {"E-FACT", "E-SUBJ", "E-EVID", "E-PURP", "E-CLAIM", "E-FOCUS"}
+            or not item or not fragment or len(expected_anchors(mapping)) != 1 or check.get("manual_edit_id")):
+        return []
+    expected = content_anchor(expected_anchors(mapping)[0])
+    options = []
+    for claim in item["result"].get("evidence", {}).get("claims", []):
+        anchor = content_anchor(fragment_anchor(claim, fragment, item["text"]))
+        rid = claim.get("claim_id")
+        if (not anchor or min(anchor[1], expected[1]) <= max(anchor[0], expected[0])
+                or not isinstance(rid, str) or not rid or ("EVIDENCE_CLAIM", mapping["fragment_id"], rid) in hits
+                or claim.get("assessment_complete") is not True or not valid_refs(claim.get("references", []), actual, {})):
+            continue
+        # 缺少或新增诉讼角色时，不能由模型用近义判断覆盖主体的确定性约束。
+        options.append((claim, anchor == expected and check["element_type"] != "E-SUBJ"))
+    return options
 
 
 def approved_matches(mapping, item, approved_rows):
@@ -228,7 +295,7 @@ def link_loan_request(rows, case, matched, actual, materials, blocked):
         row.update(status="SUPPORTED", reason=None)
 
 
-def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sources=None):
+def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sources=None, completion=None):
     from .case_sources import current_sources, receipt_references
 
     identity = plan["input_identity"]
@@ -253,7 +320,21 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
     procedure_index = {eid: record for eid, record in actual.items() if record["evidence"]["document_id"] in scoped_materials
                        and scoped_materials[record["evidence"]["document_id"]].get("kind") not in {None,"未分类"}
                        and scoped_materials[record["evidence"]["document_id"]]["document_version"] == record["evidence"]["document_version"]}
-    if actual and association:
+    extra = {}
+    if completion and association and authority:
+        # 只有本轮已分配给获批主张且已交给该段的普通证据可进入补核，专项与仅供参考材料不进入。
+        allocated = {eid for cid, mapping in mappings.items() if cid in completion[0] and cid not in direct_approvals
+                     for eid in mapping.get("initial_evidence_ids", [])}
+        catalog = {r["evidence_id"]: r for r in association.get("candidate_catalog", [])
+                   if r["evidence_id"] in allocated and r.get("source_channel") == "ORDINARY_INDEX" and not r.get("reference_only")}
+        if catalog:
+            try:
+                found = current_sources(index, receipt["scope"], catalog.values())
+                extra = {eid: record["evidence"] for eid, record in found.items() if eid in catalog and all(
+                    record["evidence"].get(k) == catalog[eid].get(k) for k in ("document_id", "document_version", "text", "locator"))}
+            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+                extra = {}
+    if (actual or extra) and association:
         from document_review.association import source_catalog
         from document_review.decomposition_association import ordinary_allowed, ordinary_guard
 
@@ -264,8 +345,10 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
             banned, excluded = ordinary_guard(index, scope, documents, plan["input_identity"], authority,
                                                association["input_identity"]["retrieval"].get("own_cases", {}))
             actual = {eid: record for eid, record in actual.items() if ordinary_allowed(record["evidence"], banned, excluded)}
+            extra = {eid: evidence for eid, evidence in extra.items() if ordinary_allowed(evidence, banned, excluded)}
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
             actual = {}
+            extra = {}
             procedure_index = {}
     requirements = defaultdict(list)
     for row in plan["source_requirements"]:
@@ -276,11 +359,22 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
     connections_path = index.parent / "associated" / "connections.json"
     initial_by_fragment = {block["id"]: block["initial_evidence_ids"] for block in get_json(connections_path)["blocks"]} if connections_path.is_file() else {}
     matched, hits = {}, defaultdict(list)
+    nested, alignments, pending = set(), {}, []
     for check in plan["checks"]:
         mapping = mappings.get(check["check_id"], {})
         fragment_id = mapping.get("fragment_id")
         result = items.get(fragment_id)
         options = approved_matches(mapping, result, approved_rows) or ordinary_matches(check, mapping, fragments.get(fragment_id), result)
+        cid = check["check_id"]
+        if (not options and check["state"] == "VERIFIED" and cid not in direct_approvals and result
+                and len(check["statement"]) <= 4000 and cid not in plan["review"].get("original_only_check_ids", [])
+                and result["result"].get("conclusion", {}).get("status") not in {None, "INCOMPLETE", "INVALID_INPUT"}):
+            law = nested_citation(check, mapping, fragments.get(fragment_id), result)
+            if law:
+                options = [("LEGAL_REFERENCE", law)]
+                nested.add(cid)
+            elif completion and completion[0].get(cid) == claim_binding(plan, check):
+                pending.append((check, mapping, result))
         if check["state"] == "VERIFIED" and len(options) == 1:
             kind, row = options[0]
             rid = row.get({"REVIEW_CHECK": "check_id", "EVIDENCE_CLAIM": "claim_id", "LEGAL_REFERENCE": "citation_id"}[kind])
@@ -288,6 +382,71 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 key = (kind, fragment_id, rid)
                 matched[check["check_id"]] = (key, row)
                 hits[key].append(check["check_id"])
+    tasks, comparisons, assessments, supplements, unavailable = {}, {}, {}, {}, {}
+    for check, mapping, item in pending:
+        cid, fid = check["check_id"], mapping["fragment_id"]
+        if (check["element_type"] not in {"E-FACT", "E-SUBJ", "E-EVID", "E-PURP", "E-CLAIM", "E-FOCUS"}
+                or len(expected_anchors(mapping)) != 1 or check.get("manual_edit_id") or fid not in fragments
+                or item["result"].get("evidence", {}).get("run_status") != "COMPLETE"):
+            continue
+        options = alignment_options(check, mapping, fragments.get(fid), item, actual, hits)
+        if len(options) > 8:
+            continue
+        if not options:
+            # 既有引用损坏时不能用重新推断的结论掩盖原错误。
+            if any(valid_refs(r.get("references", []), actual, {}) is None
+                   for r in item["result"].get("evidence", {}).get("claims", [])):
+                unavailable[cid] = "REFERENCE_REVALIDATION_FAILED"
+                continue
+            ids = mapping.get("initial_evidence_ids", [])
+            required = [candidates.get(s["requirement_id"], {}) for s in requirements[cid]
+                        if s["source_kind"] == "CASE_EVIDENCE" and s["required"]]
+            if not ids and required:
+                unavailable[cid] = ("CLAIM_NO_CANDIDATE" if all(s.get("state") == "NO_RESULTS" for s in required)
+                                    else "CLAIM_CANDIDATE_PENDING")
+                continue
+            if (not ids or len(ids) > 8 or any(eid not in extra or eid not in initial_by_fragment.get(fid, [])
+                    or not 0 < len(extra[eid]["text"]) <= 1200 for eid in ids)):
+                if ids:
+                    unavailable[cid] = "CLAIM_CANDIDATE_PENDING"
+                continue
+            assessments[cid] = [extra[eid] for eid in ids]
+            tasks[cid] = {"binding": completion[0][cid], "fragment": fid, "statement": check["statement"],
+                          "quote": expected_anchors(mapping)[0][2], "mode": "evidence", "ids": ids,
+                          "candidates": [{"quote": r["text"]} for r in assessments[cid]]}
+            continue
+        comparisons[cid] = options
+        tasks[cid] = {"binding": completion[0][cid], "fragment": fid, "statement": check["statement"],
+                      "proofs": [(r["claim_id"], r.get("verdict"), r["references"]) for r, _ in options],
+                      "quote": expected_anchors(mapping)[0][2],
+                      "candidates": [{"statement": r.get("statement", r["quote"]), "quote": r["quote"],
+                                      "references": [ref["quote"] for ref in r["references"]]} for r, _ in options]}
+    if tasks:
+        alignments = completion[1](tasks)
+        for cid, decision in alignments.items():
+            if decision.get("blocked"):
+                unavailable[cid] = decision["blocked"]
+                continue
+            if cid in assessments:
+                refs = []
+                if decision["relation"] != "NONE":
+                    src = assessments[cid][decision["candidate"]]
+                    refs.append({**{k: src[k] for k in ("evidence_id", "document_id", "document_version", "locator")},
+                                 "start": 0, "end": len(src["text"]), "quote": src["text"], "relation": decision["relation"]})
+                key = ("SUPPLEMENT", tasks[cid]["fragment"], cid)
+                supplements[cid] = {"references": refs, "reviewed_evidence_ids": tasks[cid]["ids"],
+                                    "assessment_complete": True, "verdict": "CONFLICT" if decision["relation"] == "OPPOSE" else "NEEDS_REVIEW"}
+                matched[cid] = (key, supplements[cid])
+                hits[key].append(cid)
+                continue
+            if decision["relation"] == "NONE":
+                continue
+            value, exact = comparisons[cid][decision["candidate"]]
+            key = ("EVIDENCE_CLAIM", tasks[cid]["fragment"], value["claim_id"])
+            if not exact:
+                decision["relation"] = "PARTIAL"
+            matched[cid] = (key, value)
+            hits[key].append(cid)
     case = receipt.get("case_review", {})
     clause_checks = {row["check_id"]: row for row in case.get("statements", [])
                      if row.get("independent_proof", {}).get("kind") == "EXACT_PAYMENT_REQUEST"
@@ -310,6 +469,10 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                "approval_state": approval_state, "dispatch_state": "NOT_EXECUTED", "status": "NEEDS_REVIEW", "reason": None, "result_refs": [], "source_results": []}
         if check.get("manual_edit_id"):
             row["manual_edit_id"] = check["manual_edit_id"]
+        if cid in alignments:
+            row["alignment"] = alignments[cid]
+        if cid in supplements:
+            row["supplement"] = supplements[cid]
         if cid in plan.get("review", {}).get("original_only_check_ids", []):
             row["original_only"] = True
         match = matched.get(cid)
@@ -325,6 +488,14 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
         elif not match:
             row["status"] = "INCOMPLETE" if outcome.get("conclusion", {}).get("status") in {None, "INCOMPLETE", "INVALID_INPUT"} else "NEEDS_REVIEW"
             row["reason"] = (approval or {}).get("reason") or ("RESULT_MAPPING_AMBIGUOUS" if key else "CLAIM_RESULT_MISSING")
+            if cid in unavailable:
+                row["reason"] = unavailable[cid]
+                if row["reason"] == "CLAIM_NO_CANDIDATE":
+                    row["status"] = "MISSING_EVIDENCE"
+            elif cid in alignments and not key:
+                row["reason"] = "CLAIM_SCOPE_DIFFERENT"
+            elif cid in tasks and cid not in alignments:
+                row["reason"] = "CLAIM_ALIGNMENT_INCOMPLETE"
         if match:
             (kind, _, rid), value = match
             row["result_refs"].append({"kind": kind, "fragment_id": fid, "result_id": rid})
@@ -341,6 +512,8 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
             state, refs, reason = "NEEDS_REVIEW", [], prepared.get("reason") or "SOURCE_RESULT_NOT_EXECUTED"
             if check["state"] == "VERIFIED" and kind == "DOCUMENT":
                 state, reason = "SUPPORTED", None
+            elif row["reason"] == "CLAIM_NO_CANDIDATE" and kind == "CASE_EVIDENCE":
+                state, reason = "MISSING_EVIDENCE", row["reason"]
             elif match and match[0][0] == "REVIEW_CHECK" and kind == "CASE_EVIDENCE":
                 sources = [entry for entry in match[1].get("sources", []) if ".procedure." not in entry.get("requirement_id", "")]
                 # 回证仅对当前期限专项的明确绑定项生效，不能用于其他普通证据检查。
@@ -377,6 +550,8 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                             state = aggregate_status([state, result_status(calculation)])
                     else:
                         state, reason = "NEEDS_REVIEW", "CALCULATION_RESULT_MISSING"
+            elif match and match[0][0] == "SUPPLEMENT" and kind == "CASE_EVIDENCE":
+                state, refs, reason = source_status([match[1]], {eid: {"evidence": r} for eid, r in extra.items()})
             elif match and match[0][0] == "EVIDENCE_CLAIM" and kind == "CASE_EVIDENCE":
                 state, refs, reason = source_status([match[1]], actual)
             elif match and match[0][0] == "LEGAL_REFERENCE" and kind in {"STATUTE", "PRECEDENT"}:
@@ -416,6 +591,17 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 relevant.append("NEEDS_REVIEW")
             row["status"] = aggregate_status(relevant)
             row["reason"] = None if row["status"] == "SUPPORTED" else "REQUIRED_SOURCE_OR_DEPENDENCY_UNRESOLVED"
+            if cid in supplements:
+                relation = alignments[cid]["relation"]
+                if relation == "OPPOSE":
+                    row.update(status="CONTRADICTED", reason="CLAIM_SUPPLEMENT_CONFLICT")
+                elif relation == "NONE":
+                    row.update(status="NEEDS_REVIEW", reason="CLAIM_SUPPLEMENT_GAP")
+                else:
+                    row.update(status="NEEDS_REVIEW", reason="CLAIM_SUPPLEMENT_REVIEW")
+            if cid in nested or alignments.get(cid, {}).get("relation") == "PARTIAL":
+                if row["status"] not in {"INCOMPLETE", "CONTRADICTED", "MISSING_EVIDENCE"}:
+                    row.update(status="NEEDS_REVIEW", reason="LEGAL_APPLICATION_REVIEW" if cid in nested else "CLAIM_PARTIAL_MATCH")
         if match and match[0][0] == "REVIEW_CHECK" and row["status"] == "SUPPORTED":
             if rid in conflict_ids:
                 row.update(status="NEEDS_REVIEW", reason="PROFESSIONAL_CONFLICT")

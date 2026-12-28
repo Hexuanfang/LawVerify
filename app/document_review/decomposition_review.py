@@ -764,26 +764,35 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
     focused_repair = getattr(marker, "claim_focused_repair", False)
     deferred = (failed_input_ids(first["extraction"].get("model_batches", [])) & failed_input_ids(calls)) if defer_transient else set()
     repair_supported = set()
-    for attempt in range(1, MAX_REPAIRS + 1):
+    closure = getattr(getattr(marker, "claim_batch_cache", None), "closure", None)
+    limit = MAX_REPAIRS + int(bool(closure))
+    for attempt in range(1, limit + 1):
         pending = repair_ranges(selected, verified, unresolved_gaps, indexed)
-        if focused_repair and attempt > 1:
+        if attempt > MAX_REPAIRS:
+            pending = [source for key, row in selected.items() if key not in verified
+                       and row["anchors"] == closure["checks"].get(row["check_id"]) for source in row["anchors"]]
+        elif focused_repair and attempt > 1:
             # Escalate remaining independently observed disagreements, rather than re-reading every unclassified gap.
             actionable = supported | repair_supported | conflicts
             pending = [source for key in actionable - verified if key in selected for source in selected[key]["anchors"]]
         targets = []
         for item, block, start in inputs:
             source = anchor(block, start, start + len(item["text"]))
-            if attempts_by_block[anchor_key(source)[:3]] >= MAX_REPAIRS or not any(overlaps(source, gap) for gap in pending):
+            if attempts_by_block[anchor_key(source)[:3]] >= (limit if attempt > MAX_REPAIRS else MAX_REPAIRS) or not any(overlaps(source, gap) for gap in pending):
                 continue
             if item["id"] in deferred:
                 unresolved_gaps.append({**source, "reason": "MODEL_REPAIR_DEFERRED"})
             else:
                 targets.append((item, block, start))
         if repair is None or not targets:
+            if closure and attempt < limit:
+                continue
             break
         if focused_repair:
             targets = list(focused_repair_inputs(targets, pending))
             if not targets:
+                if closure and attempt < limit:
+                    continue
                 break
         target_blocks = {(item[1]["origin"], item[1].get("attachment_id", ""), item[1]["block_id"]) for item in targets}
         # 边界问题由当前原文重新切分，未向独立复核输入首轮候选或任何语义结论。
@@ -791,6 +800,8 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
         boundary_ranges.extend(a for key, row in selected.items() if key not in verified and row["element_type"] == "E-FACT"
                                and "MODEL" in row["methods"] for a in row["anchors"])
         review_candidates = [row for key, row in selected.items() if key not in verified] if getattr(marker, "claim_target_decisions", False) else ()
+        if attempt > MAX_REPAIRS:
+            review_candidates = [row for row in review_candidates if row["anchors"] == closure["checks"].get(row["check_id"])]
         issues = repair_issues(targets, boundary_ranges, regions, blocks, pending, review_candidates)
         rows, gaps, records, repaired_fields = run_model(targets, regions, repair, marker=marker, progress=progress, issues=issues, attempt=attempt)
         attempted_ids = {key for record in records if record.get("reason") != "MODEL_CIRCUIT_OPEN" for key in record["input_ids"]}
@@ -802,6 +813,9 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
         field_observations.extend(repaired_fields)
         repaired_plan = normalized(structure, identity, rows, gaps, blocks)
         valid, invalid = validate_inventory(repaired_plan, indexed, regions)
+        if attempt > MAX_REPAIRS:
+            valid = {key: row for key, row in valid.items() if key in selected
+                     and row["anchors"] == closure["checks"].get(row["check_id"])}
         evidence = {key for key, row in valid.items() if semantic_evidence(repaired_plan, row, repaired_plan["review"]["unresolved_ranges"], indexed, regions)}
         repair_supported.update(evidence)
         observations.append((f"REPAIR_{attempt}", valid, evidence))
@@ -871,7 +885,7 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
                           first_pass=inventory_audit(first, first_ref), independent_pass=independent_audit,
                           differences=differences, repair_history=repair_history,
                           model_status="NOT_NEEDED" if verify_payments else "NOT_AUTHORIZED" if not permitted else "ATTEMPTED" if calls else "UNAVAILABLE",
-                          repair_limit_per_block=MAX_REPAIRS,
+                          repair_limit_per_block=limit,
                           repair_budget=[{"block": list(key), "attempts": count} for key, count in sorted(attempts_by_block.items()) if count])
     if rebound_prior:
         plan["review"]["prior_verified_recheck"] = {"plan_digest": prior_reviewed["plan_digest"],

@@ -19,6 +19,15 @@ ENDPOINT = "https://api.z.ai/api/paas/v4/"
 MODEL = "glm-ocr"
 PRICE_PER_TOKEN = .03 / 1_000_000
 MAX_IMAGE_PIXELS = 24_000_000
+_BEFORE_SEND_REASONS = {
+    "CASE_QUOTE_UNAVAILABLE": "无法获取本次识别的积分报价",
+    "CASE_BALANCE_INSUFFICIENT": "账户积分不足",
+    "CASE_BUDGET_EXCEEDED": "本次识别将超出案卷积分预算",
+    "CASE_BUDGET_ACCOUNT_MISMATCH": "当前账号与案卷预算绑定的账号不一致",
+    "CASE_BUDGET_CHANGED": "案卷积分预算已变更",
+    "CASE_RUN_CLOSED": "当前案卷任务已结束",
+    "MODEL_REQUEST_UNCONFIRMED": "先前请求的扣费状态尚未确认",
+}
 
 
 @dataclass(frozen=True)
@@ -122,7 +131,9 @@ class GlmOcr:
                           {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
                            "X-Ai-Request-Id": str(request_id)}, method="POST")
         from desktop_backend.task_cost import paid_request
-        with paid_request("document_parse", str(request_id), before_send=before_send):
+        with paid_request("document_parse", str(request_id), before_send=before_send, settle_interrupted=True) as review_id:
+            if review_id:
+                request.add_header("X-Ai-Review-Run-Id", review_id)
             with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
                 data = response.read(8_000_001)
             if len(data) > 8_000_000:
@@ -173,7 +184,10 @@ class GlmOcr:
             except Exception as exc:
                 if not submitted:
                     # 预算、权限或报价检查失败时，尚未进入 OCR 传输层。
+                    reason = getattr(exc, "reason", None)
+                    detail = _BEFORE_SEND_REASONS.get(reason) if isinstance(reason, str) else None
                     return {"request_id": None, "status": "not_sent", "error": type(exc).__name__,
+                            "failure_reason": detail,
                             "seconds": time.perf_counter() - start, "cost_usd": None}
                 # SDK 的明确 HTTP 拒绝可以记录；网络状态不明时避免重复收费请求。
                 status = exc.code if isinstance(exc, HTTPError) else getattr(exc, "status_code", None)
@@ -185,7 +199,13 @@ class GlmOcr:
                     except ValueError:
                         pass
                 if isinstance(exc, HTTPError):
-                    exc.close()
+                    try:
+                        if self.gateway:
+                            from desktop_backend.gateway import GatewayHTTPError
+                            # 仅提取网关已知错误的固定提示，不向材料传递原始响应。
+                            record["failure_reason"] = GatewayHTTPError.from_response(exc, nonce).detail
+                    finally:
+                        exc.close()
             record["seconds"] = time.perf_counter() - start
             usage = record.get("response", {}).get("usage") or {}
             counts = [usage.get(key) for key in ("prompt_tokens", "completion_tokens")]

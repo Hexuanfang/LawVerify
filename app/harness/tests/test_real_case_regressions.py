@@ -769,11 +769,12 @@ class RealCaseRegressionTests(unittest.TestCase):
 
         number = "(2025)京0101民初8号"
         context = SimpleNamespace(profile={"current_case_number": number})
-        fragment = "案号：" + number
-        reference, = references_in(fragment)
-        result = plan_reference(reference, context, None, self.fail, fragment, {})
-        self.assertEqual(result["source_status"], "REVIEW_PROFILE_LOCATED")
-        self.assertEqual(result["source_type"], "CURRENT_CASE_METADATA")
+        for label in ("案号：", "本案案号："):
+            fragment = label + number
+            reference, = references_in(fragment)
+            result = plan_reference(reference, context, None, self.fail, fragment, {})
+            self.assertEqual(result["source_status"], "REVIEW_PROFILE_LOCATED")
+            self.assertEqual(result["source_type"], "CURRENT_CASE_METADATA")
 
     def test_ocr_formatted_original_numeric_anchors_remain_real_evidence(self):
         text = "2024/05/ 27- 2 026/ 05/ 21\n累计盈亏○ 盈亏率 清仓次数 持仓天数\n- 78, 50 9. 27\n- 76. 53% 1次 466天"

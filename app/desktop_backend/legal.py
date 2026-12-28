@@ -150,7 +150,7 @@ class Legal:
         if job["binding"] is not None:
             self.current_document(job["binding"])
 
-    def rpc(self, tool, lane, method, parameters=None):
+    def rpc(self, tool, lane, method, parameters=None, *, review_id=None):
         if self.pkulaw_only and provider(tool) != "pkulaw":
             raise RequestError("当前只启用北大法宝，请重新检索法源。")
         request_id = self.last_request = str(uuid4())
@@ -165,6 +165,8 @@ class Legal:
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
                    "Accept": "application/json, text/event-stream", "X-Ai-Request-Id": request_id}
         session = self.sessions.get(lane)
+        if review_id:
+            headers["X-Ai-Review-Run-Id"] = review_id
         if session and method != "initialize":
             headers["Mcp-Session-Id"] = session
         address = f"{self.origin}/api/ai/mcp/{provider(tool)}"
@@ -214,7 +216,9 @@ class Legal:
                 self.sessions.pop(lane, None)
                 raise
         self.check_job(job)
-        return tool_body(self.rpc(tool, lane, "tools/call", {"name": tool, "arguments": fields}), tool)
+        job["has_lookup"] = True
+        return tool_body(self.rpc(tool, lane, "tools/call", {"name": tool, "arguments": fields},
+                                  review_id=job.get("review_id")), tool)
 
     def search(self, query, kind, job):
         tool, fields = query
@@ -323,6 +327,14 @@ class Legal:
             job["message"] = str(error)
         except (KeyError, TypeError, ValueError, OSError):
             job["message"] = "法源请求或供应商回执无效。"
+        finally:
+            if job.get("has_lookup") and job.get("review_id"):
+                from .task_cost import finish_gateway_review
+                try:
+                    finish_gateway_review(self.origin, self.token, job["review_id"])
+                except (OSError, ValueError, RequestError):
+                    # 无法联系网关时，由服务端定时回收未结束的任务。
+                    pass
 
     def handle(self, op, request, *, binding=None):
         if op in ("startLegalSearch", "startLegalDetail"):
@@ -343,7 +355,7 @@ class Legal:
                 if not any(source in row.get("sources", []) for prior in self.jobs.values()
                            if prior["binding"] == binding for row in prior["updates"]):
                     raise RequestError("法源详情须来自当前文书的查询结果。")
-            job_id, job = uuid4().hex, {"updates": [], "cancelled": Event(), "deadline": monotonic() + 720,
+            job_id, job = uuid4().hex, {"review_id": str(uuid4()), "updates": [], "cancelled": Event(), "deadline": monotonic() + 720,
                                         "binding": binding, "permissions": permissions}
             job["future"] = self.pool.submit(self.run, job, request)
             self.jobs[job_id] = job

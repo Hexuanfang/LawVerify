@@ -376,6 +376,25 @@ def profile_for(upstream, snapshot, candidates, plan, catalog, *, online, specia
                                                           if legal_enabled and case_identity(number) in permitted - known_numbers]}}
     if "checkCategories" in selected:
         profile["review_categories"] = categories
+    from .claim_completion import completion_bindings, online_plan
+
+    if online and online_plan(upstream) and "facts" in categories:
+        bindings = completion_bindings(selected, plan.get("candidates", []))
+        if bindings:
+            profile["claim_completion"] = bindings
+    # Only a newly confirmed online plan may start topic searches. Historical
+    # citation permissions and manual specialty approvals are independent.
+    if (legal_enabled and scope_mode(upstream) == "full" and online_plan(upstream)
+            and legal.get("automaticResearch") == "public-topics-v1"
+            and (legal.get("statutes") is True or legal.get("relatedCases") is True)):
+        approvals = selected.get("claimApproval")
+        if isinstance(approvals, dict):
+            profile["automatic_research"] = {
+                "version": "public-topics-v1", "cases": legal.get("relatedCases") is True,
+                "excluded_numbers": sorted(known_numbers),
+                "bindings": {key: value["binding"] for key, value in approvals.items()
+                             if isinstance(value, dict) and value.get("decision") in ("approved", "confirmed")
+                             and isinstance(value.get("binding"), str) and value["binding"]}}
     own = {}
     for material_id, number in own_case_documents(upstream).items():
         keys = [row for row in catalog["initial_evidence"] if row["document_id"] == material_id]

@@ -261,7 +261,16 @@ def model_results(coordinator, items, *, initial):
 
 def model_group(coordinator, items, stage, *, initial):
     try:
-        result = coordinator.model_call(stage, {"items": [item.model_input(initial) for item in items]}, retry=len(items) == 1)
+        payload = {"items": [item.model_input(initial) for item in items]}
+        try:
+            result = coordinator.model_call(stage, payload, retry=len(items) == 1)
+        except HarnessError as error:
+            # 多段批次的断连只在网关确认整笔退款后补发一次。单段沿用已有重试预算。
+            if (len(items) == 1 or error.code != "NETWORK_ERROR" or
+                    getattr(error, "charge_state", None) != "refunded" or not coordinator.retry_model):
+                raise
+            coordinator.retry_model = False
+            result = coordinator.model_call(stage, payload, retry=False)
         rows = get_array(result.get("items"), "INVALID_BATCH_MODEL_RESULT", len(items))
     except HarnessError as error:
         return {}, error.code

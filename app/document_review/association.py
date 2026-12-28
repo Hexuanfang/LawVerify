@@ -374,6 +374,21 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
     defer_decomposition = context.get("defer_decomposition") is True
     retry_decomposition = context.get("retry_decomposition") is True
     reused = None if defer_decomposition or retry_decomposition else reuse_reviewed(decomposition, previous_reviewed)
+    fallback = None
+    if (not defer_decomposition and not retry_decomposition and not compatibility() and context.get("policy_mode") == "online"
+            and context.get("model_transfer_allowed") is True and not context.get("claim_edits")):
+        from .claim_completion import approved_gaps
+        from .decomposition_review import MAX_REPAIRS
+
+        gaps = approved_gaps(reused or decomposition, upstream or {}, fresh=reused is None)
+        if gaps and cache_only:
+            raise PreparationCacheMiss
+        cache = getattr(marker, "claim_batch_cache", None)
+        if gaps and cache and (not reused or cache.prior_paths) and getattr(marker, "gateway", False):
+            cache.closure = {"checks": gaps, "remaining": 10, "phase": f"decomposition_repair_{MAX_REPAIRS + 1}:",
+                             "replay": reused is not None}
+            if reused:
+                fallback, reused, retry_decomposition = reused, None, True
     mechanical = False
     from .claim_preparation import independent_overlap_allowed, prepare_independent_claims, prepare_payment_claims
     screened = report if selected_kinds is None else {**report, "blocks": [block for block in report["blocks"] if block["kind"] in selected_kinds]}
@@ -430,6 +445,9 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
                                  lambda: review_decomposition(structure, first_pass, marker, progress=report_progress,
                                                               prior_reviewed=previous_reviewed if retry_decomposition else None),
                                  after=("D4",))
+            if fallback is not None:
+                from .claim_completion import prefer_repaired
+                plan = prefer_repaired(fallback, plan, gaps)
             if context.get("persist_reviewed") and plan.get("extraction"):
                 reviewed = deepcopy(plan)
         if context.get("claim_edits") and not defer_decomposition:

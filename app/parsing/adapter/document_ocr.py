@@ -235,6 +235,21 @@ def _map_edge(block, region):
                                                  x1 + r * (x2 - x1), y1 + bottom * (y2 - y1)), source="glm-edge")
 
 
+def _recognition_failure(receipt):
+    status = receipt["status"]
+    if receipt.get("failure_reason"):
+        return receipt["failure_reason"]
+    if status == "rejected":
+        code = receipt.get("http_status")
+        return "云端拒绝了识别请求" + (f"（HTTP {code}）" if isinstance(code, int) else "")
+    return {
+        "not_sent": "识别请求未发出，请检查账号权限和积分预算",
+        "unknown": "未收到完整回执，云端识别结果尚无法确认",
+        "missing_api_key": "缺少云端识别凭据，请重新登录",
+        "success": "云端解析结果的页数或页面信息与原件不符",
+    }.get(status, "云端未完成识别")
+
+
 def _append_edges(client, digest, regions, page_blocks, receipts, raw_blocks, add_pending, *, workers=1):
     def chunks():
         for start in range(0, len(regions), MAX_CHUNK_PAGES):
@@ -262,14 +277,16 @@ def _append_edges(client, digest, regions, page_blocks, receipts, raw_blocks, ad
         for offset, region in enumerate(group):
             try:
                 if not complete:
-                    raise ValueError("补识分段页数不符")
+                    add_pending(region.page, region.bbox, "边缘文字补识失败，" + _recognition_failure(receipt))
+                    continue
                 page_response = {"data_info": {"num_pages": 1, "pages": [dimensions[offset]]},
                                  "layout_details": [details[offset]]}
                 blocks = response_blocks(page_response, Crop(region.page, FULL_PAGE, b"", "image/png", *region.image.size),
                                          request_id)
                 mapped = [value for block in blocks if (value := _map_edge(block, region)) is not None]
                 if not mapped:
-                    raise ValueError("补识区域未返回文字")
+                    add_pending(region.page, region.bbox, "边缘补识区域未返回文字")
+                    continue
                 raw_blocks.extend(asdict(block) for block in mapped)
                 existing = page_blocks[region.page]
                 for block in mapped:
@@ -678,8 +695,7 @@ def parse_document(path: Path, digest, client, *, max_pages=500, supplement=Fals
                 if len(checks) == 2:
                     collect()
                 if not complete:
-                    reason = "云端解析结果页数不一致" if status == "success" else f"云端解析未完成（{status}）"
-                    add_pending(number, FULL_PAGE, reason)
+                    add_pending(number, FULL_PAGE, _recognition_failure(receipt))
                     continue
                 invalid = []
                 try:

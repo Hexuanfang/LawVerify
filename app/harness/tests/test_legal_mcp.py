@@ -101,6 +101,23 @@ def pkulaw_history_fixture():
 
 
 class MCPTests(unittest.TestCase):
+    def test_topic_discovery_keeps_provider_text_separate_from_verified_citations(self):
+        script = Script(("search_law_articles", {"results": [
+            {"law_title": "示例规则", "article_label": "第一条", "gid": "l1",
+             "article_content": "<p>合成法条原文</p>", "url": "https://example.org/law?gid=l1&private=discard"},
+            {"law_title": "无原文规则", "article_label": "第二条", "gid": "l2"}]}),
+            ("search_cases", {"ordinary_cases": [{"case_number": "合成案号", "gid": "c1",
+                                                   "courthouse_name": "示例法院", "referee_result": "合成裁判摘要"}]}))
+        source = LegalMCP({"primary": "pkulaw"}, connect=script.connect, get_key=local_token)
+        source.order = ("pkulaw",)
+        _, (law,) = source.search_statutes("减损义务")
+        self.assertEqual(law["text"], "合成法条原文")
+        self.assertEqual(law["status"], "CANDIDATE_ONLY")
+        self.assertEqual(law["url"], "https://example.org/law?gid=l1")
+        _, (case,) = source.search_cases("减损义务 予以支持", include_excerpt=True)
+        self.assertEqual(case["excerpt"], "合成裁判摘要")
+        self.assertEqual(case["status"], "CANDIDATE_ONLY")
+
     def test_desktop_case_timeout_respects_remaining_run_budget(self):
         with patch.dict("os.environ", {"LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_MCP_PROVIDERS": "pkulaw"}):
             source = LegalMCP()

@@ -27,8 +27,9 @@ class SingleSlotNetworkTests(unittest.TestCase):
                               ([ConnectionResetError('one'), ConnectionResetError('two')], 2)):
             connection = PreSendHTTPSConnection('example.com', timeout=3)
             with patch.object(HTTPSConnection, 'connect', side_effect=errors) as connect:
-                with self.assertRaises(OSError):
+                with self.assertRaises(OSError) as error:
                     connection.connect()
+                self.assertTrue(error.exception.before_send)
             self.assertEqual(connect.call_count, count)
 
     def test_expired_connect_budget_does_not_reconnect(self):

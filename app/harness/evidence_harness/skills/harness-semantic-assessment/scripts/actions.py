@@ -65,7 +65,7 @@ def prepare(phase, payload, request):
 
     require(isinstance(phase, str), "INVALID_MODEL_TASK")
     stage = phase.partition(":")[0]
-    require(stage in {"D3", "decomposition_review", "decomposition_repair_1", "decomposition_repair_2"},
+    require(stage in {"D3", "decomposition_review", "decomposition_repair_1", "decomposition_repair_2", "decomposition_repair_3"},
             "INVALID_MODEL_TASK")
     blocks = payload if stage == "D3" else payload.get("blocks") if isinstance(payload, dict) else None
     require(isinstance(blocks, list) and bool(blocks) and callable(request), "INVALID_MODEL_TASK")

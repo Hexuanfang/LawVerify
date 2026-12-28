@@ -15,7 +15,7 @@ from .case_sources import current_sources
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL_PROFILES = {"direction_review", "facts", "case_events", "case_calculations"}
+LOCAL_PROFILES = {"direction_review", "facts", "case_events", "case_calculations", "claim_completion"}
 PROCEDURAL = ("first_instance", "appeal_comparison", "arbitration")
 IDENTITY_FIELDS = {"check_id", "check_ids", "requirement_id", "fact_id", "fact_ids", "event_id", "event_ids",
                    "calculation_id", "target_check_id", "required_check_ids", "source_id"}
@@ -224,6 +224,8 @@ def fragment_dependencies(work, authority, settings, legal, profile, connections
             entry.update(eligible=True, reason="CLOSED_APPROVED_DEPENDENCIES", matters=sorted(matters), fingerprint=fingerprint(dependency))
         except (KeyError, TypeError, ValueError, AttributeError, HarnessError) as error:
             entry["reason"] = error.code if isinstance(error, HarnessError) else str(error) if isinstance(error, ValueError) else reason
+    # 本地收尾绑定在 F9 按项重验，不改变已签发的段落输入。
+    profile = {key: value for key, value in profile.items() if key != "claim_completion"}
     return {"schema_version": 1, "snapshot": asdict(authority.snapshot), "scope": scope,
             "profile_sha256": fingerprint({"profile": profile, "procedure_sources": procedure_sources}) if procedure_sources else fingerprint(profile),
             "runtime_sha256": runtime, "event_date": connections.get("event_date"), "materials": materials, "projection": projection is not None,
@@ -438,6 +440,19 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
         candidates, references = {}, {}
         # 明确重试未完成项时，已执行片段的复核任务保留给最终独立审计。
         targets = set() if incomplete_only else audit_targets(prior)
+        # 只有缺少主张映射时才可直接复用整段，再由 F9 重新核对原件。冲突、失效引文仍须重跑。
+        bindings = (profile or {}).get("claim_completion", {})
+        eligible = {row["check_id"] for row in prior.get("claim_review", {}).get("checks", [])
+                    if row.get("binding") and row["binding"] == bindings.get(row["check_id"])}
+        alignable = {task.get("fragment_id") for task in prior.get("recheck", {}).get("tasks", [])
+                     if task.get("reason") == "CLAIM_RESULT_MISSING" and task.get("action") == "REVERIFY"
+                     and task.get("check_id") in eligible}
+        alignable.difference_update(task.get("fragment_id") for task in prior.get("recheck", {}).get("tasks", [])
+                                    if task.get("action") in {"REVERIFY", "REVIEW_CONFLICT"}
+                                    and (task.get("check_id") not in eligible or task.get("action") != "REVERIFY"
+                                         or task.get("reason") != "CLAIM_RESULT_MISSING"
+                                         or set(task.get("causes", [])) - {"CLAIM_RESULT_MISSING"}))
+        targets -= alignable
         for key, block in current_rows.items():
             if key in targets:
                 reasons[key] = "INDEPENDENT_AUDIT_RECHECK"
@@ -453,9 +468,9 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                         or result["conclusion"]["status"] not in {"ALL_CHECKED_SUPPORTED", "REVIEW_REQUIRED", "NO_VERIFIABLE_CONTENT"}
                         or evidence["run_status"] != "COMPLETE" or evidence["summary"]["incomplete"] != 0
                         or evidence.get("unprocessed_spans") or legal["status"] != "COMPLETE"
-                        or (legal["items"] and not incomplete_only)):
+                        or (legal["items"] and not incomplete_only and key not in alignable)):
                     continue
-                if incomplete_only and any(
+                if (incomplete_only or key in alignable) and any(
                         item["status"] != "SOURCE_LINKED" or item["kind"] != "statute"
                         or item["verification"]["source_status"] != "LOCATED"
                         or not exact_span(row["text"], item["anchor"], "INVALID_LEGAL_ANCHOR")

@@ -53,6 +53,7 @@ class GatewayHTTPError(ValueError):
                 detail = "云端智能分析服务暂不可用，请稍后重试。"
             else:
                 detail = "云端智能分析请求失败，请联系平台管理员。"
+        self.detail = detail
         category = f"（{self.code}）" if self.code else ""
         super().__init__(f"Qwen 模型网关返回 HTTP {status}{category}。{detail}请求编号 {request_id}。")
 

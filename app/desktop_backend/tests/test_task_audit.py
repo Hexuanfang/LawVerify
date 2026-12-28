@@ -142,6 +142,103 @@ class TaskAuditTests(unittest.TestCase):
         self.assertEqual(audit.replay()["budget"]["unknownRequests"], [request])
         self.assertEqual(len(audit.replay()["tasks"]), 25)
 
+    def test_interrupted_gateway_checks_charge_before_admitting_more_requests(self):
+        from evidence_harness.core.contracts import HarnessError
+
+        for status in ("refunded", "completed", "unknown"):
+            with self.subTest(status=status):
+                folder = self.path.parent / status
+                folder.mkdir()
+                audit = TaskAudit(folder / self.path.name, "review", "candidate")
+                audit.start("case", max_points=10, account="a" * 64)
+                request = str(uuid4())
+                error = HarnessError("NETWORK_ERROR")
+                with bind(audit.flow()), patch("desktop_backend.task_cost._charge") as lookup:
+                    if status == "unknown":
+                        lookup.side_effect = RequestError("尚未结算")
+                    else:
+                        lookup.return_value = (status, 2)
+                    with self.assertRaises(HarnessError), paid_request("evidence_summary", request, settle_interrupted=True):
+                        raise error
+                    lookup.assert_called_once_with(request, "evidence_summary", timeout=2, allow_legacy=False)
+                    self.assertEqual(error.retryable, status == "refunded")
+                    if status == "unknown":
+                        with self.assertRaises(BudgetError), paid_request("evidence_summary", str(uuid4())):
+                            self.fail("未知请求阻断后续发送")
+                    else:
+                        with paid_request("evidence_summary", str(uuid4())):
+                            pass
+                audit.finish("partial")
+                budget = audit.replay()["budget"]
+                self.assertEqual(budget["unknownRequests"], [request] if status == "unknown" else [])
+                self.assertEqual(budget["reservedPoints"], 2 if status == "unknown" else 0)
+                self.assertEqual(budget["committedPoints"], {"refunded": 2, "completed": 4, "unknown": 0}[status])
+
+    def test_recovery_waits_for_service_and_authoritative_refund(self):
+        from io import BytesIO
+        from desktop_backend.task_cost import recovery_status
+
+        for outcome in ("refunded", "completed"):
+            with self.subTest(outcome=outcome):
+                folder = self.path.parent / outcome
+                folder.mkdir()
+                audit = TaskAudit(folder / self.path.name, "review", "candidate")
+                audit.start("case")
+                with bind(audit.flow()), self.assertRaises(TimeoutError), paid_request("evidence_summary", str(uuid4())):
+                    raise TimeoutError
+                audit.finish("partial")
+                with patch("desktop_backend.task_cost.gateway_origin", return_value="https://gateway.invalid"), \
+                        patch("desktop_backend.task_cost.gateway_token", return_value="synthetic"), \
+                        patch("desktop_backend.task_cost.build_opener") as opener, \
+                        patch("desktop_backend.task_cost._charge") as charge:
+                    send = opener.return_value.open
+                    send.side_effect = OSError()
+                    self.assertEqual(recovery_status(audit), "waiting")
+                    charge.assert_not_called()
+                    send.side_effect = lambda *args, **kwargs: BytesIO(b'{"chat":true}')
+                    charge.side_effect = RequestError("未结算")
+                    self.assertEqual(recovery_status(audit), "waiting")
+                    charge.side_effect = None
+                    charge.return_value = (outcome, 2)
+                    self.assertEqual(recovery_status(audit), "ready" if outcome == "refunded" else "hold")
+                    self.assertEqual(send.call_args.args[0].get_method(), "GET")
+                    with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
+                        self.assertEqual(recovery_status(audit), "hold")
+
+    def test_review_defers_refunds_until_finished_and_replays_only_settlement(self):
+        from desktop_backend.task_cost import finish_review_refunds
+        from evidence_harness.core.contracts import HarnessError
+
+        run = uuid4()
+        audit = TaskAudit(self.path, run.hex, "candidate")
+        audit.start("case", max_points=10, account="a" * 64)
+        failed = [str(uuid4()), str(uuid4())]
+        with bind(audit.flow()), patch("desktop_backend.task_cost._charge", return_value=("refund_pending", 2)), \
+                patch("desktop_backend.task_cost.gateway_origin", return_value="https://gateway.invalid"), \
+                patch("desktop_backend.task_cost.gateway_token", return_value="synthetic"), \
+                patch("desktop_backend.task_cost.finish_gateway_review") as finish:
+            for kind, request in zip(("evidence_summary", "document_parse"), failed, strict=True):
+                with self.assertRaises(HarnessError), paid_request(kind, request, settle_interrupted=True) as group:
+                    self.assertEqual(group, str(run))
+                    raise HarnessError("NETWORK_ERROR")
+            with paid_request("case_reference", str(uuid4()), settle_interrupted=True):
+                pass
+            finish_review_refunds(audit)
+            finish.assert_not_called()
+            self.assertEqual(audit.replay()["budget"]["reservedPoints"], 4)
+            audit.finish("partial")
+            finish.side_effect = [OSError(), {"running": 1, "refunded": []}, {"running": 0, "refunded": failed}]
+            finish_review_refunds(audit)
+            finish_review_refunds(audit)
+            self.assertEqual(audit.replay()["budget"]["reservedPoints"], 4)
+            finish_review_refunds(audit)
+            finish_review_refunds(audit)
+            self.assertEqual(finish.call_count, 3)
+            budget = audit.replay()["budget"]
+            self.assertEqual(budget["unknownRequests"], [])
+            self.assertEqual(budget["reservedPoints"], 0)
+            self.assertEqual(budget["committedPoints"], 2)
+
     def test_verification_worker_skips_busy_mode_change_and_restores_write_timeout(self):
         audit = TaskAudit(self.path, "review", "candidate")
         audit.start("case")

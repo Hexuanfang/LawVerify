@@ -94,6 +94,45 @@ class DirectionApplicabilityTests(unittest.TestCase):
             self.assertEqual(ruling["facts"][f"fact-{i}"]["status"], "VERIFIED")
         self.assertEqual([call[3] for call in source.calls], ["2020-12-31", "2021-01-01"])
 
+    def test_effective_date_selector_requires_exact_authoritative_version(self):
+        for date, expected in [("2021-01-01", "REVIEWED_RULE_MATCH"), ("2020-01-01", "EFFECTIVE_DATE_MISMATCH")]:
+            def configured(authority, key):
+                rule = law_rule(authority, key, date, start="2021-01-01", end="2022-01-01")
+                rule["windows"][0]["version_by_date"] = True
+                return rule
+            result, source = self.scenario(["事实时点：2021-01-01"], [configured])
+            ruling, = result["items"][0]["review"]["issues"][0]["applicability"]
+            self.assertEqual(ruling["status"], expected)
+            self.assertEqual(ruling["citation"]["source"]["version"], "new")
+            self.assertIsNone(source.calls[0][2])
+
+    def test_publication_period_is_independent_of_provider_dates_and_requires_version_and_origin(self):
+        class Undated(HistoricalSource):
+            def statute(self, name, provision, version, event, *, timeout):
+                return [{"provider": "pkulaw", "status": "LOCATED"}], [
+                    detail(self.version, locator=ART, end_unknown=True)]
+
+        official = "https://www.court.gov.cn/zixun/xiangqing/233181.html"
+        published = "中华人民共和国主席令第45号"
+        for version, origin, event, expected in [
+                (published, official, "2025-03-01", "REVIEWED_RULE_MATCH"),
+                ("another", official, "2025-03-01", "HISTORICAL_WINDOW_REQUIRED"),
+                (published, URL, "2025-03-01", "HISTORICAL_WINDOW_REQUIRED"),
+                (published, official, "2026-03-13", "HISTORICAL_WINDOW_REQUIRED")]:
+            with self.subTest(version=version, origin=origin, event=event):
+                def configured(authority, key):
+                    rule = law_rule(authority, key, "2021-01-01", name="中华人民共和国民法典",
+                                    start="2021-01-01", end="2027-01-01")
+                    rule["windows"][0].update(version_by_date=True, source_url=origin)
+                    return rule
+                legal = Undated()
+                legal.version = version
+                result, _ = self.scenario(["事实时点：" + event], [configured], legal=legal)
+                ruling, = result["items"][0]["review"]["issues"][0]["applicability"]
+                self.assertEqual(ruling["status"], expected)
+                self.assertIsNone(ruling["citation"]["source"]["effective_from"])
+                self.assertEqual("publication_window" in ruling, expected == "REVIEWED_RULE_MATCH")
+
     def test_d04_2_expiry_transition_and_unverified_window(self):
         quote = "事实时点：2021-01-01"
         old_selected = lambda authority, key: law_rule(authority, key, start="2021-01-01", end="2022-01-01")

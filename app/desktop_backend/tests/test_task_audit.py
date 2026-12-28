@@ -428,6 +428,44 @@ class TaskAuditTests(unittest.TestCase):
         self.assertFalse(list(path.parent.glob("*.pending")))
         second.finish("completed")
 
+    def test_consecutive_partial_retries_validate_legacy_dispatch_profile(self):
+        from document_review.run_local import DispatchGuard
+        from evidence_harness.verification.case_review import fingerprint
+
+        first = TaskAudit(self.path, "first", "candidate")
+        first.start("case")
+        identity = {"runId": first.run_id, "revision": 3, "allowOnline": True, "forceFull": False}
+        deps = {"snapshot": {}, "scope": {}, "materials": {}, "projection_sha256": None,
+                "runtime_sha256": digest("runtime"), "profile_sha256": digest("old")}
+        path = self.path.parent / "first.json"
+        batch = digest("batch")
+        guard = DispatchGuard(path, identity, deps, {}, audit=first)
+        guard.begin(1, ["b7"], batch)
+        first.observe(RuntimeEvent(1, first.run_id, batch, "D7", "started", 1.0), ())
+        with bind(first.flow(), batch), paid_request("evidence_summary", str(uuid4())):
+            pass
+        first.observe(RuntimeEvent(2, first.run_id, batch, "D7", "completed", 2.0), ())
+        first.finish("partial")
+
+        receipt = {"document": {"sha256": digest("draft")}, "batches": [{"fragment_ids": ["b7"]}],
+                   "reuse": {"source_run_id": "source"}}
+        source = {"run_id": "source", "status": "PARTIAL", "receipt": receipt,
+                  "receipt_sha256": fingerprint(receipt), "dependencies": deps}
+        prior = {"run_id": first.run_id, "revision": 3, "receipt": receipt,
+                 "dependencies": {**deps, "profile_sha256": digest("saved")}}
+        second = TaskAudit(self.path, "second", "candidate")
+        second.start("case")
+        retry = {**identity, "runId": second.run_id, "revision": 4}
+        current = {**deps, "profile_sha256": digest("current")}
+        source_path = path.with_name("source.json")
+        source_path.write_text(json.dumps({**source, "receipt_sha256": digest("invalid")}))
+        with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+            DispatchGuard(path, retry, current, {}, audit=second, prior=prior)
+        source_path.write_text(json.dumps(source))
+        DispatchGuard(path, retry, current, {}, audit=second, prior=prior)
+        self.assertFalse(list(path.parent.glob("*.pending")))
+        second.finish("completed")
+
     def test_dispatch_marker_requires_all_requests_in_the_same_batch_to_be_refunded(self):
         from contextlib import ExitStack
         from document_review.run_local import DispatchGuard

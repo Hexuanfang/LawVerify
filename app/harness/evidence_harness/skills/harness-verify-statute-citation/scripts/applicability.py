@@ -1,6 +1,7 @@
 import re
 
 from evidence_harness.legal.citations import parse_date
+from evidence_harness.legal.citation_policy import PUBLICATION_WINDOWS
 from evidence_harness.core.contracts import HarnessError, get_array, get_text, require
 from evidence_harness.core.service_contracts import fields
 from evidence_harness.verification.verified_facts import verified_fact
@@ -32,7 +33,7 @@ def _conditions(raw, code):
 def _match_window(windows, start, end, code):
     matches = []
     for raw in get_array(windows, code, 20):
-        window = fields(raw, code, ("from", "until", "citation"), ("transition_authority",))
+        window = fields(raw, code, ("from", "until", "citation"), ("transition_authority", "version_by_date", "source_url"))
         first = parse_date(window["from"], code)
         stop = parse_date(window["until"], code)
         require(first < stop, code)
@@ -84,16 +85,36 @@ def apply_rule(context, rule_id, run, *, verify_citation=None, evidence_bound_da
     if len(windows) != 1:
         return {**result, "status": "AMBIGUOUS_RULE_WINDOW" if windows else "NO_APPROVED_RULE_WINDOW"}
     window = windows[0]
-    citation_request = fields(window["citation"], code, ("law_id", "name", "provision", "version", "mode", "text"))
+    citation_request = dict(fields(window["citation"], code, ("law_id", "name", "provision", "version", "mode", "text")))
+    effective = None
+    if window.get("version_by_date") is True:
+        # 按事实时点选择唯一权威版本，再核对已批准的施行日期。保留服务返回的实际版本号。
+        effective = parse_date(citation_request.pop("version"), code)
+        require(effective <= parse_date(window["from"], code), code)
     reference = verify_citation({**citation_request, "event_date": start.isoformat()})
     result["period"] = {"first": start.isoformat(), "last": end.isoformat()}
     result["citation"] = reference
     if reference.get("citation", {}).get("status") not in VERIFIED_CITATIONS:
         return {**result, "status": "CITATION_REQUIRED"}
-    if reference["temporal_status"] == "HISTORICAL_WINDOW_UNKNOWN" or not reference["source"]["effective_from"]:
+    source = reference["source"]
+    confirmed_from = source["effective_from"]
+    timing = reference["temporal_status"]
+    if timing == "HISTORICAL_WINDOW_UNKNOWN" and effective and not source["effective_until"]:
+        publication = PUBLICATION_WINDOWS.get((citation_request["name"], source["version"]))
+        if (publication and window.get("source_url") == publication["url"]
+                and reference.get("source_status") == "LOCATED"
+                and reference["citation"]["status"] == "VERIFIED_QUOTE"
+                and confirmed_from in (None, publication["effective_from"])
+                and publication["effective_from"] <= start.isoformat() <= end.isoformat() <= publication["verified_through"]):
+            result["publication_window"] = publication.copy()
+            confirmed_from = publication["effective_from"]
+            timing = "WITHIN_DOCUMENTED_WINDOW"
+    if timing == "HISTORICAL_WINDOW_UNKNOWN" or not confirmed_from:
         return {**result, "status": "HISTORICAL_WINDOW_REQUIRED"}
+    if effective and confirmed_from != effective.isoformat():
+        return {**result, "status": "EFFECTIVE_DATE_MISMATCH"}
     effective_until = reference["source"]["effective_until"]
-    if reference["temporal_status"] != "WITHIN_DOCUMENTED_WINDOW" or (
+    if timing != "WITHIN_DOCUMENTED_WINDOW" or (
         effective_until is not None and end >= parse_date(effective_until, code)
     ):
         if "transition_authority" not in window:

@@ -110,7 +110,7 @@ class DirectionReview:
                 return invoke_skill("S5", "citation", self.context, value)
             require(self.context.egress.statutes, EGRESS_DENIED)
             day = parse_date(value["event_date"], CODE)
-            task = scheduled.query("statute", value["name"], value["provision"], value["version"], day)
+            task = scheduled.query("statute", value["name"], value["provision"], value.get("version"), day)
             return invoke_skill("S5", "citation", self.context, value, source_task=task)
 
         try:
@@ -177,6 +177,28 @@ def bind_review(context, authority, verifier, clock_run, data, fragment, evidenc
             if not isinstance(entry, dict) or entry.get("kind") not in ("loan_balance", "loan_interest", "appeal_deadline"):
                 continue
             target = entry.get("target_check_id")
+            if not isinstance(target, str):
+                continue
+            if entry["kind"] == "appeal_deadline" and procedure == {"track": "litigation", "stage": "second_instance"}:
+                facts = context.profile_section("facts") or {}
+                slots = entry.get("input_facts")
+                needed = entry.get("required_check_ids")
+                if (not isinstance(facts, dict) or not isinstance(slots, dict) or not isinstance(needed, list)
+                        or not all(isinstance(slots.get(key), str) for key in ("appellant", "case_number"))):
+                    continue
+                applicant = facts.get(slots.get("appellant"), {})
+                case = facts.get(slots.get("case_number"), {})
+                if not all(isinstance(fact, dict) and isinstance(fact.get("value"), str)
+                           and isinstance(fact.get("check_id"), str) for fact in (applicant, case)):
+                    continue
+                party_id = applicant.get("check_id")
+                if (party_id in ids and party_id in needed and case.get("check_id") in needed and target in needed
+                        and entry.get("issue_id") == owners[party_id]
+                        and entries.get(target, {}).get("issue_id") == owners[party_id]
+                        and entries.get(case["check_id"], {}).get("issue_id") == owners[party_id]
+                        and case.get("anchor_quote") == entries[case["check_id"]]["statement"]
+                        and applicant.get("anchor_quote") == entries[party_id]["statement"]):
+                    runner.deadline_parties[party_id] = (applicant.get("value"), case.get("value"))
             if target not in ids or entry.get("issue_id") != owners[target]:
                 continue
             if target in runner.calculation_targets:

@@ -571,6 +571,14 @@ class Reviews:
                 raise RequestError("本机核验输入无效。")
             if op == "getEvidencePreparation":
                 return preparation.status(self.workspace, request, Event())
+            lookup = review.get("caseLookup")
+            if lookup is not None:
+                if (op != "startEvidenceReview" or self.history is None or not review.get("allowOnline")
+                        or review.get("retryIncomplete") or review.get("claimSelection") or review.get("forceFull")
+                        or not isinstance(lookup, dict) or not is_id(lookup.get("runId"))
+                        or not is_id(lookup.get("issueId")) or not isinstance(lookup.get("number"), str)
+                        or not re.fullmatch(r"\(\d{4}\)[\u3400-\u9fff0-9]{2,22}\d+号", lookup["number"])):
+                    raise RequestError("候选补查范围无效。")
             if op in {"getClaimDecompositionPage", "previewClaimEdit", "commitClaimEdit"}:
                 from .claim_operations import page, edit
                 return page(self.workspace, request) if op == "getClaimDecompositionPage" else edit(self.workspace, request)
@@ -610,6 +618,10 @@ class Reviews:
             if "maxPoints" in review:
                 job["identity"]["maxPoints"] = review["maxPoints"]
             action = self.prepare if op == "startEvidencePreparation" else self.run
+            if lookup is not None:
+                from .case_research import lookup as lookup_case
+                job["identity"].update(kind="caseLookup", caseLookup=lookup)
+                action = lambda request, job: lookup_case(self.workspace, self.history, request, job)
             if self.history is not None:
                 from .task_audit import execute
                 job["future"] = self.pool.submit(execute, self.workspace, request, job, self.mode, action)

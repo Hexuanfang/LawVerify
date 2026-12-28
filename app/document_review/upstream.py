@@ -104,7 +104,7 @@ def material_candidate(material):
     matches = name_matches or [kind for kind, signals in MATERIAL_SIGNALS.items()
                                if any(any(signal in line for signal in signals) for line in title_lines)]
     # 更具体的合同和仲裁协议不再与泛称合同竞争。
-    if any(kind in matches for kind in ("借款合同", "买卖合同", "补充协议", "仲裁协议")) and "合同" in matches:
+    if any(kind in matches for kind in ("借款合同", "买卖合同", "补充协议", "仲裁协议", "合同对账单")) and "合同" in matches:
         matches.remove("合同")
     for general, specifics in {"仲裁通知": ("仲裁受理通知书", "仲裁答辩通知书", "仲裁反请求通知书"),
                               "补充协议": ("仲裁补充协议",), "送达回证": ("民事送达回证",),

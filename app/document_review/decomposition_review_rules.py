@@ -21,6 +21,11 @@ SENTENCE_BOUNDARY = re.compile(r"[。！？；;\n\t]")
 QUALIFIERS = (NEGATIVE, CONDITION, REPORTER)
 CLAUSE_SWITCH = re.compile(INDEPENDENT_SWITCH.pattern + r"|[，,]\s*(?=(?:我方|备位|于同日|暂计|共计|按.{0,25}(?:合计|暂计)))|(?:并且|以及|并|及)\s*(?=(?:支付|偿还|返还|判令|请求|赔偿|承担|实际交付|实际付款))")
 HISTORICAL_NOTICE = re.compile(r"(?:发出|致送|发送|发函|寄送|送达)[^。！？；]{0,70}(?:函|通知)")
+APPEAL_AWARD_ERROR = re.compile(
+    r"(?:一审|原审)(?:法院)?(?:判决|判令)(?:原告|被告|上诉人|被上诉人)"
+    r"(?:支付|偿还|返还|赔偿)(?:货款|借款|本金|利息|赔偿金|违约金|诉讼费)?"
+    r"(?:人民币)?[0-9]+(?:\.[0-9]{1,2})?元(?:错误|有误|不当)[。.]?"
+)
 
 
 def mechanical_inventory(blocks, regions, *, verify_payments=False):
@@ -45,6 +50,9 @@ def mechanical_inventory(blocks, regions, *, verify_payments=False):
                 element = "E-FACT"
             elif CALCULATION_TARGET.fullmatch(text):
                 element = "E-CALC"
+            elif region.get("subtype") == "appeal" and APPEAL_AWARD_ERROR.fullmatch(text):
+                # 只确认上诉状引用的原判内容及指错范围，实际判项仍须与本案原件对照。
+                element = "E-ERR"
             else:
                 element = None
             if element in allowed and select_elements(text, block, region) == [element]:

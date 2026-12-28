@@ -37,6 +37,10 @@ def case_facts(context, checks):
             fact = verified_fact(context, {"checks": list(checks.values())}, key)
             if fact["status"] == "VERIFIED":
                 refs = invoke_skill("F5", "support", checks, [fact["check_id"]])
+                check = checks[fact["check_id"]]
+                if check.get("independent_proof", {}).get("kind") == "EXACT_PAYMENT_REQUEST":
+                    # 只允许从已经独立核对的完整条款提取诉请金额。
+                    refs = check["sources"][0]["references"]
                 if not any(fact["value"] in ref["quote"] for ref in refs):
                     fact = {name: value for name, value in fact.items() if name != "value"} | {"status": "VALUE_NOT_IN_EVIDENCE"}
             facts[key] = fact
@@ -54,6 +58,8 @@ def collect_statements(context, receipt, mapping, spans, checks, evidence, struc
         for index, anchor in enumerate(check["anchors"], 1):
             rows.append({"statement_id": f"check:{key}:{index}", "fragment_id": by_check[key]["fragment_id"], "check_id": key,
                          "issue_id": check["issue_id"], "anchor": anchor["codepoints"], "status": "VERIFIED" if check["all_necessary_supported"] else "NEEDS_REVIEW", "references": refs})
+            if check.get("independent_proof"):
+                rows[-1]["independent_proof"] = check["independent_proof"]
     for item in sorted(receipt["items"], key=lambda row: row["fragment_id"]):
         fragment = item["fragment_id"]
         span = spans.get(fragment)

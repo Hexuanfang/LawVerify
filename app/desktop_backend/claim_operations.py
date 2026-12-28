@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from threading import Event
 
 from document_review.claim_edits import apply_edit, claim_closure, claim_fragments, original_only_ids, plan_binding, validate_ledger
-from document_review.claim_handoff import claim_binding, original_scope_blocks
+from document_review.claim_handoff import approved_choice, claim_binding, draft_claims, original_scope_blocks
 from document_review.decomposition import PLAN_FILE, fingerprint, rebind_decomposition
 
 from . import preparation
@@ -116,16 +116,46 @@ def pending_supplements(snapshot, document, receipt):
             and not supplement_checked(snapshot, task, document['id'])]
 
 
+def filing_supplement_sources(plan, document, task):
+    """一审文书只在同一主张已批准的专项原件中查找，不放入普通证据索引。"""
+    if task.get("documentId") != document["id"] or plan["input_identity"].get("stage") != "first_instance":
+        return {}
+    matches = [row for row in plan["checks"] if task.get("anchors") and row.get("anchors") == task["anchors"]]
+    if len(matches) != 1:
+        return {}
+    check = matches[0]
+    choice = (document.get("reviewContext") or {}).get("checks", {}).get(check["check_id"], {})
+    draft = draft_claims(plan, {"candidates": []}, None)
+    candidate = next((row for row in draft["candidates"] if row["candidate_id"] == check["check_id"]), None)
+    if not candidate or not approved_choice(candidate, choice):
+        return {}
+    mapping = next((row for row in plan["dispatch_mapping"] if row["check_id"] == check["check_id"]), {})
+    permitted = set(mapping.get("procedure_candidate_ids", ())).intersection(choice.get("procedureSourceIds", ()))
+    sources = {}
+    for row in plan.get("association", {}).get("candidate_catalog", []):
+        if (row["source_channel"] == "PROCEDURE_AUTHORITY" and row["evidence_id"] in permitted
+                and row["document_id"] in task["attachments"] and row["kind"] in ("民事起诉状", "证据清单")):
+            sources.setdefault(row["document_id"], []).append(row["evidence_id"])
+    return sources
+
+
 def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_ids, max_fragments, manifest, *, allow_expansion=False, base=None, history=None):
     expected = sorted(task['id'] for task in tasks)
     if not isinstance(task_ids, list) or not expected or any(not is_id(key) for key in task_ids) or sorted(task_ids) != expected:
         raise RequestError('补证待办范围已变化，请重新确认定向重核。')
     materials = {row.get('id'): row for row in snapshot['materials']}
     included = {row['document_id'] for row in manifest['documents']}
+    filings = {}
     for task in tasks:
+        if not set(task["attachments"]).issubset(included):
+            sources = filing_supplement_sources(plan, document, task)
+            if sources:
+                filings[task["id"]] = sources
         for key in task['attachments']:
             material = materials.get(key, {})
-            if key not in included or material.get('status') not in {'ready', 'error'} or not any(row.get('text', '').strip() for row in material.get('regions', [])):
+            if ((key not in included and key not in filings.get(task["id"], {}))
+                    or material.get("evidenceScope") == "exclude" or material.get('status') not in {'ready', 'error'}
+                    or not any(row.get('text', '').strip() for row in material.get('regions', []))):
                 raise RequestError('补充凭证尚待解析或纳入证据范围，请先整理材料。')
     by_id = {row['check_id']: row for row in plan['checks']}
     mappings = {row['check_id']: row.get('fragment_id') for row in plan['dispatch_mapping']}
@@ -170,7 +200,8 @@ def supplement_selection_scope(plan, document, receipt, snapshot, tasks, task_id
             'affected_check_ids': sorted(affected), 'required_fragment_ids': sorted(required), 'max_fragment_ids': sorted(max_fragments),
             'unmapped_check_ids': sorted(cid for cid in affected if not mappings.get(cid)), 'full_scope_required': full,
             'allow_expansion': allow_expansion, 'affected_claims': scope_claims(plan, affected),
-            'supplement_task_ids': expected, 'supplement_bindings': {task['id']: supplement_binding(snapshot, task) for task in tasks}}
+            'supplement_task_ids': expected, 'supplement_bindings': {task['id']: supplement_binding(snapshot, task) for task in tasks},
+            **({'filing_supplements': filings} if filings else {})}
 
 
 def supplement_history(workspace, case_id, receipt):

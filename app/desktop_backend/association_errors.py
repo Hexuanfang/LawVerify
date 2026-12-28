@@ -16,6 +16,9 @@ _MESSAGES = {
     "CASE_BALANCE_INSUFFICIENT": "当前积分余额不足，已停止发送。",
     "CASE_QUOTE_UNAVAILABLE": "无法取得有效积分报价，已停止发送。",
     "MODEL_REQUEST_UNCONFIRMED": UNCONFIRMED_REQUEST,
+    "RETRY_RECEIPT_MISSING": "原核验回执不可用，请在历次核验中核对当前文书与轮次。",
+    "RETRY_RUNTIME_CHANGED": "本机核验版本与原回执不匹配，请核对桌面版本及配套后端后重试。",
+    "RETRY_DEPENDENCIES_CHANGED": "原回执无法完整复用，请核对文书、证据范围及专项配置。",
     "MODEL_TIMEOUT": "云端段落筛选请求超时，请继续核验重试未完成批次。",
     "MODEL_TLS_ERROR": "云端段落筛选 HTTPS 证书校验失败，请检查网络与本机证书配置。",
     "MODEL_CONNECTION_ERROR": "云端段落筛选连接中断，请继续核验重试未完成批次。",
@@ -25,6 +28,9 @@ _MESSAGES = {
     "LOCAL_FILE_ERROR": "本机文书关联资料读写失败，请检查磁盘、权限及案卷状态。",
     "LOCAL_INPUT_ERROR": "本机文书关联输入或产物校验失败，请核对当前案卷及文书版本后重试。",
 }
+
+
+RETRY_ERRORS = {"RETRY_RECEIPT_MISSING", "RETRY_RUNTIME_CHANGED", "RETRY_DEPENDENCIES_CHANGED"}
 
 
 def association_error_code(error):
@@ -54,11 +60,14 @@ def association_error_record(error):
     return f"{_PREFIX} {association_error_code(error)}"
 
 
-def reported_association_error(stderr):
+def reported_association_error(stderr, allowed=None):
     for line in reversed(stderr.splitlines()):
         match = _RECORD.fullmatch(line)
         if match:
-            message = _MESSAGES.get(match.group(1).decode("ascii"))
+            code = match.group(1).decode("ascii")
+            if allowed is not None and code not in allowed:
+                continue
+            message = _MESSAGES.get(code)
             if message:
                 return message
     return None

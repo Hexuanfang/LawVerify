@@ -60,7 +60,7 @@ def calculate_period(authority, evidence, profile, key, anchor, entry):
 
 
 def objection_timing(authority, evidence, key, anchor, entry):
-    record = fields(entry, PROFILE_ERROR, ("kind", "submission", "hearing"))
+    record = fields(entry, PROFILE_ERROR, ("kind", "submission", "hearing"), ("case_number",))
     submission = source_reference(authority, evidence, record["submission"], {"仲裁异议提交记录"})
     hearing = source_reference(authority, evidence, record["hearing"], {"仲裁庭审记录"})
     refs = [ref for ref in (submission, hearing) if ref]
@@ -69,10 +69,18 @@ def objection_timing(authority, evidence, key, anchor, entry):
     submitted = evidence[submission["evidence_id"]].text
     held = evidence[hearing["evidence_id"]].text
     number = identity_text(field_value(submitted, "仲裁案号"))
-    if not number or identity_text(field_value(held, "仲裁案号")) != number:
+    if (not number or identity_text(field_value(held, "仲裁案号")) != number
+            or "case_number" in record and identity_text(record["case_number"]) != number):
         return finding(key, anchor, "INDETERMINATE", "OBJECTION_CASE_UNCONFIRMED", references=refs)
     first = parse_date(field_value(submitted, "提交日期"), "OBJECTION_DATE_UNCONFIRMED")
     second = parse_date(field_value(held, "首次开庭日期"), "HEARING_DATE_UNCONFIRMED")
     timing = "BEFORE" if first < second else "AFTER" if first > second else "SAME_DAY_UNCONFIRMED"
+    # 只判断明确表述的时间先后。效力、管辖及同日先后仍交由律师复核。
+    stated = re.fullmatch(r"仲裁异议在首次开庭([前后])提交[。.]?", anchor["quote"].strip())
+    if stated and "case_number" in record and first != second:
+        matches = (stated[1] == "前") == (first < second)
+        return finding(key, anchor, "SUPPORTED" if matches else "CONTRADICTED",
+                       "OBJECTION_ORDER_MATCH" if matches else "OBJECTION_ORDER_MISMATCH", references=refs,
+                       submitted_on=first.isoformat(), first_hearing_on=second.isoformat(), timing=timing)
     return finding(key, anchor, "INDETERMINATE", "OBJECTION_TIMING_REVIEW", references=refs,
                    submitted_on=first.isoformat(), first_hearing_on=second.isoformat(), timing=timing)

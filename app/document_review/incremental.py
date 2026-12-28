@@ -51,8 +51,9 @@ def translate_claim_ids(value, aliases, field=None):
     return translate(value) if field in IDENTITY_FIELDS else value
 
 
-def runtime_fingerprint(settings, legal, *, prior_patch=False, previous_patch=False):
-    if prior_patch or previous_patch:
+def runtime_fingerprint(settings, legal, *, prior_patch=False, previous_patch=False, latest_patch=False):
+    patch = "prior" if prior_patch else "previous" if previous_patch else "latest" if latest_patch else None
+    if patch:
         from desktop_backend.preparation import compatible_files
 
         changes = compatible_files()
@@ -64,10 +65,10 @@ def runtime_fingerprint(settings, legal, *, prior_patch=False, previous_patch=Fa
                     and "__pycache__" not in path.parts and path.is_file()):
                 name = path.relative_to(ROOT).as_posix()
                 checksum = sha256(path.read_bytes()).hexdigest()
-                if prior_patch or previous_patch:
+                if patch:
                     change = changes.get(name)
                     if change and change["current"] == checksum:
-                        checksum = change["prior"] if prior_patch else change.get("previous", checksum)
+                        checksum = change.get(patch, checksum)
                 code.append((name, checksum))
     return fingerprint({"model_id": settings.model_id, "model_endpoint": settings.model.url, "model_timeout": settings.model.timeout,
                         "model_transfer": settings.allow_model_transfer, "retrieval_timeout": settings.retrieval.timeout,

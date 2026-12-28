@@ -169,6 +169,8 @@ class UpstreamTests(unittest.TestCase):
         upstream["materials"] = [material_candidate({**material, "parseRevision": 3})]
         self.assertIsNone(event_date(upstream))
         self.assertEqual(material_candidate({**material, "name": "送货单.pdf"})["dates"][0]["purpose"], "fact")
+        self.assertEqual(material_candidate({**material, "name": "合同对账单.docx"})["kind"], "合同对账单")
+        self.assertEqual(material_candidate({**material, "name": "买卖合同及对账单.docx"})["kind"], "未分类")
 
     def test_necessary_evidence_group_is_bound_as_a_unit(self):
         row = {"candidate_id": "payment", "statement": PAYMENT, "anchors": [{"quote": PAYMENT}],

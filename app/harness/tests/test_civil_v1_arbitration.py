@@ -132,6 +132,23 @@ class ArbitrationReviewTests(unittest.TestCase):
         self.assertEqual(second["timing"], "BEFORE")
         self.assertEqual(len(first["references"]), 2)
 
+    def test_explicit_objection_order_only_for_confirmed_case(self):
+        self.case.register("submission", "仲裁异议提交记录", f"仲裁案号：{DOCKET}\n提交日期：2026-04-01")
+        self.case.register("hearing", "仲裁庭审记录", f"仲裁案号：{DOCKET}\n首次开庭日期：2026-04-02")
+        self.case.register("same", "仲裁庭审记录", f"仲裁案号：{DOCKET}\n首次开庭日期：2026-04-01")
+        for statement, number, hearing, date, verdict in [
+                ("仲裁异议在首次开庭前提交", DOCKET, "hearing", "02", "SUPPORTED"),
+                ("仲裁异议在首次开庭后提交", DOCKET, "hearing", "02", "CONTRADICTED"),
+                ("仲裁异议在首次开庭前提交", DOCKET, "same", "01", "INDETERMINATE"),
+                ("仲裁异议在首次开庭前提交", "其他案号", "hearing", "02", "INDETERMINATE"),
+                ("仲裁异议在首次开庭前提交，故仲裁协议无效", DOCKET, "hearing", "02", "INDETERMINATE")]:
+            with self.subTest(statement=statement, number=number, hearing=hearing):
+                entry = {"kind": "objection", "case_number": number,
+                         "submission": source("submission", "提交日期：2026-04-01"),
+                         "hearing": source(hearing, "首次开庭日期：2026-04-" + date)}
+                result, = self.invoke({"objection": (statement, entry)}, ("submission", hearing))
+                self.assertEqual(result["verdict"], verdict)
+
     def test_ar_06_outside_scope_and_independent_checked_claim(self):
         gold = CASES["AR-06"]
         for scope in ("AWARD_REVIEW", "LABOR", "FOREIGN"):

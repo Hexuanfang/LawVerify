@@ -20,11 +20,11 @@ from .decomposition_review import validate_final_graph
 from .decomposition_review_rules import source_index, validate_anchor, validate_structure
 
 
-RULE_VERSION = "decomposition-association-v1"
+RULE_VERSION = "decomposition-association-v2"
 QUERY_LIMIT = 5
 SOURCE_DESCRIPTOR = ("evidence_id", "document_id", "document_version", "kind")
 JUDGMENT = re.compile(r"判决书|裁定书|调解书|裁决书")
-PROCEDURAL_MATERIAL = re.compile(r"送达回证|送达凭证|开庭传票|传票|应诉通知书|举证通知书|保全裁定|程序文书|机构仲裁规则")
+PROCEDURAL_MATERIAL = re.compile(r"送达回证|送达凭证|开庭传票|传票|应诉通知书|举证通知书|保全裁定|程序文书|机构仲裁规则|仲裁(?:受理|答辩|反请求)通知书|仲裁异议提交记录|仲裁庭审记录")
 EVIDENCE_REFERENCE = re.compile(r"证据\s*(?:第|编号|序号)?\s*([A-Za-z\d一二三四五六七八九十]+)")
 
 
@@ -148,6 +148,8 @@ def procedure_target(check, source, row, target_role=None):
     """目的限定在当前授权专项来源类型及真实对象线索。"""
     kind, text, statement = row["kind"], row["text"], check["statement"]
     evidence_refs = {compact(match[1]) for match in EVIDENCE_REFERENCE.finditer(statement)}
+    if check["element_type"] == "E-CLAIM" and source["purpose"] == "核对一审答辩对应文书":
+        return kind in source["expected_material_kinds"]
     if check["element_type"] == "E-CROSS":
         if evidence_refs:
             return kind in {"证据清单", "证据目录"} and bool(evidence_refs.intersection(compact(match[1]) for match in EVIDENCE_REFERENCE.finditer(text)))
@@ -159,6 +161,8 @@ def procedure_target(check, source, row, target_role=None):
         cases = values(check, "case_number")
         return bool(JUDGMENT.search(kind)) and (not cases or any(compact(case) in compact(text) for case in cases))
     if check["element_type"] == "E-PROC":
+        if source["purpose"] in {"核对仲裁程序期限", "核对仲裁异议时间"}:
+            return kind in source["expected_material_kinds"]
         expected = ((r"送达|期限|开庭", r"送达|通知书|传票|裁定书"), (r"管辖|保全|回避|执行", r"裁定书|判决书|申请书"),
                     (r"仲裁协议|仲裁规则", r"仲裁规则|裁决书|仲裁申请书"))
         return any(re.search(signal, statement) and re.search(target, kind) for signal, target in expected)
@@ -181,6 +185,9 @@ def authorized_procedure_candidates(check, requirement, authority, ordinary, own
         if procedure_target(check, requirement, row, target_role):
             candidate_location(row)
             rows.append({**row, "source_channel": "PROCEDURE_AUTHORITY"})
+    if requirement["purpose"] == "核对一审答辩对应文书":
+        # 证据清单和起诉状有不同用途，由用户逐份确认，禁止从普通证据索引补入。
+        return rows[:QUERY_LIMIT], False
     # 仅已有案卷确认的本案裁判原件可从当前索引回查为专项来源。
     kinds = {m["document_id"]: m["kind"] for m in authority["materials"]}
     for row in ordinary:
@@ -190,9 +197,15 @@ def authorized_procedure_candidates(check, requirement, authority, ordinary, own
             cases = values(check, "case_number")
             known_case = own_cases.get(doc_id) if own_cases else None
             confirmed_own_case = check["element_type"] == "E-ERR" and known_case and cases and any(case_identity(case) == case_identity(known_case) for case in cases)
-            if confirmed_own_case or procedure_target(check, requirement, record, target_role):
+            appeal_request = (check["element_type"] == "E-CLAIM" and known_case
+                              and requirement["purpose"] == "核对上诉请求对应的原审判项"
+                              and record["kind"] in {"民事判决书", "民事裁定书"})
+            if appeal_request or confirmed_own_case or procedure_target(check, requirement, record, target_role):
                 rows.append(record)
     rows.sort(key=lambda row: (-procedure_rank(check, row)[0], -procedure_rank(check, row)[1], row["evidence_id"]))
+    if requirement["purpose"] in {"核对仲裁程序期限", "核对仲裁异议时间"}:
+        # 不同用途的程序原件须分别确认，保留同类候选供选择。
+        return rows[:QUERY_LIMIT], False
     return rows[:QUERY_LIMIT], len({row["document_id"] for row in rows}) > 1
 
 

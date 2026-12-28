@@ -39,6 +39,18 @@ BUILTIN_SOURCES = {
 }
 
 
+# 法律公布文本与现行有效法律目录共同支持的版本期间。目录基准日是核实范围上界，不是失效日。
+PUBLICATION_WINDOWS = {
+    ("中华人民共和国民法典", "中华人民共和国主席令第45号"): {
+        "url": BUILTIN_SOURCES["中华人民共和国民法典"]["url"],
+        "locator": "第一千二百六十条",
+        "effective_from": "2021-01-01",
+        "verified_through": "2026-03-12",
+        "directory_url": "https://www.samr.gov.cn/fgs/sjdt/art/2026/art_90e35faa8fc8479eb86162a3bcfaca14.html",
+    },
+}
+
+
 def https_url(value):
     url = get_text(value, CODE, 1024)
     try:

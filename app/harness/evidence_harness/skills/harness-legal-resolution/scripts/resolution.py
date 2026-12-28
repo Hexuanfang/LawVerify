@@ -57,6 +57,10 @@ def require_source_permission(review, operation, args, issue_id=None):
 
     require(operation in {"case", "case_from_yuandian_hit", "case_from_pkulaw_candidate",
                           "case_from_pkulaw_revision"}, EGRESS_DENIED)
+    if (issue_id, operation, args) in review.issue_detail_requests:
+        plan = (review.profile_section("comparisons") or {}).get(issue_id) or {}
+        require(plan.get("review_details") is True, EGRESS_DENIED)
+        return
     annotations = review.profile_section("case_annotations") or {}
     entry = next((value for number, value in annotations.items() if identity_text(number) == args[0]), {})
     approved = entry.get("issues", {}).get(issue_id) or {}

@@ -8,7 +8,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from desktop_backend.association_errors import association_error_code, association_error_record
+from desktop_backend.association_errors import RETRY_ERRORS, association_error_code, association_error_record
 from desktop_backend.gateway import GatewayHTTPError
 
 from .indexing import build, get_json, json_bytes, put_json
@@ -56,6 +56,18 @@ def calculation_word_record(segments):
     if len(text) > 650:
         return None
     fields = [line.replace("：", ":", 1).partition(":")[0] for line in lines if ":" in line or "：" in line]
+    arbitration_fields = {
+        "仲裁受理通知书": ("仲裁案号", "仲裁机构", "送达对象", "送达日期"),
+        "仲裁答辩通知书": ("仲裁案号", "仲裁机构", "送达对象", "送达日期"),
+        "仲裁反请求通知书": ("仲裁案号", "仲裁机构", "送达对象", "送达日期"),
+        "仲裁异议提交记录": ("仲裁案号", "提交日期"),
+        "仲裁庭审记录": ("仲裁案号", "首次开庭日期"),
+    }
+    if lines[0] in arbitration_fields:
+        # 程序原件的案号与日期须在同一来源中核对，重复字段交由人工处理。
+        if not all(fields.count(field) == 1 for field in arbitration_fields[lines[0]]):
+            return None
+        return {"label": f'{segments[0]["label"]} 至 {segments[-1]["label"]}', "text": text}
     if lines[0] in {"民事判决书", "民事裁定书", "送达回证", "民事送达回证"}:
         required = ({"案号", "裁判类型", "可上诉"} if lines[0] in {"民事判决书", "民事裁定书"}
                     else {"案号", "受送达人", "送达文书", "送达方式", "签收状态", "送达日期"})
@@ -415,10 +427,10 @@ def run_command():
     except GatewayHTTPError as error:
         parser.exit(2, f"{error}\n{error.record()}\n")
     except (KeyError, ImportError, OSError, TypeError, ValueError, sqlite3.Error) as error:
-        unconfirmed = args.command == "finish" and getattr(error, "reason", None) == "MODEL_REQUEST_UNCONFIRMED"
+        retry_error = args.command == "finish" and getattr(error, "reason", None) in RETRY_ERRORS | {"MODEL_REQUEST_UNCONFIRMED"}
         missing_visual = (args.command == "index" and not args.allow_visual_ocr
                           and association_error_code(error) == "VISUAL_CACHE_MISS")
-        record = f"{association_error_record(error)}\n" if args.command == "associate" or unconfirmed or missing_visual else ""
+        record = f"{association_error_record(error)}\n" if args.command == "associate" or retry_error or missing_visual else ""
         parser.exit(2, f"桌面核验失败（{type(error).__name__}）。\n{record}")
     return 0
 

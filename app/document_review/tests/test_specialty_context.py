@@ -83,6 +83,9 @@ class DynamicSpecialtyTests(unittest.TestCase):
         checks = [{"candidate_id": "x", "statement": "货款余额：10元"}]
         self.assertEqual(specialty_candidates(checks, "first_instance", "sale")[0]["kind"], "sale_balance")
         self.assertFalse(specialty_candidates(checks, "first_instance", "generic"))
+        request = [{"candidate_id": "q", "statement": "请求被告返还货款", "claim": {"element_type": "E-CLAIM"}}]
+        self.assertEqual({row["kind"] for row in specialty_candidates(request, "first_instance", "generic")},
+                         {"rule_applicability", "structured_argument", "case_comparison"})
 
     def test_page_confirmation_generates_and_executes_cross_fragment_sale_calculation(self):
         root = Path(self.enterContext(TemporaryDirectory()))

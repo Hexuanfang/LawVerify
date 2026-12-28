@@ -69,6 +69,21 @@ def resign(plan):
 
 
 class D5ReviewTests(unittest.TestCase):
+    def test_appeal_award_error_is_a_reported_disposition_even_if_model_denies_payment(self):
+        text = "一审判决被告支付货款100元错误"
+        marker = FixedReview([(text, "E-ERR", "NEGATE", "ASSERTED", CROSS_SOURCES, {"stance": "DENY"})])
+        def review(line):
+            return self.reviewed(self.structure("上诉理由", line, "此致：甲市人民法院", "具状人：甲",
+                                                "2025年5月20日", title="民事上诉状", stage="second_instance",
+                                                online=True), marker)
+        plan = review(text)
+        row, = plan["checks"]
+        self.assertEqual((row["statement"], row["review_basis"], row["speaker"], row["modality"], row["polarity"]),
+                         (text, "INDEPENDENT_MECHANICAL", "一审", "REPORTED", "AFFIRM"))
+        self.assertFalse(plan["review"]["unresolved_ranges"])
+        for qualified in ("若" + text, text + "，尚待核实", text.replace("支付", "未支付")):
+            self.assertFalse(any(r.get("review_basis") == "INDEPENDENT_MECHANICAL" for r in review(qualified)["checks"]))
+
     def test_sale_fields_are_independent_complete_records(self):
         facts = ("买卖合同编号：S2", "买方：甲", "核算截止日：2025-03-01", "已到期货款：100.00", "货款余额：60元")
         plan = self.reviewed(self.structure("事实与理由", *facts, online=True))
@@ -160,6 +175,15 @@ class D5ReviewTests(unittest.TestCase):
         self.assertTrue(any(r.get("quote") == fragment and r["reason"] == "UNCONFIRMED_MODEL_CANDIDATE_RETAINED_AS_ORIGINAL"
                             for r in plan["review"]["unresolved_ranges"]))
         self.integrity(plan)
+
+    def test_confirmation_of_unpaid_price_preserves_the_confirmation_polarity(self):
+        for text, polarity in (("被告合成乙确认欠付货款100元", "AFFIRM"), ("被告合成乙未确认欠付货款100元", "NEGATE")):
+            with self.subTest(text=text):
+                structure = self.structure("事实与理由", text, online=True)
+                marker = FixedReview([(text, "E-FACT", polarity, "ASSERTED", FACT_SOURCES)])
+                plan = self.reviewed(structure, marker)
+                self.assertEqual([(r["statement"], r["polarity"]) for r in plan["checks"] if r["state"] == "VERIFIED"],
+                                 [(text, polarity)])
 
     def test_work_remuneration_delivery_subcontract_and_controller_facts(self):
         rows = [
@@ -357,6 +381,23 @@ class D5ReviewTests(unittest.TestCase):
 
     def reviewed(self, structure, marker=None):
         return review_decomposition(structure, extract_decomposition(structure, marker), marker)
+
+    def test_arbitration_procedure_section_and_old_closing_discovery(self):
+        text = "仲裁异议在首次开庭前提交"
+        marker = FixedReview([(text, "E-PROC", "AFFIRM", "ASSERTED", CROSS_SOURCES, {})])
+        def review(*lines):
+            structure = self.structure("申请人：甲", "被申请人：乙", "仲裁请求", "请求甲仲裁委员会裁令乙付款",
+                                       *lines, "此致：甲仲裁委员会", "具状人：甲", "2026年4月3日",
+                                       title="仲裁申请书", stage="final_award", online=True)
+            block = structure["blocks"][-1]
+            source = anchor(block, 0, len(block["text"]))
+            structure["input_identity"]["harness_discoveries"] = [source]
+            structure["run_key"] = fingerprint(structure["input_identity"])
+            return self.reviewed(resign(structure), marker)
+        plan = review("事实与理由", text)
+        self.assertFalse(any(r["block_id"] == plan["blocks"][-1]["block_id"] for r in plan["review"]["unresolved_ranges"]))
+        self.assertFalse(any(r["rule_id"] == "product-facts" for r in plan["missing_fields"]))
+        self.assertTrue(any(r["rule_id"] == "product-facts" for r in review(text)["missing_fields"]))
 
     def test_repeated_annotation_is_bound_to_its_claim_and_document_role_is_not_fabricated(self):
         first = "2025年5月10日甲公司向乙公司支付货款100元，流水号为SYN-A-001"

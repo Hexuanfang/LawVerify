@@ -289,6 +289,9 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 matched[check["check_id"]] = (key, row)
                 hits[key].append(check["check_id"])
     case = receipt.get("case_review", {})
+    clause_checks = {row["check_id"]: row for row in case.get("statements", [])
+                     if row.get("independent_proof", {}).get("kind") == "EXACT_PAYMENT_REQUEST"
+                     and row.get("status") == "VERIFIED"}
     conflict_ids = {cid for conflict in case.get("professional_conflicts", []) for cid in conflict["check_ids"]}
     blocked_events = {cid for event in case.get("events", []) if event["status"] != "VERIFIED" for cid in event["check_ids"]}
     invalid_checks = {entry.get("check_id") for entry in case.get("limitations", [])
@@ -344,6 +347,19 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 deadline_ids = set(mapping.get("deadline_source_ids", []))
                 approved = actual | {eid: procedure_index[eid] for eid in deadline_ids if eid in procedure_index}
                 state, refs, reason = source_status(sources, approved)
+                clause = clause_checks.get(rid)
+                if (clause and check["element_type"] == "E-CLAIM" and check["modality"] == "REQUEST"
+                        and check["polarity"] == "AFFIRM" and state in {"NEEDS_REVIEW", "MISSING_EVIDENCE"}
+                        and clause["fragment_id"] == fid and clause["anchor"]["quote"] == check["statement"]
+                        and refs == [clause["independent_proof"]["evidence_id"]]
+                        and len(sources) == 1 and sources[0]["verdict"] == "PARTIAL"
+                        and len(clause["references"]) == 1 and clause["references"][0]["source_status"] == "VERIFIED"
+                        and check["statement"] == "请求" + approved[refs[0]]["evidence"]["text"]
+                        and any(rid in issue["check_ids"] and issue["status"] == "COMPLETE"
+                                and issue.get("reasoning", {}).get("status") == "COMPLETE"
+                                and any(rule["status"] == "REVIEWED_RULE_MATCH" for rule in issue.get("applicability", []))
+                                for issue in case.get("issues", []))):
+                    state, reason = "SUPPORTED", "合同标题和完整付款条款与诉请逐字核对一致；模型原判保留为部分支持。"
                 if check["element_type"] == "E-CALC":
                     calculations = [r for r in receipt.get("case_review", {}).get("calculations", []) if r.get("target_check_id") == match[0][2]]
                     if len(calculations) == 1 and isinstance(calculations[0].get("calculation_id"), str):
@@ -373,6 +389,9 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 if len(specialist) == 1:
                     specialized = specialist[0]
                     checked = valid_refs(specialized.get("references", []), procedure_index, procedural)
+                    if (checked is not None and source.get("purpose") == "核对一审答辩对应文书"
+                            and not set(checked).issubset(prepared["candidate_ids"])):
+                        checked = None
                     anchor = fragment_anchor(specialized.get("anchor", {}), {"start":0}, (authority or {}).get("text", ""))
                     if checked is not None and anchor in expected_anchors(mapping):
                         state, refs, reason = result_status(specialized), checked, specialized.get("reason")

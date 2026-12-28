@@ -99,8 +99,8 @@ SPECIALTY_OPTIONS = [
     {"kind": "loan_balance", "label": "借款本金余额复算", "template": "loan", "pattern": r"^\s*借款本金余额\s*[:：]", "fields": ["number", "borrower", "cutoff"]},
     {"kind": "loan_interest", "label": "借款利息复算", "template": "loan", "pattern": r"^\s*利息合计\s*[:：]", "fields": ["number", "borrower", "cutoff"]},
     {"kind": "appeal_deadline", "label": "上诉期限复算", "stage": "second_instance", "pattern": r"^\s*上诉期限\s*[:：]", "fields": ["case_number", "appellant"]},
-    {"kind": "appeal_comparison", "label": "原审判项对照", "stage": "second_instance", "pattern": r"原审|一审判决|上诉请求"},
-    {"kind": "arbitration_claim", "label": "仲裁协议与请求对照", "stage": "final_award", "pattern": r"仲裁协议|仲裁请求|反请求"},
+    {"kind": "appeal_comparison", "label": "原审判项对照", "stage": "second_instance", "pattern": r"原审判项|原审判决|一审判决|上诉请求|改判|撤销原判|发回重审"},
+    {"kind": "arbitration_claim", "label": "仲裁协议与请求对照", "stage": "final_award", "pattern": r"仲裁协议|仲裁请求|反请求|^请求[^。；]*仲裁委员会"},
     {"kind": "arbitration_period", "label": "仲裁程序期限", "stage": "final_award", "pattern": r"仲裁.*期限|答辩期限|反请求期限"},
     {"kind": "arbitration_objection", "label": "仲裁异议时间对照", "stage": "final_award", "pattern": r"仲裁.*异议|首次开庭"},
     {"kind": "rule_applicability", "label": "法条适用", "pattern": r"第[一二三四五六七八九十百千万零0-9]+条|根据.*法"},
@@ -118,4 +118,7 @@ def specialty_candidates(checks, stage, template):
              "checkId": row["candidate_id"], "label": option["label"], "quote": row["statement"]}
             for option in SPECIALTY_OPTIONS
             if option.get("stage", stage) == stage and option.get("template", template) == template
-            for row in checks if re.search(option["pattern"], row["statement"])]
+            for row in checks if re.search(option["pattern"], row["statement"]) or
+            (stage == "first_instance" and option["kind"] in {"rule_applicability", "structured_argument", "case_comparison"}
+             and (row.get("claim") or {}).get("element_type") == "E-CLAIM") or
+            (option["kind"] == "appeal_comparison" and (row.get("claim") or {}).get("element_type") == "E-ERR")]

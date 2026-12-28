@@ -303,7 +303,8 @@ class SpecialtyCompiler:
             if params.get("assertedDeadline"):
                 entry["asserted_deadline"] = day(params["assertedDeadline"], "文书期限")
         else:
-            entry = {"kind": "objection", "submission": self.source(params.get("submission"), {"仲裁异议提交记录"}),
+            entry = {"kind": "objection", "case_number": text(obj(self.selected.get("caseDetails")).get("arbitrationNumber"), "仲裁案号"),
+                     "submission": self.source(params.get("submission"), {"仲裁异议提交记录"}),
                      "hearing": self.source(params.get("hearing"), {"仲裁庭审记录"})}
         require(len(agreements) <= 20 and len(rules) <= 20, "仲裁配置超过引擎范围")
         # 同一文书的协议和规则目录可累积，原文检查项仍独立绑定。
@@ -315,7 +316,7 @@ class SpecialtyCompiler:
         issue = check["issue_id"]
         rule = obj(item.get("rule"))
         require(rule.get("approved") is True and rule.get("sourceReviewed") is True, "请确认已评审的规则、来源和版本")
-        public_url(rule.get("sourceUrl"))
+        source_url = public_url(rule.get("sourceUrl"))
         refs = obj(item.get("factRefs"))
         start = self.fact(refs.get("start"), issue)
         end = self.fact(refs["end"], issue) if refs.get("end") else start
@@ -327,6 +328,11 @@ class SpecialtyCompiler:
                     "provision": text(value.get("provision"), "条款"), "version": text(value.get("version"), "法条版本"),
                     "mode": "quote", "text": text(value.get("text"), "法条原文", 4000)}
         window = {"from": first, "until": last, "citation": citation(rule.get("citation"))}
+        if rule.get("versionByDate") is True:
+            effective = day(window["citation"]["version"], "法条施行日期")
+            require(effective <= first, "法条施行日期晚于规则起日")
+            window["version_by_date"] = True
+            window["source_url"] = source_url
         transition = obj(rule.get("transition"))
         if transition.get("enabled") is True:
             window["transition_authority"] = {**citation(transition), "event_date": day(transition.get("eventDate"), "过渡规则适用日期")}
@@ -476,6 +482,8 @@ class SpecialtyCompiler:
         for number, annotation in annotations.items():
             self.profile.setdefault("case_annotations", {}).setdefault(number, {"issues": {}})["issues"][issue] = annotation
         if self.online and params.get("authorized") is True:
+            if params.get("reviewDetails") is True:
+                plan["review_details"] = True
             current = self.profile["legal_egress"].setdefault("issue_case_search", [])
             if issue not in current:
                 current.append(issue)

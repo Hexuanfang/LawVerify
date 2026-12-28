@@ -2,6 +2,7 @@ from importlib import import_module
 import re
 from evidence_harness.core.calculation_inputs import anchored_reference, field_anchor, field_value
 from evidence_harness.core.contracts import MAX_CLAIMS, MAX_EVIDENCE, HarnessError, get_text, require
+from evidence_harness.legal.legal_egress import identity_text
 from evidence_harness.runtime.skill_runtime import invoke_skill
 
 _scope = import_module("...harness-source-projection.scripts.source_scope", __package__)
@@ -55,6 +56,26 @@ def deadline_judgment_inputs(row, req, candidates):
                                            for label in ("案号", "裁判类型", "可上诉")]}
 
 
+def deadline_recipient(row, req, candidates, document, party, number):
+    """仅核对期限复算的签收对象，诉讼资格不在该输入的核验范围内。"""
+    if (not party or not number or row["quote"] != row["statement"]
+            or not re.fullmatch(r"上诉人\s*[:：]\s*" + re.escape(party), row["quote"])
+            or field_value(document, "上诉人") != party
+            or identity_text(field_value(document, "原审案号") or field_value(document, "一审案号")) != identity_text(number)
+            or not req.necessary or not req.evidence_id or len(candidates) != 1
+            or req.kinds not in (("送达回证",), ("民事送达回证",))):
+        return None
+    source = candidates.get(req.evidence_id)
+    if (not source or identity_text(field_value(source.text, "案号")) != identity_text(number)
+            or field_value(source.text, "受送达人") != party or field_value(source.text, "签收状态") != "已签收"
+            or field_value(source.text, "送达方式") != "直接送达"):
+        return None
+    reason = "上诉状所列上诉人与同案回证的受送达人一致，仅用于核对期限复算的签收对象。"
+    return {"coverage": "FULL", "verdict": "SUPPORTED", "assessment_complete": True, "reason": reason,
+            "missing": [], "references": [anchored_reference(source, field_anchor(source.text, label), "SUPPORT", reason)
+                                           for label in ("案号", "受送达人", "签收状态")]}
+
+
 class _ReviewedRun(_Run):
     def __init__(self, verifier, request, authority, *, parent=None):
         super().__init__(verifier, request)
@@ -72,6 +93,7 @@ class _ReviewedRun(_Run):
         self.requirements = {}
         self.anchors = {}
         self.calculation_targets = {}
+        self.deadline_parties = {}
 
     def model_call(self, stage, payload, *, phase=None):
         if self.parent is not None:
@@ -146,12 +168,14 @@ class _ReviewedRun(_Run):
             if not candidates:
                 row.update(coverage="NONE", assessment_complete=True, reason="当前范围内未取得对应材料。")
                 continue
-            if self.calculation_targets and len(self.value.checks) == len(self.claims) == 1:
+            if (self.calculation_targets or self.deadline_parties) and len(self.value.checks) == len(self.claims) == 1:
                 check = self.value.checks[0]
                 if len(check.anchors) == 1:
                     kind = self.calculation_targets.get(check.check_id)
                     result = (deadline_judgment_inputs(row, req, candidates) if kind == "appeal_deadline"
                               else loan_contract_inputs(kind, row, req, candidates))
+                    if check.check_id in self.deadline_parties:
+                        result = deadline_recipient(row, req, candidates, self.authority.text, *self.deadline_parties[check.check_id])
                     if result:
                         row.update(result)
                         continue

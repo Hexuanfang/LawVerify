@@ -29,7 +29,7 @@ def confirmed_skip(block):
         return True
     # 仅识别单独成段的文书落款。含法律事实、期限或附加说明的段落继续核验。
     if block["kind"] == "metadata":
-        if re.fullmatch(r"此致\s*[:：]\s*[\u4e00-\u9fff]{1,30}人民法院|具状人\s*[:：]\s*[\u4e00-\u9fff]{1,30}", text):
+        if re.fullmatch(r"此致\s*[:：]\s*[\u4e00-\u9fff]{1,30}(?:人民法院|仲裁委员会)|具状人\s*[:：]\s*[\u4e00-\u9fff]{1,30}", text):
             return True
         written = re.fullmatch(r"(\d{4})年(\d{1,2})月(\d{1,2})日", text)
         if written:
@@ -58,7 +58,9 @@ def critical(block):
 
 def include_required(report, selection):
     marked = {block["id"] for block in selection["blocks"]}
+    # 桌面宽筛会标记全部非标题段。已确认的落款只登记结构覆盖，避免产生虚假的事件。
     return [block for block in report["blocks"] if not block["limitations"] and
+            not (block["kind"] == "metadata" and confirmed_skip(block)) and
             (block["id"] in marked or critical(block))]
 
 

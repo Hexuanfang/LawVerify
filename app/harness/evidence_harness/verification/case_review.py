@@ -21,7 +21,27 @@ def collect_checks(context, receipt, mapping, spans, evidence):
     return invoke_skill("F9", "checks", context, receipt, mapping, spans, evidence)
 
 
-def aggregate_case(context, receipt, mapping, spans, evidence, structures, draft):
+def verify_payment_request(check, clauses):
+    """独立核对诉请原文与完整条款，保留模型原判。合同效力、履行及欠付须另行核对。"""
+    sources = check["sources"]
+    if len(sources) != 1 or len(check["anchors"]) != 1:
+        return check
+    source = sources[0]
+    refs = source["references"]
+    if (not source["necessary"] or not source["assessment_complete"] or source.get("error")
+            or source["verdict"] != "PARTIAL" or len(refs) != 1 or source["scope"].get("period")):
+        return check
+    ref = refs[0]
+    title = clauses.get(ref["evidence_id"])
+    if (not title or ref["relation"] != "SUPPORT" or ref["start"] != 0
+            or check["anchors"][0]["codepoints"]["quote"] != "请求" + ref["quote"]
+            or "支付货款" not in ref["quote"] or not ref["quote"].endswith("元")):
+        return check
+    proof = {"kind": "EXACT_PAYMENT_REQUEST", "title": title, "evidence_id": ref["evidence_id"]}
+    return {**check, "all_necessary_supported": True, "independent_proof": proof}
+
+
+def aggregate_case(context, receipt, mapping, spans, evidence, structures, draft, *, payment_clauses=None):
     snapshot = asdict(context.authority.snapshot)
     require(receipt["snapshot"] == snapshot and receipt["scope"]["case_id"] == snapshot["case_id"]
             and receipt["scope"]["snapshot_id"] == snapshot["snapshot_id"], "CASE_SCOPE_MISMATCH")
@@ -37,6 +57,9 @@ def aggregate_case(context, receipt, mapping, spans, evidence, structures, draft
         by_fragment[key] = row
     normalized_receipt = receipt | {"items": [by_fragment[key] for key in sorted(by_fragment) if key not in conflicting]}
     checks, limits = collect_checks(context, normalized_receipt, mapping, spans, evidence)
+    if payment_clauses:
+        for key, check in checks.items():
+            checks[key] = verify_payment_request(check, payment_clauses)
     limits.extend({"fragment_id": key, "reason": "CONFLICTING_FRAGMENT_RECEIPT"} for key in sorted(conflicting))
     facts = invoke_skill("S1", "facts", context, checks)
     statements, statement_limits = invoke_skill("S1", "statements", context, normalized_receipt, mapping,

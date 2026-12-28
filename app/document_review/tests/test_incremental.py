@@ -35,6 +35,25 @@ class FixedLatencyModel(Model):
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_payment_clause_proof_keeps_original_verdict_and_rejects_mismatches(self):
+        from evidence_harness.verification.case_review import verify_payment_request
+
+        quote = "被告甲支付货款100元"
+        ref = {"evidence_id": "term", "quote": quote, "start": 0, "relation": "SUPPORT"}
+        source = {"necessary": True, "assessment_complete": True, "verdict": "PARTIAL",
+                  "scope": {}, "references": [ref]}
+        check = {"anchors": [{"codepoints": {"quote": "请求" + quote}}], "sources": [source]}
+        clauses = {"term": "合同"}
+        self.assertTrue(verify_payment_request(check, clauses)["all_necessary_supported"])
+        self.assertEqual(source["verdict"], "PARTIAL")
+        self.assertEqual(verify_payment_request(check, {}), check)
+        for change in ({"verdict": "CONFLICT"}, {"assessment_complete": False},
+                       {"references": [ref, {**ref, "relation": "OPPOSE"}]}):
+            invalid = {**check, "sources": [{**source, **change}]}
+            self.assertEqual(verify_payment_request(invalid, clauses), invalid)
+        check["anchors"][0]["codepoints"]["quote"] = "请求被告甲支付货款101元"
+        self.assertEqual(verify_payment_request(check, clauses), check)
+
     def test_pending_payment_in_partial_checkpoint_is_not_reusable(self):
         from document_review.incremental import finish_dependencies
         from document_review.review import failed

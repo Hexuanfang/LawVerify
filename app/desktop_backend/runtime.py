@@ -122,11 +122,11 @@ def python_module(python, cwd, module, *args, timeout, cancelled, on_progress=No
                     errors.seek(0, os.SEEK_END)
                     errors.seek(max(0, errors.tell() - 8192))
                     stderr = errors.read()
-                    from .association_errors import UNCONFIRMED_REQUEST, VISUAL_CACHE_MISS, reported_association_error
+                    from .association_errors import RETRY_ERRORS, reported_association_error
 
-                    message = reported_association_error(stderr)
-                    if (args[0] == "finish" and message == UNCONFIRMED_REQUEST
-                            or args[0] == "index" and message == VISUAL_CACHE_MISS):
+                    allowed = RETRY_ERRORS | {"MODEL_REQUEST_UNCONFIRMED"} if args[0] == "finish" else {"VISUAL_CACHE_MISS"}
+                    message = reported_association_error(stderr, allowed)
+                    if message:
                         raise RequestError(message)
                     lines = stderr.splitlines()
                     for kind in ("ValueError", "ImportError", "ModuleNotFoundError", "OSError", "OperationalError",

@@ -18,6 +18,7 @@ class ReviewServices:
                                 if "citation_policy" in self.profile else None)
         self.legal_sources = legal_sources
         self.legal_query_scope = object()
+        self.issue_detail_requests = set()
         self.case_legal_results = case_legal_results
         self.case_context = None
         if "case_context" in self.profile:

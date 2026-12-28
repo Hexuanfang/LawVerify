@@ -50,6 +50,15 @@ class CoverageTests(unittest.TestCase):
         for text in ("2025年2月30日", "具状人：乙，仍欠货款60元", "此致：甲市人民法院，请求判令支付货款"):
             self.assertFalse(confirmed_skip({"text": text, "kind": "metadata", "limitations": []}))
 
+    def test_desktop_selection_keeps_facts_but_not_confirmed_closing(self):
+        from document_review.coverage import include_required
+        from document_review.desktop import LocalParagraphMarker
+        docx(self.document, "".join(paragraph(line) for line in (
+            "仲裁申请书", "事实与理由", "2026年4月1日收到通知", "此致：甲市仲裁委员会", "具状人：乙", "2026年4月3日")))
+        report = read_document(self.document)
+        selected = include_required(report, LocalParagraphMarker().mark(report))
+        self.assertEqual([row["text"] for row in selected], ["2026年4月1日收到通知"])
+
     def test_p0_b01_b02_b03_repeated_title_table_and_unreadable_parts(self):
         heading = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
                    '<w:r><w:t>诉请支付800元</w:t></w:r></w:p>')

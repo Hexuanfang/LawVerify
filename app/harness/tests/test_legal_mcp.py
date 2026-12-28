@@ -101,6 +101,18 @@ def pkulaw_history_fixture():
 
 
 class MCPTests(unittest.TestCase):
+    def test_desktop_case_timeout_respects_remaining_run_budget(self):
+        with patch.dict("os.environ", {"LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_MCP_PROVIDERS": "pkulaw"}):
+            source = LegalMCP()
+            with patch.object(source, "_attempt", return_value=("NOT_FOUND", [])) as attempt:
+                source.search_cases("合成检索词", timeout=90)
+                self.assertGreater(attempt.call_args.args[2] - monotonic(), 40)
+                source.case(PUBLIC_NUMBER, timeout=5)
+                self.assertLessEqual(attempt.call_args.args[2] - monotonic(), 5)
+                source.statute("合成规定", "第一条", timeout=90)
+                self.assertLessEqual(attempt.call_args.args[2] - monotonic(), 18)
+            self.assertEqual(LegalMCP({"timeout_seconds": 8}).case_timeout, 8)
+
     def test_version_list_is_shared_but_articles_and_dates_keep_separate_history(self):
         chain, history = pkulaw_history_fixture()
         thirteenth = {**history, "article_number": "13.0", "timeline": [
@@ -542,6 +554,21 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(verification["source"]["effective_until"], "2021-06-01")
         self.assertEqual(verification["citation"]["status"], "VERIFIED_QUOTE")
         self.assertEqual(script.calls[-1][1]["params"]["arguments"]["article_number"], "17.1")
+
+    def test_pkulaw_current_article_can_supply_missing_date_only_for_identical_text_and_version(self):
+        search = {"gid": "pku-new", "doc_no": "现行文号", "law_title": "测试条例", "article_number": "12.0",
+                  "article_content": RAW, "citation": "https://example.invalid/law"}
+        current = {**search, "implement_date": "2021年6月1日", "timeliness": "现行有效"}
+        for change in ({}, {"gid": "other"}, {"article_content": "另一个版本"}, {"doc_no": "旧文号"},
+                       {"implementation_date": "2021-06-02"}, {"timeliness": "已废止"}):
+            with self.subTest(change=change):
+                script = Script(("search_law_articles", {"result": [search]}),
+                                ("list_law_versions", HarnessError("MCP_RPC_ERROR")),
+                                ("get_law_article", {**current, **change}),
+                                ("yuandian_get_legal_article_detail", {"data": []}))
+                result = self.pkulaw_statute(script, event_date="2025-03-01")
+                self.assertEqual(result["temporal_status"], "HISTORICAL_WINDOW_UNKNOWN" if change else "WITHIN_DOCUMENTED_WINDOW")
+                self.assertEqual(result["source"]["effective_from"], None if change else "2021-06-01")
 
     def test_pkulaw_existing_current_quote_skips_history(self):
         row = {"gid": "pku-new", "doc_no": "现行文号", "law_title": "测试条例", "article_number": "12.0",

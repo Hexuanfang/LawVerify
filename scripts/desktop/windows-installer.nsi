@@ -107,6 +107,8 @@ Section "LawVerify"
     WriteRegDWORD HKCU "${KEY}" "EstimatedSize" ${SIZE_KB}
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR.previous\${MARKER}"
+    ; 旧版兼容清单仅适用于源码运行时，随包字节码不再包含该文件。
+    Delete "$INSTDIR.previous\local-evidence-cpu\review-upgrade.json"
     !insertmacro RemoveFiles "$INSTDIR.previous"
   ${EndIf}
   Goto done

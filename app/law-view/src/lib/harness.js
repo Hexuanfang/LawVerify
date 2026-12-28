@@ -8,7 +8,13 @@ const array=value=>Array.isArray(value)?value:[];
 const incompleteResult=result=>['INCOMPLETE','INVALID_INPUT'].includes(result?.conclusion?.status);
 const executionLabels={TIMEOUT:'模型调用超时',DOCUMENT_REVIEW_DEADLINE:'整篇核验时限耗尽',HARNESS_UNAVAILABLE:'智能深度核验请求失败',
   DOCUMENT_REVIEW_INTERRUPTED:'核验中断',INVALID_SPLIT:'事实拆解校验失败',MODEL_TRANSFER_NOT_ALLOWED:'未获在线模型授权',
-  MCP_EGRESS_NOT_AUTHORIZED:'未获法源查询授权',SOURCE_UNAVAILABLE:'法源暂不可用'};
+  MCP_EGRESS_NOT_AUTHORIZED:'未获法源查询授权',SOURCE_UNAVAILABLE:'法源暂不可用',
+  MODEL_REQUEST_UNCONFIRMED:'有请求待确认扣费，请在任务中心核对扣费',
+  MCP_GATEWAY_STATUS_UNKNOWN:'法源请求状态待确认，请在任务中心核对扣费',
+  AI_CONCURRENCY_LIMIT:'云端并发已满，请稍后继续核验',
+  CASE_BALANCE_INSUFFICIENT:'账户积分不足',CASE_BUDGET_EXCEEDED:'已达到案卷预算上限',
+  UNPROCESSED_FRAGMENT:'本段尚未执行核验',MODEL_OUTPUT_INCOMPLETE:'模型输出中断',
+  INVALID_MODEL_RESPONSE:'模型返回格式不符合要求',NETWORK_ERROR:'网络连接中断'};
 
 const businessLabels={...stateLabel,...executionLabels,
   ALL_SUPPORTED:'事实均获支持',
@@ -22,7 +28,7 @@ const businessLabels={...stateLabel,...executionLabels,
   INDEPENDENT_REVIEW_OR_DEPENDENCY_UNRESOLVED:'独立复核或必要依据仍待核实。',
   MODEL_UNRESOLVED:'模型未完成该段拆解。',
   UNCONFIRMED_MODEL_CANDIDATE_RETAINED_AS_ORIGINAL:'候选主张尚未确认，已保留原文。',
-  RATE_LIMITED:'法源服务暂时受限，请稍后重试。',VERSION_CONFLICT:'案卷版本已变化，请重新打开已保存的最新版本。',
+  RATE_LIMITED:'法源供应商限流或额度受限',VERSION_CONFLICT:'案卷版本已变化，请重新打开已保存的最新版本。',
   amount:'金额',date:'日期',subject:'主体',counterparty:'相对方',identifier:'交易或合同编号',currency:'币种',matter:'事实事项',case_number:'案号',rate:'利率',
   SUPPORTS:'支持关系',CONTRADICTS:'存在矛盾',CONFLICTS_WITH:'存在矛盾',DEPENDS_ON:'事实或法律前提',QUALIFIES:'条件关系',DUPLICATE:'重复主张',SAME_EVENT:'同一事件',
   RESPONDS_TO:'回应关系',REFERS_TO:'引用关系',CALC_INPUT:'计算依据',ALTERNATIVE_TO:'备位请求',REQUIRES:'必要前提',
@@ -49,13 +55,31 @@ export function reviewDisplayMessage(message){
     .replaceAll('Harness 核验未完成，请确认缺口。','智能深度核验未完成，请确认缺口。');
 }
 
+export function providerProblems(verification){
+  const names={yuandian:'元典',pkulaw:'北大法宝'};
+  const reasons={RATE_LIMITED:'限流或额度受限',SOURCE_UNAVAILABLE:'暂不可用',NOT_FOUND:'未找到对应法源',
+    TIMEOUT:'查询超时',ACCESS_DENIED:'访问受限',NOT_CONFIGURED:'未配置',
+    MODEL_REQUEST_UNCONFIRMED:'有请求待对账',MCP_GATEWAY_STATUS_UNKNOWN:'请求状态待确认',
+    AI_CONCURRENCY_LIMIT:'网关并发已满',CASE_BALANCE_INSUFFICIENT:'积分不足',CASE_BUDGET_EXCEEDED:'超过案卷预算'};
+  return array(verification?.providers).flatMap(({provider,status})=>
+    Object.hasOwn(names,provider)&&Object.hasOwn(reasons,status)?[names[provider]+reasons[status]]:[]);
+}
+
 function executionProblems(result){
   if(!incompleteResult(result))return [];
+  const legal=result.legal_references;
+  const rows=array(legal?.items).filter(row=>row.status==='INCOMPLETE'||row.verification?.source_status==='SOURCE_UNAVAILABLE');
+  const represented=new Set(rows.map(row=>row.citation_id).filter(Boolean));
   const codes=[result.error,...array(result.evidence?.issues).map(issue=>issue.code),
-    ...array(result.legal_references?.issues).map(issue=>issue.code),
-    ...array(result.legal_references?.items).filter(row=>row.status==='INCOMPLETE'||row.verification?.source_status==='SOURCE_UNAVAILABLE')
-      .map(row=>row.verification?.source_status||row.reason)].filter(Boolean);
-  return [...new Set(codes.map(code=>businessLabel(code,'核验服务未返回有效结果')))];
+    ...array(legal?.issues).filter(issue=>!represented.has(issue.citation_id)).map(issue=>issue.code),
+    ...rows.flatMap(row=>{
+      const verification=row.verification;
+      const issue=array(legal?.issues).find(entry=>row.citation_id&&entry.citation_id===row.citation_id);
+      const code=verification?.error||issue?.code||verification?.source_status||row.reason;
+      const problems=providerProblems(verification);
+      return problems.length&&['RATE_LIMITED','SOURCE_UNAVAILABLE','TIMEOUT'].includes(code)?problems:[code,...problems];
+    })].filter(Boolean);
+  return [...new Set(codes.map(code=>businessLabel(code,'本段核验未完成，请查看任务详情')))];
 }
 
 export function canResumeReview(record,document){
@@ -286,7 +310,9 @@ export function reviewReceiptMessage(receipt,{resuming=false}={}){
   const reasons=new Map();
   for(const row of missing)for(const reason of executionProblems(row.result))reasons.set(reason,(reasons.get(reason)||0)+1);
   const detail=[...reasons].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([reason,count])=>`${reason} ${count} 项`).join('、');
-  return `本轮 ${items.length} 项，${missing.length} 项未完成。${reuseMessage}${impactMessage}${detail?detail+'。':''}已保存回执，可继续核验。`;
+  const pending=['MODEL_REQUEST_UNCONFIRMED','MCP_GATEWAY_STATUS_UNKNOWN'].some(code=>reasons.has(executionLabels[code]));
+  const next=pending?'请先在任务中心核对扣费。':'可继续核验。';
+  return `本轮 ${items.length} 项，${missing.length} 项未完成。${reuseMessage}${impactMessage}${detail?detail+'。':''}已保存回执，${next}`;
 }
 
 function identifyMaterial(record,reference){

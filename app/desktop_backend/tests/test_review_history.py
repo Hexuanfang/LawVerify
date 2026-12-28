@@ -195,6 +195,30 @@ class HistoryTests(unittest.TestCase):
         request["guard"]["revision"] = 4
         self.assertTrue(Path(self.history.publish_word(request, downloads)).is_file())
 
+    def test_unsettled_request_stops_online_review_before_replacing_the_receipt(self):
+        from desktop_backend.task_audit import execute
+        from desktop_backend.task_cost import paid_request
+        from uuid import uuid4
+
+        request = {"caseId": "case-1", "review": {"allowOnline": True}}
+        job = {"run_id": "first", "identity": {"kind": "review"}, "cancelled": Event()}
+
+        def timeout(request, job):
+            with paid_request("evidence_summary", str(uuid4())):
+                raise TimeoutError()
+
+        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
+            with self.assertRaises(TimeoutError):
+                execute(self.workspace, request, job, "candidate", timeout)
+            job["run_id"] = "second"
+            with self.assertRaisesRegex(RequestError, "任务中心核对扣费"):
+                execute(self.workspace, request, job, "candidate", lambda *_: self.fail("review started"))
+            self.assertEqual(job["audit"].replay()["state"], "failed")
+            self.assertEqual(len(job["audit"].replay()["budget"]["unknownRequests"]), 1)
+            job["run_id"] = "local"
+            request["review"]["allowOnline"] = False
+            self.assertEqual(execute(self.workspace, request, job, "candidate", lambda *_: {}), {})
+
     def test_saved_case_budget_applies_to_online_jobs_and_rejects_unsafe_changes(self):
         from desktop_backend.task_audit import execute
         from desktop_backend.task_cost import BudgetError, paid_request

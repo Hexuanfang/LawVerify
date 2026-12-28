@@ -287,6 +287,13 @@ def _execute_locked(workspace, request, job, mode, action):
                     max_points=limit, account=account_identity() if limit is not None else None)
     job["audit"] = audit
     try:
+        review = request["review"]
+        if job["identity"]["kind"] == "review" and review.get("allowOnline") and not review.get("auditOnly"):
+            # 已有未决请求时，在整篇核验前提示对账，避免为每个段落重复生成阻断结果。
+            from .task_cost import totals
+            with audit.connect() as db:
+                if totals(db)["unknownRequests"]:
+                    raise RequestError("本案有请求尚未确认扣费，请先在任务中心核对扣费。")
         with bind(audit.flow()):
             result = action(request, job)
     except BaseException:

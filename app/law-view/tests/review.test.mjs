@@ -140,6 +140,20 @@ test('manual claim edits invalidate older receipt and audit even when the DOCX h
   assert.equal(claimReviewFragmentReady(audited,audited.items[0]),true);
 });
 
+test('未决扣费和两家供应商的不同状态在旧回执中分别显示',()=>{
+  const document={id:'draft',sha256:'hash'};
+  const result={conclusion:{status:'INCOMPLETE'},evidence:{issues:[{code:'MODEL_REQUEST_UNCONFIRMED'}]},
+    legal_references:{issues:[{code:'RATE_LIMITED',citation_id:'law'}],items:[{
+      citation_id:'law',status:'INCOMPLETE',verification:{source_status:'RATE_LIMITED',providers:[
+        {provider:'yuandian',status:'RATE_LIMITED'},{provider:'pkulaw',status:'SOURCE_UNAVAILABLE'}]}
+    }]}};
+  const receipt={document:{sha256:'hash'},summary:{complete:false},items:[{fragment_id:'f',text:'合成原文',result}]};
+  const record=importHarnessReceipt(receipt,{documents:[document],items:[],materials:[]},'draft');
+  assert.match(record.items[0].reason,/任务中心核对扣费.*元典限流或额度受限.*北大法宝暂不可用/);
+  assert.match(reviewReceiptMessage(receipt),/请先在任务中心核对扣费/);
+  assert.equal(record.items[0].harnessResult.conclusion.status,'INCOMPLETE');
+});
+
 test('partial receipt explains execution failures and keeps already confirmed resumed items',()=>{
   const document={id:'claim',sha256:'hash',phase:'awaiting'};
   const supported={fragment_id:'ok',run_id:'old-item',conclusion:{status:'ALL_CHECKED_SUPPORTED'},evidence:{claims:[]}};

@@ -2,6 +2,9 @@ import json
 import os
 import sys
 import unittest
+from contextlib import contextmanager
+from io import BytesIO
+from urllib.error import HTTPError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -10,11 +13,61 @@ from unittest.mock import patch
 from uuid import UUID
 
 from evidence_harness.adapters.http import post_json
+from evidence_harness.core.contracts import HarnessError
+from evidence_harness.runtime.plugins import meter_scope
 from evidence_harness.legal.legal_mcp import LegalMCP, PKULAW_STATUTE_HISTORY
 from evidence_harness.runtime.config import Endpoint
 
 
 class AppGatewayTests(unittest.TestCase):
+    def test_only_admission_limit_retries_same_request_for_model_and_mcp(self):
+        origin = "http://127.0.0.1:8788"
+        endpoint = Endpoint(origin + "/api/ai/chat/completions", "LAWVERIFY_CLOUD_TOKEN", 5)
+        attempts = []
+
+        @contextmanager
+        def meter(kind, request_id):
+            try:
+                yield
+            except HarnessError as error:
+                attempts.append((kind, request_id, getattr(error, "before_send", False)))
+                raise
+            attempts.append((kind, request_id, "completed"))
+
+        def rejected(code):
+            body = json.dumps({"error": {"code": code}}).encode()
+            return HTTPError(origin, 429, "busy", {}, BytesIO(body))
+
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2]), *sys.path]), \
+                patch.dict(os.environ, {"LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_URL": origin,
+                                     "LAWVERIFY_CLOUD_TOKEN": "account-token"}), meter_scope(meter), \
+                patch("evidence_harness.adapters.http.sleep") as wait:
+            for kind in ("evidence_summary", "case_reference"):
+                with self.subTest(kind=kind), patch("evidence_harness.adapters.http.build_opener") as opener, \
+                        patch("evidence_harness.adapters.mcp.build_opener", opener):
+                    attempts.clear()
+                    response = opener.return_value.open.return_value.__enter__.return_value
+                    response.headers.get.return_value = None
+                    response.headers.get_content_type.return_value = "application/json"
+                    response.read.return_value = b'{"jsonrpc":"2.0","id":1,"result":{}}'
+                    send = opener.return_value.open
+                    send.side_effect = [rejected("AI_CONCURRENCY_LIMIT"), send.return_value]
+                    conn = LegalMCP().connect(PKULAW_STATUTE_HISTORY, "account-token", monotonic() + 5)
+                    call = (lambda: post_json(endpoint, {}, 5)) if kind == "evidence_summary" else (
+                        lambda: conn.transport(conn.url, conn.headers, {"id": 1, "method": "tools/call"}, conn.deadline))
+                    call()
+                    self.assertEqual([row[2] for row in attempts], [True, "completed"])
+                    self.assertEqual(len({row[1] for row in attempts}), 1)
+                    self.assertEqual(len({c.args[0].get_header("X-ai-request-id") for c in send.call_args_list}), 1)
+                    self.assertEqual(attempts[0][0], kind)
+                    send.reset_mock()
+                    send.side_effect = rejected("OTHER_LIMIT")
+                    with self.assertRaises(HarnessError):
+                        call()
+                    self.assertEqual(send.call_count, 1)
+                    self.assertFalse(attempts[-1][2])
+            self.assertEqual(wait.call_count, 2)
+
     def test_schema_and_specialized_mcp_use_account_gateway(self):
         calls = []
 

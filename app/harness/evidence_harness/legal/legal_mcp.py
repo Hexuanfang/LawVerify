@@ -41,7 +41,11 @@ PKULAW_HISTORY_CACHE_CAPACITY = 64
 SEMANTIC_CASE_PROVIDER_MAX_SECONDS = 18
 PROVIDER_NAMES = {"yuandian": "元典", "pkulaw": "北大法宝"}
 FAILURES = {"MCP_ACCESS_DENIED": "ACCESS_DENIED", "MCP_TIMEOUT": "TIMEOUT", "MCP_RATE_LIMITED": "RATE_LIMITED",
-            QUOTA_EXHAUSTED: "RATE_LIMITED"}
+            QUOTA_EXHAUSTED: "RATE_LIMITED", "AI_CONCURRENCY_LIMIT": "AI_CONCURRENCY_LIMIT",
+            "MODEL_REQUEST_UNCONFIRMED": "MODEL_REQUEST_UNCONFIRMED",
+            "MCP_GATEWAY_STATUS_UNKNOWN": "MCP_GATEWAY_STATUS_UNKNOWN",
+            "CASE_BALANCE_INSUFFICIENT": "CASE_BALANCE_INSUFFICIENT",
+            "CASE_BUDGET_EXCEEDED": "CASE_BUDGET_EXCEEDED"}
 ART_NUM = "零〇一二三四五六七八九十百千万两0123456789"
 SUBPART_ADDRESS = re.compile(rf"第([{ART_NUM}０１２３４５６７８９]+)(款|项)")
 LAW_REVISION_SUFFIX = re.compile(r"\((?:19|20)\d{2}年?(?:修正|修订)\)$")
@@ -509,6 +513,7 @@ class LegalMCP:
         if os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1":
             from desktop_backend.gateway import gateway_origin
             from desktop_backend.files import RequestError
+            from evidence_harness.adapters.http import gateway_admission
             from evidence_harness.adapters.mcp import exchange
             self.keys = {provider:"LAWVERIFY_CLOUD_TOKEN" for provider in URLS}
 
@@ -528,16 +533,19 @@ class LegalMCP:
                     if branch:
                         payload = {**payload, "params":{**payload.get("params", {}),
                             "_meta":{**payload.get("params", {}).get("_meta", {}), "lawverify/source":branch}}}
-                    try:
-                        url = gateway_origin()+"/api/ai/mcp/"+provider
-                    except RequestError:
-                        raise HarnessError("MCP_NOT_CONFIGURED") from None
-                    try:
+                    def send(_remaining):
                         if payload.get("method") != "tools/call":
                             return exchange(url, headers, payload, limit)
                         from evidence_harness.runtime.plugins import metered
                         with metered("case_reference", headers["X-Ai-Request-Id"]):
                             return exchange(url, headers, payload, limit)
+
+                    try:
+                        url = gateway_origin()+"/api/ai/mcp/"+provider
+                    except RequestError:
+                        raise HarnessError("MCP_NOT_CONFIGURED") from None
+                    try:
+                        return gateway_admission(send, limit)
                     except ValueError as error:
                         failure = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
                         failure.before_send = getattr(error, "before_send", False)
@@ -1281,7 +1289,9 @@ def _fetch_case(conn, provider, source_id, row, part, identity):
 
 def unresolved(attempts):
     statuses = {item["status"] for item in attempts}
-    for candidate in ("ACCESS_DENIED", "TIMEOUT", "RATE_LIMITED", "SOURCE_UNAVAILABLE",
+    for candidate in ("MODEL_REQUEST_UNCONFIRMED", "MCP_GATEWAY_STATUS_UNKNOWN",
+                      "CASE_BALANCE_INSUFFICIENT", "CASE_BUDGET_EXCEEDED", "AI_CONCURRENCY_LIMIT",
+                      "ACCESS_DENIED", "TIMEOUT", "RATE_LIMITED", "SOURCE_UNAVAILABLE",
                       "IDENTITY_MISMATCH", "VERSION_NOT_AVAILABLE", "AUTHORITATIVE_DETAIL_REQUIRED",
                       "AUTHORITY_NO_RECORD", "NOT_FOUND", "NOT_CONFIGURED"):
         if candidate in statuses:

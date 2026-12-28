@@ -390,6 +390,28 @@ class ReviewHistory:
                     or cached.get("reason") != decision["reason"]):
                 raise RequestError("缺项复核记录已变化或尚未完成。")
 
+    @staticmethod
+    def checked_filing_materials(record, task):
+        selection = (record.get("reuse") or {}).get("claimSelection") or {}
+        filings = selection.get("filing_supplements", {}).get(task["id"], {})
+        if not filings or record["document_id"] != task["documentId"]:
+            return set()
+        receipt = record["receipt"]
+        claims = [row for row in (receipt.get("claim_review") or {}).get("checks", [])
+                  if row.get("anchors") == task.get("anchors") and row.get("status") == "SUPPORTED"]
+        if len(claims) != 1:
+            return set()
+        claim = claims[0]
+        sources = {eid for row in claim["source_results"] if row["source_kind"] == "PROCEDURE_SOURCE"
+                   and row["status"] == "SUPPORTED" for eid in row["reference_ids"]}
+        references = {(ref["document_id"], ref["evidence_id"]) for item in receipt["items"]
+                      if item["fragment_id"] == claim["fragment_id"]
+                      for check in item["result"].get("review", {}).get("first_instance", {}).get("checks", [])
+                      if check["check_id"] == claim["check_id"] and check["verdict"] == "SUPPORTED"
+                      for ref in check["references"]}
+        return {doc_id for doc_id, ids in filings.items() if ids and all(
+            eid in sources and (doc_id, eid) in references for eid in ids)}
+
     def require_supplements_complete(self, snapshot, document_ids, revision):
         from .claim_operations import supplement_checked
 
@@ -418,7 +440,7 @@ class ReviewHistory:
                 selection = (record.get("reuse") or {}).get("claimSelection")
                 if (record["document_id"] != key or record["revision"] > revision
                         or record["status"] != "COMPLETE" or not self.published(record, states)
-                        or not set(task["attachments"]).issubset(record["materials"])
+                        or not set(task["attachments"]).issubset(record["materials"].keys() | self.checked_filing_materials(record, task))
                         or (selection and selection.get("supplement_bindings", {}).get(task["id"]) != checked["binding"])):
                     raise RequestError("补证重核回执与文书或材料不符，请重新核验后导出。")
 

@@ -74,7 +74,7 @@ def search_issue_cases(context, issue_id, run, applicable, scheduled, *, locally
         return base | {"status": "REVIEW_REQUIRED", "search_status": "ISSUE_NOT_CONFIGURED"}
     plan = fields(raw, CODE, ("rule_id", "facts", "scope_label", "public_queries"),
                   ("court", "region", "level", "case_numbers", "search_status", "assertion",
-                   "legal_question", "comparative_references"))
+                   "legal_question", "comparative_references", "review_details"))
     rule_id = get_text(plan["rule_id"], CODE, 160)
     facts = {fact_id: verified_fact(context, run, fact_id) for fact_id in
              (get_text(value, CODE, 160) for value in get_array(plan["facts"], CODE, 30))}
@@ -187,17 +187,59 @@ def candidate_review(plan, number, court, version, kind, annotation, facts, sour
     return report | {"status": "COMPARED"}, compared
 
 
+def candidate_detail(number, court, task):
+    attempts, records = task.result()
+    report = {"case_number": number, "providers": attempts}
+    if len(records) != 1:
+        return report | {"status": "CASE_IDENTITY_UNCONFIRMED" if records else unresolved(attempts)}, None
+    record = records[0]
+    actual = record.get("court")
+    if (identity_text(record.get("case_number", "")) != number or not actual
+            or court and identity_text(actual) != identity_text(court)):
+        return report | {"status": "CASE_IDENTITY_UNCONFIRMED"}, None
+    source = approved_source(record)
+    if source is None or not record.get("reasoning"):
+        return report | {"status": "AUTHORITATIVE_DETAIL_REQUIRED"}, None
+    reason = fields(record["reasoning"], CODE, ("locator", "text"), ("required_terms", "reviewed_paraphrases"))
+    text = get_text(reason["text"], CODE, 120_000)
+    status = "DETAIL_REVIEW_REQUIRED" if case_effective_status(record) in EFFECTIVE else "EFFECTIVE_STATUS_UNCONFIRMED"
+    return report | {"status": status, "court": actual, "source": source, "excerpt": text[:120]}, None
+
+
 def finish_comparison(context, plan, issue_id, facts, scheduled, result, detail_hints):
     question = get_text(plan["legal_question"], CODE, 500)
     annotations = {identity_text(key): entry for key, entry in (context.profile_section("case_annotations") or {}).items()}
     candidates = dict.fromkeys(entry["case_number"] for row in result["directions"].values()
                                for entry in row["candidates"])
     used = dict.fromkeys(DIRECTIONS, 0)
+    first = {}
+    if plan.get("review_details") is True:
+        for direction, row in result["directions"].items():
+            if row["candidates"]:
+                lead = row["candidates"][0]
+                first.setdefault(lead["case_number"], (direction, lead.get("court") or None))
     pending = []
     for number in candidates:
         configured = get_object(annotations.get(number, {}), CODE)
         annotation = get_object(configured.get("issues", {}), CODE).get(issue_id)
         if annotation is None:
+            if number in first:
+                direction, court = first[number]
+                args = (number, court, None, "reasoning")
+                hits = detail_hints.get(("yuandian", number), ())
+                operation = "case"
+                if len(hits) == 1:
+                    operation = "case_from_yuandian_hit"
+                    args += (next(iter(hits)),)
+                context.issue_detail_requests.add((issue_id, operation, args))
+                used[direction] += 1
+                try:
+                    task = scheduled.query(operation, *args, issue_id=issue_id)
+                except HarnessError as error:
+                    pending.append(({"case_number": number, "status": error.code}, None))
+                else:
+                    pending.append(({"case_number": number}, partial(candidate_detail, number, court, task)))
+                continue
             pending.append(({"case_number": number, "status": "ISSUE_ANNOTATION_REQUIRED"}, None))
             continue
         annotation = get_object(annotation, CODE)

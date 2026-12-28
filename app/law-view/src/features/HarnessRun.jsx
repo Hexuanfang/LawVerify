@@ -61,7 +61,7 @@ export function HarnessRunContent({record,task,onCancel,onResume,onContinue,onGo
   const fragments=progress?.fragments||[],restored=!progress?.total&&!task.bindingPreparation?task.savedProgress:null;
   const completed=restored?.done||fragments.filter(row=>row.status).length,total=progress?.total||restored?.total||0;
   const running=['running','cancelling','saving'].includes(state);
-  const events=(progress?.activity||[]).filter(row=>row.kind!=='model_output');
+  const events=(progress?.activity||[]).filter(row=>row.kind!=='model_output'&&Object.hasOwn(labels,row.stage));
   const row=caseDocuments(record,true).find(row=>row.document.id===task.documentId);
   const saved=Boolean(record.harnessReceipts?.[task.documentId]&&row&&!row.stale);
   const findings=saved?reviewFindings(record,[row]):[];
@@ -107,7 +107,7 @@ export function HarnessRunContent({record,task,onCancel,onResume,onContinue,onGo
         <ReviewFindings title="当前有效回执中的风险" description="只显示当前工作稿已保存且可复核的结果。" findings={findings} limit={3} onGo={onGo} onDocument={onDocument}/>
       </div>
       <aside className="stack">
-        <section className="panel"><header className="panel-head"><h2>执行记录</h2></header><div className="pad event-log">{events.length?events.slice().reverse().map((event,index)=><div key={event.seq??index}><Icon name="pending" size={14}/> {labels[event.stage]||event.stage||'核验记录'}{event.state&&` · ${states[event.state]||event.state}`}{event.batch&&` · 第 ${event.batch} 批`}</div>):<p>当前任务正在准备。</p>}{progress?.eventsDropped&&<p className="warn">部分历史记录未接收。</p>}</div></section>
+        <section className="panel"><header className="panel-head"><h2>核验进度</h2></header><div className="pad event-log">{events.length?events.slice().reverse().map((event,index)=><div key={event.seq??index}><Icon name="pending" size={14}/> {labels[event.stage]}{Object.hasOwn(states,event.state)&&` · ${states[event.state]}`}{event.batch&&` · 第 ${event.batch} 批`}</div>):<p>{runStates[state]||'正在准备核验'}</p>}</div></section>
         <section className="panel"><header className="panel-head"><h2>结果与用量</h2></header><div className="pad"><div className="list-row"><span>核验结果</span><b>{completed} / {total||'—'} 段</b></div><div className="list-row"><span>法源待核</span><b>{findings.filter(row=>row.category==='legal').length} 项</b></div><div className="list-row"><span>实际扣费</span><b>以账户积分记录为准</b></div></div></section>
       </aside>
     </div>

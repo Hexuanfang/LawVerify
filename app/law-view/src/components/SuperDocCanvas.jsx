@@ -6,6 +6,7 @@ import { anchorBlockId, locateAnchors, tableRowFor, editorOptions } from '../lib
 import { documentTaskLabel, referenceGroups } from '../lib/review.js';
 import { Icon } from './ui.jsx';
 import { matchingItems } from '../lib/material-location.js';
+import { intersects, useBoxSelection } from './useBoxSelection.jsx';
 
 const CITATION_HEIGHT=24;
 const EMPTY_ITEMS=[];
@@ -113,6 +114,14 @@ function reserveRows(host,pages,rows,showReferences) {
 export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitation, focusText=EMPTY_ITEMS, focusTone='amber', locationRequest=0, materialSelection, page=1, zoom=null, showReferences=true, onPick, onTextPick, onLocated, onFocusLocated, onParsed, onReady, onPages }) {
   const host=useRef(null), surface=useRef(null), editor=useRef(null), callback=useRef({});
   callback.current={onTextPick,onLocated,onFocusLocated,onParsed,onReady,onPages,onPick};
+  const drag=useBoxSelection(onParsed&&onTextPick&&((box,start)=>{
+    const current=start.closest('.superdoc-page');
+    if(!current)return;
+    const blocks=[...current.querySelectorAll('[data-block-id].superdoc-fragment:not(.superdoc-table-fragment)')];
+    const hits=blocks.filter(node=>intersects(node,box)&&node.textContent.trim());
+    onTextPick(hits.map(node=>node.textContent.trim()).join('\n'),Number(current.dataset.pageIndex||0)+1,
+      {blockIds:hits.map(node=>node.dataset.blockId)});
+  }));
   const [ready,setReady]=useState(false),[error,setError]=useState(''),[layout,setLayout]=useState([]),[targets,setTargets]=useState([]),[hover,setHover]=useState(null);
   const [focusLookup,setFocusLookup]=useState({text:null,targets:EMPTY_ITEMS});
   const focusTargets=focusLookup.text===focusText?focusLookup.targets:EMPTY_ITEMS;
@@ -264,8 +273,9 @@ export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitati
       const lines=blocks.map(node=>node.textContent||'');
       const quote=materialSelection.text;
       let hits=materialSelection.blockId?blocks.filter(node=>node.dataset.blockId===materialSelection.blockId):matchingItems(lines,quote).map(index=>blocks[index]);
+      if(materialSelection.blockIds)hits=blocks.filter(node=>materialSelection.blockIds.includes(node.dataset.blockId));
       // 表格的标签和值分别在两格中，解析文本可能在其间添加冒号。
-      if(!hits.length&&quote?.includes('：'))hits=matchingItems(lines,quote.replace('：','')).map(index=>blocks[index]);
+      if(!hits.length&&quote?.includes('：'))hits=matchingItems(lines,quote.replaceAll('：','')).map(index=>blocks[index]);
       for(const node of hits)node.dataset.materialSourceHit='true';
       if(hits.length&&!scrolled){scrolled=true;if(materialSelection.origin!=='preview')hits[0].scrollIntoView({block:'nearest'});}
       callback.current.onLocated?.(hits.length>0);
@@ -291,7 +301,8 @@ export function SuperDocCanvas({ file, items=EMPTY_ITEMS, activeId, activeCitati
     if(paragraph)callback.current.onTextPick?.(paragraph,Number(fragment.closest('.superdoc-page')?.dataset.pageIndex||0)+1,{blockId:fragment.dataset.blockId});
   }
 
-  return <div className="word-surface" ref={surface}>
+  return <div className="word-surface" ref={surface} {...drag.events}>
+    {drag.overlay}
     {!ready&&!error&&<div className="word-loading" role="status">正在加载文书原件…</div>}
     {error&&<p className="error" role="alert">{error}</p>}
     <div className="word-host" ref={host} onClick={pick} data-ready={ready}/>

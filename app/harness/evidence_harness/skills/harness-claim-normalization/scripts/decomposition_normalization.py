@@ -547,10 +547,21 @@ def source_plan(plan, row):
     elif kind in {"E-EVID", "E-PURP"}:
         add("CASE_EVIDENCE", "核对证据身份或独立证明对象", ["证据原件", "对应证明材料"])
     elif kind == "E-PROC":
-        add("PROCEDURE_SOURCE", "核对程序事项及期间", ["送达回证", "程序文书", "裁判文书"])
+        if plan["input_identity"]["stage"] == "final_award" and re.search(r"仲裁.*异议|首次开庭", text):
+            add("PROCEDURE_SOURCE", "核对仲裁异议时间", ["仲裁异议提交记录", "仲裁庭审记录"])
+        elif plan["input_identity"]["stage"] == "final_award" and re.search(r"仲裁.*期限|答辩期限|反请求期限", text):
+            add("PROCEDURE_SOURCE", "核对仲裁程序期限", ["仲裁受理通知书", "仲裁答辩通知书", "仲裁反请求通知书", "机构仲裁规则"])
+        else:
+            add("PROCEDURE_SOURCE", "核对程序事项及期间", ["送达回证", "程序文书", "裁判文书"])
     elif kind == "E-SUBJ":
         add("CASE_EVIDENCE", "核对主体身份与资格", ["主体身份材料"], required=False)
     elif kind == "E-CLAIM":
+        if (plan["input_identity"]["stage"] == "first_instance" and row["speaker"] in {"答辩人", "被告"}
+                and re.match(r"^(?:答辩请求|请求)\s*[:：]?\s*(?:依法)?(?:驳回|不予支持)", text)):
+            add("PROCEDURE_SOURCE", "核对一审答辩对应文书", ["民事起诉状", "证据清单"])
+        if (plan["input_identity"]["stage"] == "second_instance" and row["speaker"] == "上诉人"
+                and re.search(r"改判|撤销(?:原判|原审|一审)|发回重审", text)):
+            add("PROCEDURE_SOURCE", "核对上诉请求对应的原审判项", ["民事判决书", "民事裁定书"])
         add("CASE_EVIDENCE", "核对请求对应的事实基础", ["请求所依赖的原始凭证"], required=False)
 
 

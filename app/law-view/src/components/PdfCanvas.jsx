@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { PDF, SuperDoc } from 'superdoc';
 import { editorOptions } from '../lib/word.js';
 import { localPdfLib } from '../lib/pdf.js';
-import { matchingItems, pageRegions, regionAtPoint, regionBoxes, previewRegion } from '../lib/material-location.js';
+import { matchingItems, pageRegions, regionAtPoint, previewBoxes, regionsInBox, regionSelection } from '../lib/material-location.js';
+import { intersects, useBoxSelection } from './useBoxSelection.jsx';
 
 function spanKey(span){
   return span?.style.left&&span.style.top?`${span.style.left}:${span.style.top}:${span.textContent}`:span;
@@ -19,6 +20,17 @@ export function PdfCanvas({file,material,page=1,selection,onPageCount,onTextPick
   const host=useRef(null),surface=useRef(null),firstFrame=useRef(null),scrolled=useRef(null),callbacks=useRef({});callbacks.current={onPageCount,onTextPick,onLocated,onParsed};
   const [ready,setReady]=useState(false),[error,setError]=useState(''),[measured,setMeasured]=useState(null);
   const frames=measured?.selection===selection?measured.frames:[];
+  const drag=useBoxSelection(onParsed&&onTextPick&&((box,start)=>{
+    const target=start.closest('[data-page-number]');
+    const canvas=target?.querySelector('canvas');
+    if(!canvas)return;
+    const sourcePage=Number(target.dataset.pageNumber||page);
+    const hit=regionSelection(regionsInBox(pageRegions(material,sourcePage),canvas.getBoundingClientRect(),box));
+    if(hit){onTextPick(hit.text,sourcePage,hit);return;}
+    const spans=textSpans(target);
+    const lineIndices=spans.flatMap((span,index)=>intersects(span,box)?[index]:[]);
+    onTextPick(lineIndices.map(index=>spans[index].textContent).join('\n'),sourcePage,{lineIndices});
+  }));
   useEffect(()=>{
     let active=true,instance;
     setReady(false);setError('');
@@ -55,18 +67,17 @@ export function PdfCanvas({file,material,page=1,selection,onPageCount,onTextPick
     setMeasured(null);
     if(!ready||!selection)return;
     const root=host.current;
-    const region=previewRegion(material,page,selection);
     let task;
     function measure(){
       const target=root.querySelector(`[data-page-number="${page}"]`);
       const canvas=target?.querySelector('canvas');
       if(!canvas)return;
       const origin=surface.current.getBoundingClientRect(),area=canvas.getBoundingClientRect();
-      const boxes=regionBoxes(region);
+      const boxes=previewBoxes(material,page,selection);
       let next=boxes.map(([left,top,right,bottom])=>({left:area.left-origin.left+left*area.width,top:area.top-origin.top+top*area.height,width:(right-left)*area.width,height:(bottom-top)*area.height}));
       if(!next.length){
         const spans=textSpans(target),lines=spans.map(span=>span.textContent);
-        const indices=Number.isInteger(selection.lineIndex)?[selection.lineIndex]:matchingItems(lines,selection.text);
+        const indices=selection.lineIndices||(Number.isInteger(selection.lineIndex)?[selection.lineIndex]:matchingItems(lines,selection.text));
         next=indices.flatMap(index=>{
           const rect=spans[index]?.getBoundingClientRect();
           return rect?.width&&rect.height?[{left:rect.left-origin.left,top:rect.top-origin.top,width:rect.width,height:rect.height}]:[];
@@ -102,5 +113,5 @@ export function PdfCanvas({file,material,page=1,selection,onPageCount,onTextPick
     const lineIndex=spans.findIndex(node=>spanKey(node)===spanKey(span));
     if(lineIndex>=0)callbacks.current.onTextPick?.(span.textContent.trim(),sourcePage,{lineIndex});
   }
-  return <div className="pdf-native-surface" ref={surface}>{!ready&&!error&&<p className="empty" role="status">正在加载 PDF 原件…</p>}{error&&<p className="error">{error}</p>}<div ref={host} className="pdf-native-host" onClick={pick}/><div className="material-source-overlay" aria-hidden="true">{frames.map((frame,index)=><div key={index} ref={index===0?firstFrame:null} className="material-source-frame" style={frame}/>)}</div></div>;
+  return <div className="pdf-native-surface" ref={surface} {...drag.events}>{!ready&&!error&&<p className="empty" role="status">正在加载 PDF 原件…</p>}{error&&<p className="error">{error}</p>}<div ref={host} className="pdf-native-host" onClick={pick}/><div className="material-source-overlay" aria-hidden="true">{frames.map((frame,index)=><div key={index} ref={index===0?firstFrame:null} className="material-source-frame" style={frame}/>)}</div>{drag.overlay}</div>;
 }

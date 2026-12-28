@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Icon, Modal } from '../components/ui.jsx';
-import { dateLabel, levels, materialText, originalMaterialText, refKinds, referenceMark, referenceRisk, verdicts } from '../lib/review.js';
+import { levels, materialText, originalMaterialText, refKinds, referenceMark, referenceRisk, verdicts } from '../lib/review.js';
+import { displayDate, displayMessageDates } from '../lib/date-input.js';
+import {LegalSourceLink} from '../components/LegalSourceLink.jsx';
 
 const points=[
   ['交付与验收',['delivery','shipping']],
@@ -77,10 +79,12 @@ function OriginalExcerpt({record,ref,material,onSource,onLinkSource,locked}){
   const context=sourceContext(text,ref.quote,additional);
   const hasContext=Boolean(context.before.length||context.after.length||context.full.length||context.paragraph);
   const location=[ref.page?`第 ${ref.page} 页`:'页码未提供',ref.position].filter(Boolean).join(' · ');
+  const url=ref.source?.verification?.source?.url||ref.source?.url;
 
   return <div className="original-excerpt" data-reference-original>
     <div className="original-excerpt-header"><span>{location||'回执出处'}</span>{material&&<button className="link" onClick={()=>onSource(ref)} title={material.title}>定位原件 <Icon name="right" size={13}/></button>}</div>
     <div className="original-excerpt-body">
+      {url&&<p><LegalSourceLink url={url}/></p>}
       {expanded&&context.before.map((line,index)=><p className="source-context-line" key={'before'+index}>{line}</p>)}
       {tableRows.length>0?<table className="excerpt-table"><tbody>{tableRows.map(row=>{const [label,...value]=row.split(/[：:]/);return <tr key={row}><th>{label}</th><td><mark>{value.join('：')}</mark></td></tr>;})}</tbody></table>:ref.quote?<p className="original-quotation"><Highlight text={ref.quote}/></p>:<p className="muted">回执未提供原文摘录{material?'，可打开对应原文件核实。':'，请补充或关联出处。'}</p>}
       {signature&&<div className="excerpt-signature"><small>落款</small><span><Highlight text={signature}/></span></div>}
@@ -100,7 +104,7 @@ function CaseFacts({record,refs}){
   const rows=[
     ['起算条件','验收合格且收到等额发票',ref=>ref.material==='precedent'?'仅验收合格':'验收合格且收到发票'],
     ['付款期限','条件满足后 30 日内',ref=>ref.material==='precedent'?'验收后 30 日内':'两项条件满足后 30 日内'],
-    ['收票凭证',receipt?.receiptDate?'已确认 '+dateLabel(receipt.receiptDate):receipt?.supplement?'已补录，待复核':'尚缺',ref=>ref.material==='precedent'?'无此条件':'签收回执'],
+    ['收票凭证',receipt?.receiptDate?'已确认 '+displayDate(receipt.receiptDate):receipt?.supplement?'已补录，待复核':'尚缺',ref=>ref.material==='precedent'?'无此条件':'签收回执'],
     ['交易','设备买卖',()=> '设备买卖'],
   ];
   return <section className="case-facts"><h3>{comparable.length>1?'类案对照 · 关键差异':'类案事实对照'}</h3><div className="table-scroll"><table className="facts-table"><thead><tr><th>核验项</th><th>本案</th>{comparable.map(ref=><th key={ref.id}>{comparable.length>1?ref.material==='precedent'?'东汀机电案':'泊川机电案':'引用案例'}</th>)}</tr></thead><tbody>{rows.map(([name,current,compare],index)=><tr key={name} className={index===0?'key-difference':''}><th>{name}</th><td>{current}</td>{comparable.map(ref=><td key={ref.id}>{compare(ref)}</td>)}</tr>)}</tbody></table></div></section>;
@@ -110,8 +114,8 @@ function ReferenceExplanation({record,item,ref,onSource}){
   if(ref.kind==='law'){
     const due=isDemo(record)&&item.id==='due',receipt=record.items.find(row=>row.id==='due');
     const conditionRows=due?(ref.id==='duty'?
-      [['合同条件','验收且收到等额发票','payment'],['验收日期','2025 年 3 月 18 日','delivery'],['收票日期',receipt?.receiptDate?dateLabel(receipt.receiptDate):'补充材料待核','invoice']]:
-      [['计算基数','合同总价与欠款需区分','payment'],['计算起点',receipt?.dateChecks?dateLabel(receipt.dateChecks.loss):'先核实实际收票日','invoice']]):[];
+      [['合同条件','验收且收到等额发票','payment'],['验收日期','2025/03/18','delivery'],['收票日期',receipt?.receiptDate?displayDate(receipt.receiptDate):'补充材料待核','invoice']]:
+      [['计算基数','合同总价与欠款需区分','payment'],['计算起点',receipt?.dateChecks?displayDate(receipt.dateChecks.loss):'先核实实际收票日','invoice']]):[];
     return <div className="reference-explanation"><dl><dt>适用条件</dt><dd>{isDemo(record)&&ref.id==='rule'?'条文要求明确计算基数、计算期间及依据，具体起算日由本案付款条件确定。':ref.reason||'请核对法条适用的事实和版本。'}</dd></dl>{conditionRows.length>0&&<section className="law-conditions"><h3>适用条件对照</h3>{conditionRows.map(([label,value,refId])=>{const target=item.refs.find(row=>row.id===refId);return <div key={label}><span>{label}</span><strong>{value}</strong>{target?.material&&<button className="link" onClick={()=>onSource(target)}>查阅依据 <Icon name="right" size={12}/></button>}</div>;})}</section>}</div>;
   }
   if(ref.kind==='case'){
@@ -119,7 +123,7 @@ function ReferenceExplanation({record,item,ref,onSource}){
     return <div className="reference-explanation"><dl>{sample&&<><dt>相似之处</dt><dd>均涉及设备验收及合同付款条件，应结合各案事实确定起算日。</dd></>}
       <dt>关键差异</dt><dd>{sample&&ref.material==='precedent'?'引用案例仅以验收为付款条件，本案另有收票要求，起算日需单独核实。':ref.reason||'回执尚未提供进一步的类案差异说明，请核对裁判原文。'}</dd></dl></div>;
   }
-  return ref.reason?<div className="reference-explanation evidence-explanation"><dl><dt>核验提示</dt><dd>{ref.reason}</dd></dl></div>:null;
+  return ref.reason?<div className="reference-explanation evidence-explanation"><dl><dt>核验提示</dt><dd>{displayMessageDates(ref.reason)}</dd></dl></div>:null;
 }
 
 function ReferencePair({record,item,ref,point,locked,onSource,onMark,onLinkSource,compact=false}){
@@ -141,7 +145,7 @@ function Compare({record,refs,initial,onClose}){
   const [picks,setPicks]=useState([first,refs.find(ref=>ref.id!==first)?.id]);
   return <Modal title="并排对照原文" open onClose={onClose} className="compare-modal"><div className="compare-columns">{picks.map((id,index)=>{
     const ref=refs.find(row=>row.id===id),material=record.materials.find(row=>row.id===ref?.material);
-    return <section key={index}><select aria-label={`第 ${index+1} 份材料`} value={id} onChange={event=>setPicks(value=>value.map((selected,i)=>i===index?event.target.value:selected))}>{refs.map(row=><option key={row.id} value={row.id} disabled={row.id===picks[1-index]}>{sourceName(record,row)} · {row.position}</option>)}</select>{ref&&<><p className="muted">{ref.page?'第 '+ref.page+' 页':'页码未提供'} · {ref.position}</p><blockquote className="original-quotation"><Highlight text={ref.quote||'暂无摘录'}/></blockquote><p>{ref.reason}</p>{material&&<pre className="reference-context">{sourcePage(material,ref)}</pre>}</>}</section>;
+    return <section key={index}><select aria-label={`第 ${index+1} 份材料`} value={id} onChange={event=>setPicks(value=>value.map((selected,i)=>i===index?event.target.value:selected))}>{refs.map(row=><option key={row.id} value={row.id} disabled={row.id===picks[1-index]}>{sourceName(record,row)} · {row.position}</option>)}</select>{ref&&<><p className="muted">{ref.page?'第 '+ref.page+' 页':'页码未提供'} · {ref.position}</p><blockquote className="original-quotation"><Highlight text={ref.quote||'暂无摘录'}/></blockquote><p>{displayMessageDates(ref.reason)}</p>{material&&<pre className="reference-context">{sourcePage(material,ref)}</pre>}</>}</section>;
   })}</div></Modal>;
 }
 

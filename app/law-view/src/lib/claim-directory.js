@@ -82,7 +82,9 @@ export function claimDirectory(record,documentId,mode='doc',filter='all',query='
       .map(row=>[JSON.stringify([row.itemId,row.claimId||null]),row]));
     for(const row of caseRows){
       const found=findings.get(JSON.stringify([row.item.id,row.claim?.check_id||null]));
-      row.systemCategory=row.fragmentOnly?'review':found?.category||(row.state==='error'?'conflict':row.state==='warn'?'review':'supported');
+      row.systemCategory=row.fragmentOnly
+        ? (row.done ? (row.item.status==='retained'?'retained':'confirmed') : 'review')
+        : found?.category||(row.state==='error'?'conflict':row.state==='warn'?'review':'supported');
       row.category=row.done?'confirmed':row.systemCategory;
     }
   }

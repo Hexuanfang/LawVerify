@@ -33,7 +33,7 @@ METADATA = re.compile(
     r"\s*[\d一二三四五六七八九十]{1,3}日\s*$"
 )
 REQUEST = re.compile(r"^\s*(?:[一二三四五六七八九十\d]+[、．.]\s*)?判令")
-TITLE = re.compile(r"^\s*(?:民事起诉状|起诉状|民事答辩状|答辩状|民事上诉状|上诉状|催款函|还款通知函)\s*$")
+TITLE = re.compile(r"^\s*(?:民事起诉状|起诉状|民事答辩状|答辩状|民事上诉状|上诉状|催款函|还款通知函|仲裁申请书|仲裁答辩书|仲裁反请求申请书)\s*$")
 IGNORED = {"pPr", "rPr", "bookmarkStart", "bookmarkEnd", "proofErr", "lastRenderedPageBreak",
            "commentRangeStart", "commentRangeEnd", "commentReference", "permStart", "permEnd"}
 REVISIONS = {"ins", "del", "moveFrom", "moveTo", "pPrChange", "rPrChange", "trPrChange",

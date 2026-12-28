@@ -43,6 +43,41 @@ from .incremental import (audit_targets, closed_result, fragment_dependencies, p
                           finish_dependencies, restrict_claim_reuse)
 
 
+class RetryValidationError(ValueError):
+    """仅向桌面返回可公开的重试校验类别。"""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+def restore_reviewed_citations(results, profile, previous):
+    """同一文书复用校验通过后，按已批准窗口和原事实日恢复精确引文的核验摘要。"""
+    rules = profile.get("applicability", {})
+    for issue in previous["receipt"].get("case_review", {}).get("issues", []):
+        for application in issue.get("applicability", []):
+            if application.get("status") != "REVIEWED_RULE_MATCH":
+                continue
+            rule = rules.get(application["rule_id"], {})
+            if rule.get("approved") is not True or rule.get("version") != application["rule_version"]:
+                continue
+            date = application["period"]["first"]
+            windows = [window for window in rule["windows"] if window["from"] <= date < window["until"]]
+            if len(windows) != 1:
+                continue
+            window = windows[0]
+            request = {**window["citation"], "event_date": date}
+            if window.get("version_by_date") is True:
+                request.pop("version")
+            reference = application["citation"]
+            if (request.get("mode") != "quote" or reference.get("citation", {}).get("status") != "VERIFIED_QUOTE"
+                    or any(reference.get(field) != request[field] for field in ("law_id", "name", "provision"))
+                    or reference.get("source", {}).get("locator") != request["provision"]
+                    or ("version" in request and reference["source"]["version"] != request["version"])):
+                continue
+            results.remember(request, reference)
+
+
 def was_full_review(previous):
     reasons = previous["receipt"].get("reuse", {}).get("reasons", {})
     return bool(reasons) and all(reason == "FORCE_FULL" for reason in reasons.values())
@@ -115,9 +150,12 @@ class DispatchGuard:
                 entry["fingerprint"] = saved["fragments"][key]["fingerprint"]
         original = {**dependencies, "runtime_sha256": saved["runtime_sha256"],
                     "snapshot": saved["snapshot"], "scope": saved["scope"]}
+        if "profile_sha256" in saved:
+            original["profile_sha256"] = saved["profile_sha256"]
         if fragments:
             original["fragments"] = fragments
-        if data.get("scope") != fingerprint([old, original]):
+        if (data.get("scope") != fingerprint([old, original])
+                and not self.matches_previous_dispatch(data, prior, old, original)):
             return False
         if not any(b["fragment_ids"] == data.get("fragments") for b in prior["receipt"]["batches"]):
             return False
@@ -133,6 +171,29 @@ class DispatchGuard:
         owner = account_identity()
         return bool(rows) and all(account == owner and state in {"completed", "refunded", "not_sent"}
                                   for account, state in rows)
+
+    def matches_previous_dispatch(self, data, prior, identity, original):
+        """旧版连续重试用来源轮次的配置和运行摘要登记发送身份。"""
+        from desktop_backend.files import is_id
+        from evidence_harness.verification.case_review import fingerprint
+
+        source_id = prior["receipt"].get("reuse", {}).get("source_run_id")
+        if not is_id(source_id) or source_id == prior["run_id"]:
+            return False
+        try:
+            source = get_json(self.path / f"{source_id}.json")
+            previous = source["dependencies"]
+            if (source["run_id"] != source_id or source["status"] != "PARTIAL"
+                    or source["receipt_sha256"] != fingerprint(source["receipt"])
+                    or source["receipt"]["document"] != prior["receipt"]["document"]
+                    or previous["materials"] != original["materials"]
+                    or previous["projection_sha256"] != original["projection_sha256"]):
+                return False
+            legacy = {**original, "profile_sha256": previous["profile_sha256"],
+                      "runtime_sha256": previous["runtime_sha256"]}
+            return data.get("scope") == fingerprint([identity, legacy])
+        except (KeyError, OSError, TypeError, ValueError):
+            return False
 
     def begin(self, number, ids, batch_id=None):
         if self.deferred is not None:
@@ -349,7 +410,7 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
             expected = "COMPLETE" if audit_only else "PARTIAL"
             if (not previous or previous.get("run_id") != retry["runId"] or previous["status"] != expected
                     or force_full or claim_selection is not None or not bind_desktop_policy):
-                raise ValueError("定向重试所需的原核验回执不可用。")
+                raise RetryValidationError("RETRY_RECEIPT_MISSING", "定向重试所需的原核验回执不可用。")
             old = previous["dependencies"]
             compatible = dependencies
             if old["profile_sha256"] != dependencies["profile_sha256"] and not authority.procedure_sources:
@@ -367,6 +428,10 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 runtime = runtime_fingerprint(settings, legal, prior_patch=True)
                 if runtime != old["runtime_sha256"]:
                     runtime = runtime_fingerprint(settings, legal, previous_patch=True)
+                if runtime != old["runtime_sha256"]:
+                    runtime = runtime_fingerprint(settings, legal, latest_patch=True)
+                if runtime != old["runtime_sha256"]:
+                    raise RetryValidationError("RETRY_RUNTIME_CHANGED", "当前版本与原核验运行环境不匹配。")
                 compatible = {**compatible, "runtime_sha256": runtime}
             reused, reuse_report = plan_resume(work, authority, settings, compatible, connections, previous,
                                                incomplete_only=True, profile=profile, anchors=anchors)
@@ -374,10 +439,10 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                        if row["result"]["conclusion"]["status"] in {"INCOMPLETE", "INVALID_INPUT"}]
             if audit_only:
                 if targets or reuse_report["rerun_fragment_ids"] or len(reused) != len(connections["blocks"]):
-                    raise ValueError("原回执不能完整复用，已停止本地重审。")
+                    raise RetryValidationError("RETRY_DEPENDENCIES_CHANGED", "原回执不能完整复用，已停止本地重审。")
                 reuse_report["audit_only"] = True
             elif not targets or reuse_report["rerun_fragment_ids"] != targets:
-                raise ValueError("已完成片段无法安全复用，已停止定向重试。")
+                raise RetryValidationError("RETRY_DEPENDENCIES_CHANGED", "已完成片段无法安全复用，已停止定向重试。")
         elif not force_full and previous and previous.get("status") == "PARTIAL":
             reused, reuse_report = plan_resume(work, authority, settings, dependencies, connections, previous)
             supplement = bool(claim_selection and claim_selection.get("supplement_task_ids") and payment_proofs
@@ -448,7 +513,8 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
         # 仅桌面网关的闭合付款批次可延后标记，模型与法源发送均经过计费入口。
         defer_send = (flow.audit is not None and os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1"
                       and settings.model.key_env == "LAWVERIFY_CLOUD_TOKEN" and defer_payment_audit(reused or {}))
-        guard = DispatchGuard(checkpoint_path, checkpoint_identity, compatible if retry else dependencies, reused,
+        # 发送标记与本轮落盘回执使用同一份依赖。兼容摘要仅用于复用校验。
+        guard = DispatchGuard(checkpoint_path, checkpoint_identity, dependencies, reused,
                               defer_until_send=defer_send, audit=flow.audit, prior=previous if retry else None)
 
     initial = {block["id"]: block["citations"]["evidence"] for block in connections["blocks"]} if checkpoint_path else None
@@ -503,6 +569,8 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
             pool = services.enter_context(ThreadPoolExecutor(max_workers=1))
             search_ready = pool.submit(start_search)
         legal_results = CaseLegalResults()
+        if retry and retry.get("auditOnly"):
+            restore_reviewed_citations(legal_results, profile or {}, previous)
         from evidence_harness.runtime.skill_runtime import observe_skills
 
         def aggregate(receipt, draft, sources=None):

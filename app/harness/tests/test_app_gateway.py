@@ -28,7 +28,9 @@ class AppGatewayTests(unittest.TestCase):
             with patch.object(legal, "_attempt", return_value=("NOT_FOUND", [])) as attempt:
                 legal.statute("测试法", "第一条")
                 legal.search_cases("争点")
-                legal._case("测试案号", None, None, "reasoning", timeout=5, order=("pkulaw", "yuandian"))
+                with patch("evidence_harness.legal.legal_mcp.monotonic", return_value=100):
+                    legal._case("测试案号", None, None, "reasoning", timeout=5, order=("pkulaw", "yuandian"))
+                self.assertEqual(attempt.call_args[0][2], 105)
                 self.assertEqual([call.args[0] for call in attempt.call_args_list], ["pkulaw"] * 3)
             with self.assertRaisesRegex(HarnessError, "NOT_CONFIGURED"):
                 legal.connect("https://open.chineselaw.com/mcp", "test-token", monotonic() + 5)

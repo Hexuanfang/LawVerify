@@ -1,3 +1,4 @@
+import {displayDateTime} from '../lib/date-input.js';
 import { materialProgress } from '../lib/material-scope.js';
 import { taskOverview } from '../lib/audit-tasks.js';
 import { useState } from 'react';
@@ -38,7 +39,7 @@ function CaseBudget({record,revision,busy}) {
       <div className="body">
         <p>{record.title}</p>
         <p>累计上限 {status.maxPoints} 积分 · 已用 {status.committedPoints} · 预留 {status.reservedPoints}</p>
-        {status.extensions.map(row=><p key={row.id}>已追加 {row.newCap-row.previousCap} 积分，累计上限 {row.newCap} · {row.reason} · {new Date(row.timeMs).toLocaleString('zh-CN')}</p>)}
+        {status.extensions.map(row=><p key={row.id}>已追加 {row.newCap-row.previousCap} 积分，累计上限 {row.newCap} · {row.reason} · {displayDateTime(row.timeMs)}</p>)}
         <label className="field">追加后累计上限<input inputMode="numeric" maxLength={10} value={limit} disabled={saving} onChange={event=>setLimit(event.target.value)}/></label>
         <label className="field">追加原因<input maxLength={300} value={reason} disabled={saving} onChange={event=>setReason(event.target.value)}/></label>
         {valid&&<p>本次追加 {Number(limit)-status.maxPoints} 积分。确认后记入审计，核验需另行启动。</p>}
@@ -109,7 +110,7 @@ export function CaseOverview({record,native,busy,notice,preparation,run,restored
           </div></div>;
         })}</div>
       </section>}
-      {(rows.length>0||record.materials.length>0)&&<><div className="gap"/><div className="cols equal workbench-cards"><section className="panel"><header className="panel-head between"><div><h2>证据材料</h2><p>{record.materials.filter(row=>row.evidenceScope!=='exclude').length} 份已纳入 · {record.materials.filter(row=>row.requiresManualInput||row.unparsedRegions?.length).length} 份待补录</p></div><Button className="link" icon="right" disabled={busy} onClick={onMaterials}>整理材料</Button></header><div className="pad">{record.materials.length>0&&<progress className="prototype-native-progress" aria-label="材料解析进度" value={parsedMaterials} max={record.materials.length}/>}<p className="muted">{record.materials.length?parsedMaterials+' / '+record.materials.length+' 份可查看解析原文。'+(missingTexts?missingTexts+' 份有历史解析记录，原文待恢复。':''):'暂无证据材料，请从批量入卷添加。'}</p></div></section>
+      {(rows.length>0||record.materials.length>0)&&<><div className="gap"/><div className="cols equal workbench-cards"><section className="panel"><header className="panel-head between"><div><h2>证据材料</h2><p>{record.materials.length} 份已入卷 · {record.materials.filter(row=>row.requiresManualInput||row.unparsedRegions?.length).length} 份待补录</p></div><Button className="link" icon="right" disabled={busy} onClick={onMaterials}>整理材料</Button></header><div className="pad">{record.materials.length>0&&<progress className="prototype-native-progress" aria-label="材料解析进度" value={parsedMaterials} max={record.materials.length}/>}<p className="muted">{record.materials.length?parsedMaterials+' / '+record.materials.length+' 份可查看解析原文。'+(missingTexts?missingTexts+' 份有历史解析记录，原文待恢复。':''):'暂无证据材料，请从批量入卷添加。'}</p></div></section>
       <section className="panel"><header className="panel-head between"><div><h2>补证与待重核</h2><p>{conflicts.length>0&&<>{conflicts.length} 项反证 · </>}{requestCount} 项补证待办 · {pendingChanges.length} 份待确认重核</p></div>{(audit.length>0||requests.length>0||pendingChanges.length>0)&&<Button className="link" icon="right" disabled={busy} onClick={onRequests}>查看待办</Button>}</header><div className="pad">{pendingChanges.slice(0,2).map(doc=><div className="list-row" key={doc.id}><span>{doc.name||doc.title} · 待确认重核</span><span className="status amber">待确认</span></div>)}{requests.slice(0,Math.max(0,2-pendingChanges.length)).map(request=><div className="list-row" key={request.id}><span>{request.title}</span><span className="status amber">{request.status}</span></div>)}{!pendingChanges.length&&!requests.length&&<p className="muted">当前没有待补证或待重核事项。</p>}</div></section></div></>}
     </main>
     <BatchIntakeDialog open={intake} record={record} onSubmit={add} onClose={()=>setIntake(false)}/>

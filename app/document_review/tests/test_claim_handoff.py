@@ -325,6 +325,79 @@ class D7Tests(unittest.TestCase):
             self.assertEqual(search.call_count, expected_search_starts)
         return get_json(output), model
 
+    def test_first_instance_defense_requires_matching_complaint_after_supplement(self):
+        statement = "请求驳回原告甲的货款诉讼请求"
+        specs = [d6.spec(statement, "E-CLAIM", "AFFIRM", "REQUEST", ["DOCUMENT"])]
+        for party, expected in ((None, "NEEDS_REVIEW"), ("丙", "NEEDS_REVIEW"), ("甲", "SUPPORTED")):
+            with self.subTest(party=party):
+                case = d6.D6AssociationTests()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                filings = [("list", "证据清单", "证据1：买卖合同\n证明目的：货款结算")]
+                if party:
+                    filings.append(("claim", "民事起诉状", f"原告：{party}\n被告：乙\n诉讼请求：判令被告乙支付货款100元。"))
+                sources = [{"evidence_id": "procedure-" + key, "document_id": key, "document_version": "1",
+                            "path": "procedure/" + key, "kind": kind, "text": kind + "\n" + body,
+                            "locator": {"location": {"position": "专项文书片段1", "pages": []}}}
+                           for key, kind, body in filings]
+                case.case("民事答辩状", ["原告：甲", "被告：乙", "答辩请求", statement], [], specs, procedures=sources)
+                _, index, scope, _, _, authority, _ = case.info
+                work = index.parent
+                corpus = work / "materials"
+                corpus.mkdir()
+                put_json(work / "build.json", {"scope": scope, "corpus": str(corpus)})
+                put_json(work / "authority.json", authority)
+                upstream = context_input({"type": "买卖合同纠纷", "side": "被告", "materials": []},
+                                         {"documentType": "答辩状"}, {"documents": []}, "source-key", "first_instance")
+                upstream.update(procedureSources=sources, confirmed={"materials": {}})
+                associate(work, work / "draft.docx", Marker(specs), {"track": "litigation", "stage": "first_instance"},
+                          upstream=upstream, approved=work / "authority.json", models={},
+                          decomposition_context={"confirmed_type": "答辩状", "model_transfer_allowed": True})
+                folder = work / "associated"
+                draft = get_json(folder / "review-plan.json")
+                catalog = get_json(folder / "case.catalog.json")
+                self.assertFalse(catalog["initial_evidence"])
+                candidate, = [row for row in draft["candidates"] if row["statement"] == statement and "claim" in row]
+                choice = {"approved": True, "issue": "一审答辩", "matter": "货款", "anchors": candidate["anchors"],
+                          "claimBinding": candidate["claim"]["binding"], "procedureSourceIds": [s["evidence_id"] for s in sources]}
+                upstream["case"].update(plaintiff="甲", defendant="乙")
+                upstream["confirmed"]["checks"] = {candidate["candidate_id"]: choice}
+                profile = profile_for(upstream, authority["snapshot"], get_json(folder / "upstream-candidates.json"),
+                                      draft, catalog, online=True)
+                result, _ = self.run_case(work, profile, "out.json", bind_desktop_policy=True)
+                claim, = [row for row in result["claim_review"]["checks"] if row["statement"] == statement]
+                self.assertEqual(claim["status"], expected)
+                source, = [row for row in claim["source_results"] if row["source_kind"] == "PROCEDURE_SOURCE"]
+                self.assertEqual(source["status"], expected)
+                self.assertEqual("procedure-claim" in source["reference_ids"], party == "甲")
+                if party != "甲":
+                    continue
+                from desktop_backend.claim_operations import supplement_selection_scope
+                from desktop_backend.review_history import ReviewHistory
+
+                plan = get_json(folder / PLAN_FILE)
+                document = {"id": "draft", "reviewContext": upstream["confirmed"]}
+                task = {"id": "task", "documentId": "draft", "attachments": ["claim"], "anchors": claim["anchors"]}
+                snapshot = {"materials": [{"id": "claim", "status": "ready", "regions": [{"text": sources[1]["text"]}]}]}
+                prior = {"scope": scope, "document": {"sha256": plan["input_identity"]["document_version"]}}
+                def select():
+                    return supplement_selection_scope(plan, document, prior, snapshot, [task], ["task"],
+                                                      [claim["fragment_id"]], {"documents": []})
+
+                selection = select()
+                self.assertEqual(selection["filing_supplements"], {"task": {"claim": ["procedure-claim"]}})
+                record = {"document_id": "draft", "receipt": result, "reuse": {"claimSelection": selection}}
+                self.assertEqual(ReviewHistory.checked_filing_materials(record, task), {"claim"})
+                source["reference_ids"].remove("procedure-claim")
+                self.assertFalse(ReviewHistory.checked_filing_materials(record, task))
+                choice["procedureSourceIds"] = ["procedure-list"]
+                with self.assertRaisesRegex(ValueError, "补充凭证"):
+                    select()
+                choice["procedureSourceIds"].append("procedure-claim")
+                snapshot["materials"][0]["evidenceScope"] = "exclude"
+                with self.assertRaisesRegex(ValueError, "补充凭证"):
+                    select()
+
     def test_appeal_deadline_from_original_to_independent_review(self):
         from document_review.upstream import check_candidates
 

@@ -14,9 +14,9 @@ from .decomposition_review_rules import (SEMANTIC_FIELDS, canonical_row, check_s
                                          source_index, validate_structure)
 
 
-REVIEW_RULE_VERSION = "decomposition-review-v1.24"
-REVIEW_PROMPT_VERSION = "qwen-independent-review-v22"
-REPAIR_PROMPT_VERSION = "qwen-local-repair-v24"
+REVIEW_RULE_VERSION = "decomposition-review-v1.26"
+REVIEW_PROMPT_VERSION = "qwen-independent-review-v23"
+REPAIR_PROMPT_VERSION = "qwen-local-repair-v25"
 REVIEW_INSTRUCTIONS = ("你是独立的第二轮文书拆解复核人员。仅依据给定原文及区域规则重新列出完整的核验事项；"
                        "不要推测首轮结果，也不要评价证据能否证明事实。必须检查拆分、归并、角色、转述、否定、条件及引用。"
                        "每个语义事项均须分别给出可回切的 polarity、modality 两条属性，存在明确回应时给出 stance，仅有明确的转述来源时给出 speaker。"
@@ -584,6 +584,12 @@ def review_product_fields(plan, indexed, regions, field_observations):
             record = {"rule_id": rule, "rule_version": CLAIM_RULE_VERSION, "review_rule_version": REVIEW_RULE_VERSION, "field": field, "applicability": "CANDIDATE",
                       "scope": rid, "expected_location": position, "checked_ranges": checked}
             checks = [row for row in plan["checks"] if row["region_id"] == rid and row["element_type"] in elements]
+            if code == "facts" and region.get("subtype") in {"arbitration_claim", "arbitration_counterclaim"}:
+                # 仅识别事实与理由区内的程序陈述，其他位置的期限不代替该字段。
+                fact_blocks = {b["block_id"] for b in blocks if b["origin"] == "WORKING_DOCUMENT"
+                               and b["kind"] == "fact" and b["section"] in {"事实与理由", "事实及理由", "事实和理由"}}
+                checks.extend(row for row in plan["checks"] if row["region_id"] == rid and row["element_type"] == "E-PROC"
+                              and all(a["origin"] == "WORKING_DOCUMENT" and a["block_id"] in fact_blocks for a in row["anchors"]))
             had_signal = any(re.search(signal, b["text"]) for b in blocks if b["quality"] == "READABLE" and b["in_scope"])
             if checks or had_signal:
                 if elements and not any(row["state"] == "VERIFIED" for row in checks):

@@ -15,6 +15,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bridge::account::account_request,
             bridge::account::open_account_website,
+            bridge::account::open_legal_source,
             bridge::release::current_app_version,
             bridge::release::check_system_update,
             bridge::models::prepare_model_assets,
@@ -30,6 +31,7 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         bridge::account::account_request,
         bridge::account::open_account_website,
+        bridge::account::open_legal_source,
         bridge::release::current_app_version,
         bridge::release::check_system_update,
         bridge::models::prepare_model_assets,

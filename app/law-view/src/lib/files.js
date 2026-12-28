@@ -77,7 +77,7 @@ export async function loadFile(entry, working = false) {
     if (!file) throw new Error('本地原文件不可用，请重新导入。');
     return file;
   }
-  if (entry.asset) {
+  if (import.meta.env.DEV && entry.asset) {
     const response = await fetch(import.meta.env.BASE_URL + 'fixtures/' + encodeURIComponent(entry.asset));
     if (!response.ok) throw new Error('示例原文件加载失败。');
     return new File([await response.blob()], entry.name, { type: entry.kind === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : entry.kind === 'pdf' ? 'application/pdf' : response.headers.get('content-type') || '' });

@@ -27,6 +27,19 @@ test('a literal avatar string or missing source coordinates cannot be presented 
   assert.equal(rows[0].items[1].avatar,false);
 });
 
+test('chat styling follows message labels, source geometry and explicit text without inventing avatars',()=>{
+  const regions=[item('0','09:10'),item('1','甲某','左',1,false,[.2,.16,.3,.19]),
+    item('2','[头像]','左',1,true),item('3','请付款100元','左',1),
+    item('4','已支付100元','右',2),item('5','引用：请付款100元','右',2),item('6','转账100元','右',2)];
+  const rows=chatPreviewRows(regions);
+  assert.deepEqual(rows.map(row=>row.items.map(entry=>entry.style)),[
+    ['time'],['caption',undefined,'text'],['text','quote','transfer'],
+  ]);
+  assert.equal(rows[2].items.some(entry=>entry.avatar),false);
+  assert.deepEqual(chatPreviewRows(regions.slice(4))[0].items.map(entry=>entry.region),regions.slice(4));
+  assert.equal(chatPreviewRows([item('7','转账100元')]),null);
+});
+
 test('crop is bounded to the source pixel dimensions and preserves partial boundary pixels',()=>{
   assert.deepEqual(cropPixels([.11,.22,.31,.42],101,203),{x:11,y:44,width:21,height:42});
   assert.deepEqual(cropPixels([.8,.8,1,1],101,203),{x:80,y:162,width:21,height:41});

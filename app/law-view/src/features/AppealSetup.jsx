@@ -1,6 +1,8 @@
 import {useState} from 'react';
 import {Button} from '../components/ui.jsx';
-import {appealKinds,appealValues,comparisonParameters,judgmentKinds} from '../lib/appeal.js';
+import {DateInput} from '../components/DateInput.jsx';
+import {HolidayDates} from './HolidayDates.jsx';
+import {appealKinds,appealValues,comparisonParameters,dispositionSuggestion,judgmentKinds} from '../lib/appeal.js';
 
 const deadlineInputs=[
   ['ruleId','适用规则标识'],['sourceUrl','规则出处','url'],['effectiveFrom','规则生效日','date'],['effectiveUntil','规则截止日','date'],
@@ -11,10 +13,12 @@ const deadlineInputs=[
 export function DeadlineInputs({form,disabled,onChange}){
   return <fieldset disabled={disabled}>
     <div className="field-grid">{deadlineInputs.map(([key,label,type])=><label key={key} className="field">{label}
-      <input type={type||'text'} min={type==='number'?1:undefined} max={type==='number'?365:undefined}
-        value={form[key]||''} onChange={event=>onChange({[key]:event.target.value})}/>
+      {type==='date'?<DateInput value={form[key]} onChange={value=>onChange({[key]:value})}/>:
+        <input type={type||'text'} min={type==='number'?1:undefined} max={type==='number'?365:undefined}
+          value={form[key]||''} onChange={event=>onChange({[key]:event.target.value})}/>}
     </label>)}</div>
-    <label className="field">休假日期<textarea placeholder="逐行填写 YYYY-MM-DD" value={form.closedDates||''} onChange={event=>onChange({closedDates:event.target.value})}/></label>
+    <HolidayDates value={form.closedDates||''} from={form.calendarFrom} until={form.calendarUntil}
+      disabled={disabled} onChange={closedDates=>onChange({closedDates})}/>
     {[['ordinaryDomestic','确认属于境内普通民事上诉'],['sourceReviewed','已核对规则、期限及适用时点'],['calendarReviewed','已核对期满日、顺延期间及休假日历']].map(([key,label])=>
       <label key={key} className="checkline"><input type="checkbox" checked={!!form[key]} onChange={event=>onChange({[key]:event.target.checked})}/>{label}</label>)}
   </fieldset>;
@@ -47,11 +51,12 @@ export function AppealSetup({target,rows,materials,originalNumber,draft,locked,p
   const prior=saved?.parameters||Object.values(draft.specialties||{}).find(item=>item.approved&&item.kind==='appeal_comparison')?.parameters;
   const sources=Array.from(new Map(rows.flatMap(row=>row.sources||[]).map(source=>[source.id,{...source,kind:materials[source.materialId]?.kind}])).values());
   const originals=sources.filter(source=>judgmentKinds.includes(source.kind)&&target.row.sources?.some(item=>item.id===source.id));
+  const suggestion=originals.length===1?dispositionSuggestion(target.row,originals[0],originalNumber):{};
   const [editing,setEditing]=useState(!saved?.approved);
   const [error,setError]=useState('');
   const [form,setForm]=useState(()=>({
-    originalId:prior?.original.evidenceId||'',items:prior?.items||[emptyItem()],complete:!!prior?.complete,
-    checkKind:saved?.parameters?.checkKind||'statement',targets:saved?.parameters?.targets||[],values:saved?.parameters?.values||{},
+    originalId:prior?.original.evidenceId||suggestion.originalId||'',items:prior?.items||suggestion.items||[emptyItem()],complete:!!prior?.complete,
+    checkKind:saved?.parameters?.checkKind||suggestion.checkKind||'statement',targets:saved?.parameters?.targets||[],values:saved?.parameters?.values||suggestion.values||{},
     sources:(saved?.parameters?.sources||[]).map(item=>({id:item.evidenceId,quote:item.quote,kind:sources.find(source=>source.id===item.evidenceId)?.kind})),
     correction:prior?.correction?{...prior.correction,id:prior.correction.source.evidenceId}:{enabled:false,id:'',items:[]}
   }));

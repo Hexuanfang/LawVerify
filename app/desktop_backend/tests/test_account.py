@@ -10,10 +10,49 @@ from unittest.mock import Mock, patch
 
 from desktop_backend import account
 from desktop_backend.account import run_account
-from desktop_backend.files import RequestError
+from desktop_backend.files import RequestError, encode
 
 
 class AccountConnectionTest(unittest.TestCase):
+    def test_saved_login_requires_confirmation_and_never_returns_resume_token(self):
+        vault = {}
+
+        def credential(origin, data=None):
+            if data is not None:
+                vault[origin] = data
+            return vault.get(origin)
+
+        with patch.object(account, "credential", credential), patch.object(account, "build_opener") as opener:
+            response = opener.return_value.open.return_value
+            response.code = 200
+            response.read.return_value = encode({"success": True, "data": {
+                "token": "access", "resumeToken": "private", "resumeUntil": "2099-01-01T00:00:00Z",
+            }})
+            identity = "user@example.test"
+            login = run_account(io.BytesIO(encode({"action": "login", "body": {
+                "email": identity, "autoLogin": True,
+            }})))
+            self.assertEqual(login["envelope"]["data"], {"token": "access"})
+            saved = run_account(io.BytesIO(b'{"action":"saved-login"}'))
+            self.assertEqual(saved["envelope"]["data"], {"identity": identity, "expired": False})
+            self.assertEqual(opener.call_count, 1)
+            self.assertEqual(run_account(io.BytesIO(b'{"action":"resume"}'))["status"], 401)
+            self.assertEqual(opener.call_count, 1)
+            resume = run_account(io.BytesIO(encode({"action": "resume", "body": {"identity": identity}})))
+            self.assertEqual(resume["envelope"]["data"], {"token": "access"})
+            self.assertEqual(opener.return_value.open.call_args.args[0].headers["Authorization"], "Bearer private")
+            run_account(io.BytesIO(b'{"action":"forget-login"}'))
+            self.assertIsNone(run_account(io.BytesIO(b'{"action":"saved-login"}'))["envelope"]["data"]["identity"])
+
+    def test_expired_login_is_removed_before_network_access(self):
+        with patch.object(account, "credential", return_value=encode({
+            "identity": "user@example.test", "token": "expired", "until": "2000-01-01T00:00:00Z",
+        })) as vault, patch.object(account, "build_opener") as opener:
+            saved = run_account(io.BytesIO(b'{"action":"saved-login"}'))
+            self.assertEqual(saved["envelope"]["data"], {"identity": None, "expired": True})
+            self.assertEqual(vault.call_args.args[1], b"")
+            opener.assert_not_called()
+
     def test_non_object_and_malformed_response_is_rejected(self):
         with patch("desktop_backend.account.build_opener") as opener:
             response = opener.return_value.open.return_value

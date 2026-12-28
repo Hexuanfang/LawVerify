@@ -153,6 +153,9 @@ def _date(text):
     if not text:
         return None
     try:
+        local = re.fullmatch(r"(\d{4})(?:年|[./])(\d{1,2})(?:月|[./])(\d{1,2})日?", text)
+        if local:
+            return date(*map(int, local.groups())).isoformat()
         return date.fromisoformat(text[:10]).isoformat()
     except ValueError:
         return None
@@ -247,7 +250,9 @@ def _law_record(row, base, provider, source_id, provision):
     text = _plain(_get(row, "article_content", "content", "full_text", "full_content"))
     if not text:
         return None
-    effective = _date(_get(row, "effective_date", "implementation_date"))
+    dates = {_date(value) for key in ("effective_date", "implementation_date", "implement_date")
+             if (value := _get(row, key))}
+    effective = next(iter(dates)) if len(dates) == 1 and not row.get("implement_date_unknown") else None
     expiry = _date(_get(row, "expiry_date", "invalidity_date", "effective_until", "end"))
     state = _get(row, "validity_status", "validity", "timeliness", "effectiveness")
     current = state in {"现行有效", "有效", "current", "active"}
@@ -510,7 +515,11 @@ class LegalMCP:
                         "INVALID_LEGAL_MCP_ENDPOINT")
                 self.urls[provider, kind] = configured.rstrip("/")
         self.timeout = bounded_int(opts.get("timeout_seconds", 18), "INVALID_LEGAL_MCP_CONFIG", 1, 60)
+        self.case_timeout = self.timeout
         if os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1":
+            # 单供应商桌面网关需容纳协议协商、检索和结算。保留显式自定义时限及外层截止时间。
+            if self.timeout == SEMANTIC_CASE_PROVIDER_MAX_SECONDS:
+                self.case_timeout = 50
             if os.environ.get("LAWVERIFY_MCP_PROVIDERS") != "all":
                 self.order = ("pkulaw",)
             from desktop_backend.gateway import gateway_origin
@@ -948,14 +957,14 @@ class LegalMCP:
 
     def _iterate(self, kind, run, *, exact_case=False, pkulaw_supplement=None, prefer_law_window=False,
                  timeout=None, order=None):
-        budget = self.timeout if timeout is None else min(self.timeout, timeout)
+        limit = self.case_timeout if kind == "case" else self.timeout
+        budget = limit if timeout is None else min(limit, timeout)
         deadline = monotonic() + budget
         attempts, output = [], []
-        for provider in order or self.order:
-            if provider not in self.order:
-                continue
+        providers = [provider for provider in (order or self.order) if provider in self.order]
+        for provider in providers:
             # 留一部分总预算给回退供应商。
-            time_limit = min(deadline, monotonic() + budget / 2) if not attempts else deadline
+            time_limit = min(deadline, monotonic() + budget / 2) if len(providers) > 1 and not attempts else deadline
             url = PKULAW_CASE_KEYWORD if exact_case and provider == "pkulaw" else self.urls[provider, kind]
             supplement = pkulaw_supplement if provider == "pkulaw" else None
             status, values = self._attempt(provider, url, time_limit, run, supplement)
@@ -968,9 +977,9 @@ class LegalMCP:
         return attempts, output
 
     def _parallel_case_attempts(self, process, timeout, *, exact=False):
-        budget = self.timeout if timeout is None else min(self.timeout, timeout)
+        budget = self.case_timeout if timeout is None else min(self.case_timeout, timeout)
         started = monotonic()
-        ceiling = budget if exact else min(budget, SEMANTIC_CASE_PROVIDER_MAX_SECONDS)
+        ceiling = budget if exact or len(self.order) == 1 else min(budget, SEMANTIC_CASE_PROVIDER_MAX_SECONDS)
         deadlines = (started + ceiling,) if len(self.order) == 1 else (started + min(budget / 2, ceiling), started + ceiling)
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="harness-case-provider") as providers:
             pending = []
@@ -1089,7 +1098,6 @@ class LegalMCP:
                     cached = self._cached_history(cache_key, deadline)
                     if cached is not None:
                         return "LOCATED", [cached]
-
                 def get_exact_article(target):
                     with connect(PKULAW_ARTICLE_DETAIL) as detail:
                         arguments = {"law_title": name, "article_number": article_number}
@@ -1110,6 +1118,7 @@ class LegalMCP:
                 except HarnessError:
                     if not selected:
                         raise
+                    records = []
                 else:
                     if paragraph is not None:
                         narrowed = []
@@ -1128,6 +1137,28 @@ class LegalMCP:
                         return "LOCATED", historical[:20]
                     if records and not selected:
                         return "VERSION_NOT_AVAILABLE", []
+
+                # 语义检索缺日期时，精准取条只能补齐同一法规版本的同一条完整原文。
+                if (not records and event and not version and paragraph is None and len(ordinary) == len(selected) == 1
+                        and not selected[0]["effective_from"] and not selected[0]["effective_until"]):
+                    target = selected[0]
+                    try:
+                        with connect(PKULAW_ARTICLE_DETAIL) as detail:
+                            row = detail.tool("get_law_article", {"law_title": name, "article_number": article_number})
+                        if (_get(row, "gid") == target["source_id"]
+                                and _law_title_matches(_get(row, "law_title"), name)
+                                and same_provision_address(_get(row, "article_number", "article_label"), query_provision)):
+                            record = _law_record(row, row, "pkulaw", target["source_id"], provision)
+                            if (record and record["text"] == target["text"] and record["current"]
+                                    and not record["effective_until"] and _has_law_window(record)
+                                    and _select_law_records([record], None, event)
+                                    and (not _get(row, "doc_no", "version", "revision")
+                                         or record["version"] == target["version"])):
+                                return "LOCATED", [{**target, "effective_from": record["effective_from"],
+                                                    "current": True, "end_unknown": False}]
+                    except HarnessError as error:
+                        if error.code == QUOTA_EXHAUSTED:
+                            raise
             if search_failure:
                 raise search_failure
             return ("LOCATED" if selected else "AUTHORITATIVE_DETAIL_REQUIRED" if exact else "NOT_FOUND", selected)

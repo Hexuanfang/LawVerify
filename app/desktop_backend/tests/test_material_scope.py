@@ -72,6 +72,18 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(record.position, "#/texts/0 至 #/texts/4")
         self.assertEqual(len(rows["其他.docx"]), 2)
 
+    def test_arbitration_records_keep_case_and_event_together_only_if_unique(self):
+        from document_review.desktop import calculation_word_record
+
+        for title, fields in [("仲裁答辩通知书", ["仲裁机构：甲委员会", "送达对象：乙", "送达日期：2026-04-01"]),
+                              ("仲裁异议提交记录", ["提交日期：2026-04-01"]),
+                              ("仲裁庭审记录", ["首次开庭日期：2026-04-02"])]:
+            lines = [title, "仲裁案号：R1", *fields]
+            parts = [{"label": str(i), "text": line} for i, line in enumerate(lines)]
+            self.assertEqual(calculation_word_record(parts)["text"], "\n".join(lines))
+            self.assertIsNone(calculation_word_record(parts[:1] + parts[2:]))
+            self.assertIsNone(calculation_word_record(parts + [parts[-1]]))
+
     def test_loan_word_records_preserve_rate_and_transaction_lines(self):
         from document_review.desktop import desktop_sources
         folder = self.root / "materials"

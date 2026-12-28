@@ -59,6 +59,23 @@ class DirectionCaseComparisonTests(unittest.TestCase):
         self.assertEqual(code, 200)
         return body["review"]["issues"][0]["case_comparison"], source
 
+    def test_opt_in_details_are_limited_to_first_public_lead_per_direction(self):
+        a, b, c, d, *_ = NUMBERS
+        setup = ArgumentFixture()
+        activate(setup.profile)
+        plan = setup.profile["comparisons"]["issue"]
+        plan.update(legal_question=QUESTION, review_details=True)
+        source = DetailedSource([a, b], [c, d], {a: record(a, "甲法院"), c: record(c, "丙法院")})
+        status, body = setup.result(source=source)
+        self.assertEqual(status, 200)
+        result = body["review"]["issues"][0]["case_comparison"]
+        self.assertCountEqual(source.detail_calls, [(a, None, None, "reasoning"), (c, None, None, "reasoning")])
+        self.assertEqual(result["relations"], [])
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual([item["status"] for item in result["detail_checks"]],
+                         ["DETAIL_REVIEW_REQUIRED", "ISSUE_ANNOTATION_REQUIRED"] * 2)
+        self.assertEqual(result["detail_checks"][0]["excerpt"], REASON)
+
     def test_directions_and_details_overlap_with_stable_result_order(self):
         a, b, *_ = NUMBERS
         annotations = {a: annotation("supporting", "甲法院"), b: annotation("adverse", "乙法院")}

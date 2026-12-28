@@ -113,7 +113,18 @@ export function recordSupplementRun(record,documentId,receipt,wasInitial,materia
   if(!receipt.summary?.complete||!receipt.history_run_id||record.harnessReceipts?.[documentId]?.historyRunId!==receipt.history_run_id)return record;
   const scope=receipt.reuse?.claimSelection;
   return {...record,supplementTasks:(record.supplementTasks||[]).map(task=>{
-    if(!task.affectedDocuments?.includes(documentId)||attachmentState(record,task)||materialScope.some(row=>row.excluded&&task.attachments.includes(row.materialId)))return task;
+    if(!task.affectedDocuments?.includes(documentId)||attachmentState(record,task))return task;
+    const filings=scope?.filing_supplements?.[task.id];
+    const excluded=materialScope.filter(row=>row.excluded&&task.attachments.includes(row.materialId));
+    if(excluded.length){
+      const claims=(receipt.claim_review?.checks||[]).filter(row=>row.status==='SUPPORTED'&&
+        JSON.stringify(row.anchors)===JSON.stringify(task.anchors));
+      if(task.documentId!==documentId||claims.length!==1)return task;
+      const references=claims[0].source_results?.filter(row=>row.source_kind==='PROCEDURE_SOURCE'&&row.status==='SUPPORTED')
+        .flatMap(row=>row.reference_ids)||[];
+      if(excluded.some(row=>!row.locked||!filings?.[row.materialId]?.length||
+        !filings[row.materialId].every(id=>references.includes(id))))return task;
+    }
     const binding=attachmentBinding(record,task);
     if(!wasInitial&&JSON.stringify(scope?.supplement_bindings?.[task.id])!==JSON.stringify(binding))return task;
     return {...task,checked:{...task.checked,[documentId]:{binding,runId:receipt.history_run_id}},history:[...task.history,history('RECHECK',receipt.history_run_id)]};

@@ -1,4 +1,5 @@
 import {approvalDecisionEntry,approvalEntry,approvalRowIdentity,canApproveClaim,specialtyChoice} from './claim-approval.js';
+import {displayDate,validDate as date} from './date-input.js';
 
 export const arbitrationLabels={arbitration_claim:'仲裁协议与请求对照',arbitration_period:'仲裁程序期限',arbitration_objection:'仲裁异议时间对照'};
 export const agreementKinds=['仲裁协议','仲裁条款','仲裁补充协议','合同'];
@@ -6,13 +7,12 @@ export const noticeKinds=['仲裁受理通知书','仲裁答辩通知书','仲�
 const clean=value=>(value||'').normalize('NFKC').replace(/\s/gu,'');
 const list=value=>[...new Set((value||'').split(/[\n、，,]+/u).map(item=>item.trim()).filter(Boolean))];
 const field=(source,label)=>source.text.split('\n').map(line=>line.trim()).find(line=>line.startsWith(label+'：')||line.startsWith(label+':'))?.slice(label.length+1).trim();
-const date=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 
 export function arbitrationTargets(rows,upstream){
   return rows.filter(row=>canApproveClaim(row)&&!row.originalScope).flatMap(row=>{
     const kind=/仲裁.*异议|首次开庭/u.test(row.statement)?'arbitration_objection':
       /仲裁.*期限|答辩期限|反请求期限/u.test(row.statement)?'arbitration_period':
-      /仲裁协议|仲裁请求|反请求/u.test(row.statement)?'arbitration_claim':null;
+      /仲裁协议|仲裁请求|反请求|^请求[^。；]*仲裁委员会/u.test(row.statement)?'arbitration_claim':null;
     if(!kind)return [];
     const match=upstream.specialtyCandidates?.find(item=>item.kind===kind&&item.checkId===row.candidate_id);
     return [{kind,row,id:match?.id||kind+':'+row.candidate_id}];
@@ -100,12 +100,14 @@ export function bindArbitration(draft,target,configuration,materials){
 const resultLabels={AGREEMENT_MATCH:'协议与请求一致',INSTITUTION_MISMATCH:'仲裁机构不一致',PARTY_SCOPE_UNCONFIRMED:'主体范围待核',
   MATTER_OUTSIDE_REVIEWED_SCOPE:'事项超出已核范围',AGREEMENT_SCOPE_UNCONFIRMED:'适用协议待核',AGREEMENT_MISSING:'缺少协议',
   PERIOD_CALCULATED:'期限已复算',PERIOD_MISMATCH:'期限不一致',RULE_VERSION_UNCONFIRMED:'规则版本待核',
-  RULE_CONTENT_UNCONFIRMED:'规则内容待核',NOTICE_SCOPE_UNCONFIRMED:'通知范围待核',OBJECTION_TIMING_REVIEW:'异议时间待律师复核'};
+  RULE_CONTENT_UNCONFIRMED:'规则内容待核',NOTICE_SCOPE_UNCONFIRMED:'通知范围待核',OBJECTION_TIMING_REVIEW:'异议时间待律师复核',
+  OBJECTION_ORDER_MATCH:'提交先后一致',OBJECTION_ORDER_MISMATCH:'提交先后不一致',OBJECTION_CASE_UNCONFIRMED:'仲裁案号待核'};
 export function arbitrationDetails(check){
   const details=[];
   if(check.institution)details.push([check.institution,check.parties?.join('、'),check.matters?.join('、')].filter(Boolean).join(' · '));
-  if(check.deadline)details.push('送达 '+check.event_date+' · '+check.days+' 日 · 截止 '+check.deadline+' · 机构仲裁规则 '+check.rule_version);
-  if(check.timing)details.push('提交 '+check.submitted_on+' · 首次开庭 '+check.first_hearing_on+' · '+
+  if(check.deadline)details.push('送达 '+displayDate(check.event_date)+' · '+check.days+' 日 · 截止 '+displayDate(check.deadline)+' · 机构仲裁规则 '+check.rule_version);
+  if(check.timing)details.push('提交 '+displayDate(check.submitted_on)+' · 首次开庭 '+displayDate(check.first_hearing_on)+' · '+
     ({BEFORE:'开庭前提交',AFTER:'开庭后提交',SAME_DAY_UNCONFIRMED:'同日，先后待核'}[check.timing]||'先后待核'));
+  if(check.timing)details.push('仅核对提交与开庭的先后，异议效力须另行复核。');
   return {status:resultLabels[check.code]||'待核',details};
 }

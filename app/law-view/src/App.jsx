@@ -31,7 +31,12 @@ import demo from './data/demo.json';
 
 const keys={cases:'hengye.react.cases.v1',active:'hengye.react.active',profile:'hengye.react.profile.v1',session:'hengye.react.session.v1',accountReturn:'lawverify.account.return.v1',activeDocuments:'lawverify.active-documents.v1'};
 function read(storage,key,fallback){try{return JSON.parse(storage.getItem(key))??fallback;}catch{return fallback;}}
-function readCases(){if(nativeAvailable())return [];const value=read(localStorage,keys.cases,[demo]);return Array.isArray(value)?value:[demo];}
+function readCases(){
+  if(nativeAvailable())return [];
+  const fallback=import.meta.env.DEV?[demo]:[];
+  const value=read(localStorage,keys.cases,fallback);
+  return Array.isArray(value)?value:fallback;
+}
 const emptyRecord={id:'',title:'',type:'',stage:'',documents:[],materials:[],items:[],history:[]};
 const workingVersion=value=>typeof value==='string'?{workingFileId:value}:{workingFileId:value.hash,workingFile:value};
 const profileOf=data=>({name:data.user.name,organization:data.organization.name,email:data.user.email,phone:data.user.phone,pointsBalance:data.pointsBalance});
@@ -71,7 +76,7 @@ function projectMaterialPage(row,page,text){
 
 export function App(){
   const [cases,setCases]=useState(readCases);
-  const [caseId,setCaseId]=useState(()=>read(localStorage,keys.active,demo.id));
+  const [caseId,setCaseId]=useState(()=>read(localStorage,keys.active,import.meta.env.DEV?demo.id:''));
   const [profile,setProfile]=useState(()=>read(localStorage,keys.profile,{name:'沈律师',organization:''}));
   const [session,setSession]=useState(()=>read(sessionStorage,keys.session,sessionStorage.getItem(keys.session)?{mode:'offline'}:null));
   const [pointsWarning,setPointsWarning]=useState(null);
@@ -590,7 +595,8 @@ export function App(){
     if(!isCurrent())return;
     if(nextProfile)setProfile(nextProfile);
     setPointsWarning(balance!==null&&balance<=0?balance:null);
-    setNotice(balanceNotice);
+    setNotice(identity.autoLoginUnavailable?{message:'自动登录凭据保存失败，下次请重新登录。'}:balanceNotice);
+    setError('');
     const next={mode:identity.mode,identity:identity.identity||'',...(identity.token?{token:identity.token}:{})};
     setSession(next);sessionStorage.setItem(keys.session,JSON.stringify(next));setView('library');
   }
@@ -1197,7 +1203,7 @@ export function App(){
     startReview(doc.id,false,{fromApproval:true,localOnly:task.identity.allowOnline===false});
   },[record.id,view,busy,taskResumeNonce]);
   if(loadingCases)return <p className="empty" role="status">正在恢复本地案卷…</p>;
-  if(view==='auth')return <Auth onEnter={enter}/>;
+  if(view==='auth')return <Auth onEnter={enter} initialError={error}/>;
   const accountBackLabels={library:'返回案件库',case:'返回案件工作台',materials:'返回材料整理',preparation:'返回方案与主张',harness:'返回智能核验',review:'返回律师复核',report:'返回核验报告'};
   const workSurface=child=><div className="app-workspace-host prototype-shell"><div className="app-workspace-content" inert={accountOpen||taskCenterOpen||undefined} aria-hidden={accountOpen||taskCenterOpen||undefined}>{child}</div>{accountOpen&&<div className="account-workspace-overlay"><AccountPage profile={profile} session={session} onSave={setProfile} backLabel={accountBackLabels[view]} onBack={closeAccountSettings} onLogout={async()=>{if(native&&session?.token)await accountRequest('logout',{},session.token).catch(()=>{});sessionStorage.removeItem(keys.session);setSession(null);setPointsWarning(null);closeAccountSettings();setView('auth');}}/></div>}{taskCenterOpen&&<TaskCenter tasks={tasks} cases={cases} busy={busy} onClose={()=>setTaskCenterOpen(false)} onResume={resumeTask}/>} {recheckPrompt&&<ClaimRecheckDialog key={recheckPrompt.planBinding.planDigest} prompt={recheckPrompt} onClose={closeClaimRecheck} onConfirm={confirmClaimRecheck}/>}</div>;
   const displayItems=record.items.filter(item=>isReviewTarget(record.documents.find(doc=>doc.id===item.docId))).map(item=>{
@@ -1271,6 +1277,6 @@ export function App(){
     </VerificationRunPage>);
   }
   if(view==='materials')return wrap(<MaterialsPage key={record.id} record={record} initial={materialLocation} scope={materialScope} onApplyScope={applyMaterialChanges} scopeBusy={busy} onDraftChange={dirty=>{materialDraftDirty.current=dirty;}} onBack={returnFromMaterials} backLabel={materialsReturnView.current==='review'&&materialLocation?.material?'返回当前主张':null} onSave={saveMaterial} onReparse={native?reparseMaterial:null} autoParse={materialAutoAdvance===record.id} onAutoParseConsumed={()=>setMaterialAutoAdvance(null)} onImportBatch={importBatch}/>);
-  if(view==='report')return workSurface(<ReportPage onTask={continueSupplementTask} workflow={workflow} record={displayRecord} selection={selection} onFieldReview={native?confirmMissingField:null} onDocument={resumeDocument} onGo={(id,citation,claimId)=>{selectItem(id,record,citation,claimId);setView('review');}} onExport={exportWord} onGate={target=>{if(target.itemId){selectItem(target.itemId,record,null,target.claimId);setView('review');}else if(target.stage===4){resumeDocument(target.documentId);}else{selectDocument(target.documentId);if(target.stage===3)showPreparation(3);else setView('review');}}}/>);
+  if(view==='report')return workSurface(<ReportPage revision={revisions.current.get(record.id)} onTask={continueSupplementTask} workflow={workflow} record={displayRecord} selection={selection} onFieldReview={native?confirmMissingField:null} onDocument={resumeDocument} onGo={(id,citation,claimId)=>{selectItem(id,record,citation,claimId);setView('review');}} onExport={exportWord} onGate={target=>{if(target.itemId){selectItem(target.itemId,record,null,target.claimId);setView('review');}else if(target.stage===4){resumeDocument(target.documentId);}else{selectDocument(target.documentId);if(target.stage===3)showPreparation(3);else setView('review');}}}/>);
   return workSurface(<ReviewWorkspace key={record.id} workflow={workflow} record={displayRecord} selection={selection} initialSource={reviewReturnSource} onSourceRestored={()=>setReviewReturnSource(null)} onCitation={citation=>setSelection(value=>({...value,citation}))} onClaimPick={claimId=>setSelection(value=>({...value,claimId}))} onDocumentPick={selectDocument} onPick={(id,citation,claimId)=>selectItem(id,record,citation,claimId)} onLibrary={showLibrary} onCase={()=>{setSupply('');setEditing(false);setView('case');}} onMaterials={showMaterials} onReport={showReport} onStartReview={native&&!record.demo?startReview:null} onClaimRecheck={native&&!record.demo?requestClaimRecheck:null} preparationReady={preparationReady} onPreparation={native&&!record.demo?showPreparation:null} notice={notice} onDismissNotice={()=>setNotice(null)} onUndo={undoLast} supply={supply} setSupply={setSupply} editing={editing} setEditing={setEditing} busy={busy} error={error} callbacks={callbacks} roundEnd={roundEnd} reviewReset={reviewReset} roundAction={currentDocumentRow?.state==='review'?'继续其他待复核事项':targets.some(row=>row.document.id!==workflowDocument?.id&&row.state!=='complete')?'继续下一份文书':'查看核验报告'} onRecommended={recommended} onTaskOpen={openSupplementTask} onFlowChange={value=>{reviewFlow.current=value;}} requestsOpen={requestsOpen} onRequestsShown={()=>setRequestsOpen(false)}/>);
 }

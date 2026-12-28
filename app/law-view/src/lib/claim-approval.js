@@ -121,6 +121,16 @@ export function currentCheckChoice(row,choice){
   return choice&&stable(choice.anchors)===stable(row.anchors)&&(!row.claim||row.originalScope||choice.claimBinding===row.claim.binding)?choice:null;
 }
 
+export function subjectRegistration(row,materials){
+  if(row.originalScope||row.claim?.element_type!=='E-SUBJ')return null;
+  const statement=text(row.statement);
+  if(!/^(?:申请人|被申请人|原告|被告)\s*[:：]\s*[^\n]+$/u.test(statement))return null;
+  // 只预选唯一逐字对应的登记行。原件或绑定变化后仍需重新批准。
+  const matches=asList(row.sources).filter(source=>materials[source.materialId]?.kind==='当事人登记表'&&
+    text(source.text)===statement);
+  return matches.length===1?{approved:true,evidenceId:matches[0].id,kinds:['当事人登记表']}:null;
+}
+
 export function specialtyChoice(previous,choice){
   if(!previous?.requiredSources?.length)return choice;
   if(previous.evidenceId!==choice.evidenceId)throw new Error('主要来源已变化，请先核对必要证据组。');

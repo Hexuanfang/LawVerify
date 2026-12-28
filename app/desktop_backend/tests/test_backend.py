@@ -187,6 +187,47 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(pending.result(timeout=2), [])
                 self.assertEqual(file_lock.call_count, 2)
 
+    def test_corrupted_snapshot_cannot_replace_another_case_or_pass_as_a_retry(self):
+        self.save("first", 0, "First")
+        self.save("second", 0, "Second")
+        path = self.workspace.root / "cases/first/1.json"
+        original = path.read_bytes()
+        for change in ({"revision": True}, {"digest": "0" * 64}, {"snapshot": {"name": "changed"}}):
+            with self.subTest(change=change):
+                record = json.loads(original)
+                if "snapshot" in change:
+                    record["snapshot"].update(change["snapshot"])
+                else:
+                    record.update(change)
+                path.write_text(json.dumps(record), encoding="utf8")
+                with self.assertRaises(RequestError):
+                    self.workspace.latest("first")
+                with self.assertRaises(RequestError):
+                    self.save("first", 0, "First")
+                self.assertEqual(self.workspace.latest("second")["snapshot"]["name"], "Second")
+        path.write_bytes(original)
+        self.assertEqual(self.save("first", 0, "First"), 1)
+
+    def test_invalid_material_identity_and_corrupt_new_blob_do_not_publish_a_revision(self):
+        self.save("case", 0, "Case")
+        source = self.staging / "input-1.bin"
+        source.write_bytes(b"")
+        request = {"op": "storeWorkspaceBlob", "file": source.name, "caseId": "case"}
+        with self.assertRaises(RequestError):
+            self.workspace.handle(request)
+        source.write_bytes(b"evidence")
+        digest = self.workspace.handle(request)
+        material = {"id": "m1", "file": {"hash": digest}}
+        snapshot = self.workspace.latest("case")["snapshot"]
+        for rows in ([material, material], [material | {"id": None}], [material | {"parseRevision": -1}]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.workspace.handle({"op": "saveDocumentProjection", "caseId": "case", "revision": 1,
+                                       "snapshot": snapshot | {"materials": rows}})
+        (self.workspace.root / "blobs" / digest).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.save("case", 1, "Case", digest)
+        self.assertEqual(self.workspace.latest("case")["revision"], 1)
+
     def test_approval_draft_survives_workspace_restart_without_changing_review_revision(self):
         case_id = "case-approval"
         (self.staging / "input-1.bin").write_bytes(b"synthetic document")
@@ -434,6 +475,20 @@ class PreviewTests(unittest.TestCase):
 
 
 class MaterialTests(unittest.TestCase):
+    def test_parse_result_checks_exact_types_and_page_coverage(self):
+        from document_review.desktop_parse import artifact, segment
+
+        metadata = {"sourceSha256": "a" * 64, "parseRevision": 1}
+        part = segment(1, "正文", {"page": 1, "boxes": [[0, 0, 1, 1]]})
+        result = artifact([part], metadata["sourceSha256"], 1) | metadata
+        self.assertTrue(valid_artifact(result, metadata))
+        for change in ({"id": 1}, {"sequence": True}, {"locator": None}, {"locator": {"page": 1.0}},
+                       {"locator": {"page": 1, "boxes": [[False, 0, 1, 1]]}}, {"text": "a" * 500001}):
+            with self.subTest(change=change):
+                self.assertFalse(valid_artifact(result | {"segments": [part | change]}, metadata))
+        self.assertFalse(valid_artifact(result | {"parseRevision": True}, metadata))
+        self.assertFalse(valid_artifact(result | {"coverage": {"pageCount": 1, "gaps": [{"page": 1, "reason": "缺失"}]}}, metadata))
+
     def test_resident_parser_reuses_process_and_recovers_from_invalid_file(self):
         staging = Path(self.enterContext(TemporaryDirectory()))
         parser = MaterialParser()

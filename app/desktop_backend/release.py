@@ -1,11 +1,10 @@
-import json
 import os
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 from .account import NoRedirect, server_origin
-from .files import RequestError
+from .files import RequestError, read_object
 
 RELEASE_QUERY_TIMEOUT_SECONDS = 300
 
@@ -21,7 +20,7 @@ def latest_release_version(platform, arch):
             raw = response.read(262145)
         if len(raw) > 262144:
             raise ValueError
-        envelope = json.loads(raw)
+        envelope = read_object(raw)
         if envelope.get("success") is not True or "data" not in envelope:
             raise ValueError
         release = envelope["data"]

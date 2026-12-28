@@ -1,5 +1,4 @@
 import ipaddress
-import json
 import os
 import socket
 import ssl
@@ -10,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
-from .files import RequestError, encode
+from .files import RequestError, encode, read_object
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -71,7 +70,7 @@ def run_account(stream):
     try:
         if len(payload) > 16384:
             raise ValueError
-        value = json.loads(payload)
+        value = read_object(payload)
         action = value["action"]
         if action not in ("profile", "entitlements", "login", "register", "sms/send", "phone/login", "phone/register", "logout"):
             raise RequestError("不支持的平台账号操作。")
@@ -118,6 +117,9 @@ def run_account(stream):
     try:
         if len(raw) > 262144:
             raise ValueError
-        return {"status": status, "envelope": json.loads(raw)}
+        envelope = read_object(raw)
+        if type(envelope.get("success")) is not bool:
+            raise ValueError
+        return {"status": status, "envelope": envelope}
     except ValueError:
         raise RequestError("平台账号服务返回了无效回执，请稍后重试。") from None

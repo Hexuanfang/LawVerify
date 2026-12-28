@@ -84,9 +84,10 @@ export function App(){
   const [selection,setSelection]=useState({itemId:'due',documentId:'claim',citation:null});
   const [materialLocation,setMaterialLocation]=useState(null),[reviewReturnSource,setReviewReturnSource]=useState(null);
   const [supply,setSupply]=useState(''),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const [notice,setNotice]=useState(null),[undo,setUndo]=useState(null),[roundEnd,setRoundEnd]=useState(false),[saved,setSaved]=useState(true);
+  const [notice,setNotice]=useState(null),[undo,setUndo]=useState(null),[roundEnd,setRoundEnd]=useState(false),[localSaved,setLocalSaved]=useState(true);
   const [reviewReset,setReviewReset]=useState(0);
-  const [failedSaveId,setFailedSaveId]=useState(null);
+  const [saveStates,setSaveStates]=useState(()=>new Map());
+  const [caseLoadError,setCaseLoadError]=useState('');
   const [loadingCases,setLoadingCases]=useState(nativeAvailable),[reviewRun,setReviewRun]=useState(null);
   const [recheckPrompt,setRecheckPrompt]=useState(null);
   const [preparation,setPreparation]=useState(null);
@@ -104,6 +105,8 @@ export function App(){
   const returnToPreparation=useRef(false);
   const materialsReturnView=useRef('review');
   const record=cases.find(row=>row.id===caseId)||cases[0]||emptyRecord;
+  const saved=native?!saveStates.has(record.id):localSaved;
+  const failedSaveId=saveStates.get(record.id)==='failed'?record.id:null;
   const item=record.items.find(row=>row.id===selection.itemId);
   const canUseCloud=()=>sessionAllowsOnline(session);
   const online=canUseCloud(),prepKey=preparationKey(record,online);
@@ -116,7 +119,7 @@ export function App(){
 
 
   useEffect(()=>{const rows=preparation?.results?.[0]?.result?.materialScope;if(preparation?.caseId&&Array.isArray(rows))materialScopeCache.current.set(preparation.caseId,rows);},[preparation]);
-  useEffect(()=>{if(native)return;try{localStorage.setItem(keys.cases,JSON.stringify(cases));setSaved(true);}catch{setSaved(false);}},[cases,native]);
+  useEffect(()=>{if(native)return;try{localStorage.setItem(keys.cases,JSON.stringify(cases));setLocalSaved(true);}catch{setLocalSaved(false);}},[cases,native]);
   useEffect(()=>{try{localStorage.setItem(keys.profile,JSON.stringify(profile));}catch{}},[profile]);
   useEffect(()=>{try{localStorage.setItem(keys.active,JSON.stringify(caseId));}catch{}},[caseId]);
 
@@ -155,10 +158,17 @@ export function App(){
     let live=true;
     async function restore(){
       try{
-        const rows=await loadCases();
-        if(!live)return;
-        rows.forEach(row=>revisions.current.set(row.record.id,row.revision));
-        setCases(rows.map(row=>row.record));
+        const invalid=[];
+        try{
+          const rows=await loadCases(id=>invalid.push(id));
+          if(!live)return;
+          rows.forEach(row=>revisions.current.set(row.record.id,row.revision));
+          setCases(rows.map(row=>row.record));
+          if(invalid.length)setCaseLoadError(`${invalid.length} 份案卷无法读取，请核对本机数据目录后重新打开工作台。案卷编号 ${invalid.join('、')}`);
+        }catch(issue){
+          if(!live)return;
+          setCaseLoadError(issue.message||'无法读取案卷清单，请重试。');
+        }
         const savedSession=read(sessionStorage,keys.session,null);
         if(savedSession?.token){
           const data=await accountRequest('profile',undefined,savedSession.token);
@@ -189,16 +199,23 @@ export function App(){
   }
   function saveCase(next){
     if(!native||next.demo)return Promise.resolve(0);
-    setSaved(false);
     const id=next.id;
-    setFailedSaveId(value=>value===id?null:value);
+    setSaveStates(previous=>new Map(previous).set(id,'pending'));
     const task=(pending.current.get(id)||Promise.resolve()).catch(()=>{}).then(async()=>{
       const revision=await workspace('saveDocumentProjection',{caseId:id,revision:revisions.current.get(id)||0,snapshot:toSnapshot(next)});
       revisions.current.set(id,revision);
       return revision;
     });
     pending.current.set(id,task);
-    task.then(()=>{if(pending.current.get(id)===task){pending.current.delete(id);setSaved(true);setFailedSaveId(value=>value===id?null:value);}},issue=>{if(pending.current.get(id)===task){setSaved(false);setFailedSaveId(id);setNotice({message:issue.message||String(issue)});}});
+    task.then(()=>{
+      if(pending.current.get(id)!==task)return;
+      pending.current.delete(id);
+      setSaveStates(previous=>{const states=new Map(previous);states.delete(id);return states;});
+    },issue=>{
+      if(pending.current.get(id)!==task)return;
+      setSaveStates(previous=>new Map(previous).set(id,'failed'));
+      setNotice({message:issue.message||String(issue)});
+    });
     return task;
   }
   function writeCase(next){setCases(previous=>previous.map(row=>row.id===next.id?next:row));return saveCase(next);}
@@ -792,9 +809,9 @@ export function App(){
       const next=fromSnapshot(saved.snapshot);
       revisions.current.set(record.id,saved.revision);
       if(edit.action==='RENAME'){
-        setCases(previous=>previous.map(row=>row.id===next.id?next:row));setSaved(true);setNotice({message:'显示标题已保存。'});return saved;
+        setCases(previous=>previous.map(row=>row.id===next.id?next:row));setNotice({message:'显示标题已保存。'});return saved;
       }
-      prepDrafts.current.clear();caseFlow.current=null;autoReview.current=null;setUndo(null);setSaved(true);
+      prepDrafts.current.clear();caseFlow.current=null;autoReview.current=null;setUndo(null);
       setCases(previous=>previous.map(row=>row.id===next.id?next:row));
       setPreparation(null);setPrepareStage(3);setNotice({message:'主张编辑已保存，正在重新准备并独立复核。'});
       await prepareCase(next,{show:true,resumeStage:3});
@@ -1153,7 +1170,7 @@ export function App(){
   const displayType=reviewCaseCause(record);
   const displayRecord=displayType!==record.type||displayItems.length!==record.items.length||displayItems.some((item,index)=>item!==record.items[index])?{...record,type:displayType,items:displayItems}:record;
   const activeTaskCount=Object.values(tasks).filter(task=>task.state!=='complete'&&cases.some(row=>row.id===task.identity.caseId)).length;
-  if(view==='library')return workSurface(<CaseLibrary cases={cases} active={displayRecord} onOpen={openCase} onCreate={createCase} busy={busy} onAccount={openAccountSettings} onTasks={()=>setTaskCenterOpen(true)} taskCount={activeTaskCount} notice={notice} pointsWarning={pointsWarning} onDismissPointsWarning={()=>setPointsWarning(null)}/>);
+  if(view==='library')return workSurface(<CaseLibrary cases={cases} active={displayRecord} onOpen={openCase} onCreate={createCase} busy={busy} onAccount={openAccountSettings} onTasks={()=>setTaskCenterOpen(true)} taskCount={activeTaskCount} notice={notice} caseLoadError={caseLoadError} pointsWarning={pointsWarning} onDismissPointsWarning={()=>setPointsWarning(null)}/>);
   const workflowDocument=displayRecord.documents.find(doc=>doc.id===selection.documentId)||displayRecord.documents[0];
   const preparedCurrent=preparation?.caseId===record.id&&preparation?.key===prepKey&&preparation.state==='ready';
   const contexts=preparedCurrent?preparation.results?.filter(row=>row.result.document?.upstream)||[]:[];

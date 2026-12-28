@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 
-from .files import MAX_FILE, MAX_MESSAGE, STAGED, RequestError, directory, encode, is_digest, is_id, publish, read_file, sync_directory
+from .files import MAX_FILE, MAX_MESSAGE, STAGED, RequestError, directory, encode, is_digest, is_id, publish, read_file, read_object, sync_directory
 
 
 @contextmanager
@@ -82,9 +82,15 @@ class Workspace:
                       if version_of(file.name) and stat.S_ISREG(file.lstat().st_mode))
 
     def read_version(self, folder, revision):
-        value = json.loads(read_file(folder / f"{revision}.json", MAX_MESSAGE))
-        if value.get("revision") != revision or not isinstance(value.get("snapshot"), dict):
-            raise ValueError("invalid workspace snapshot")
+        value = read_object(read_file(folder / f"{revision}.json", MAX_MESSAGE))
+        snapshot = value.get("snapshot")
+        if (type(value.get("revision")) is not int or value["revision"] != revision
+                or not isinstance(snapshot, dict) or snapshot.get("id") != folder.name
+                or type(snapshot.get("schemaVersion")) is not int or snapshot["schemaVersion"] != 1
+                or not isinstance(snapshot.get("name"), str) or not snapshot["name"].strip()
+                or not isinstance(snapshot.get("materials"), list) or not isinstance(snapshot.get("documents"), list)
+                or value.get("digest") != sha256(encode(snapshot)).hexdigest()):
+            raise RequestError("案卷快照损坏或版本不符，请核对原始文件。")
         return value
 
     def latest(self, case_id):
@@ -117,6 +123,8 @@ class Workspace:
 
     def store_blob(self, name, case_id):
         data = read_file(self.staging / name, MAX_FILE)
+        if not data:
+            raise RequestError("原件为空，请重新选择文件。")
         digest = sha256(data).hexdigest()
         if case_id:
             self.require_live(case_id)
@@ -131,26 +139,43 @@ class Workspace:
             self.blob(digest)
         return digest
 
-    def validate_snapshot(self, case_id, snapshot):
-        if snapshot.get("schemaVersion") != 1 or snapshot.get("id") != case_id or not snapshot.get("name"):
+    def validate_snapshot(self, case_id, snapshot, *, existing=()):
+        if (type(snapshot.get("schemaVersion")) is not int or snapshot["schemaVersion"] != 1
+                or snapshot.get("id") != case_id or not isinstance(snapshot.get("name"), str)
+                or not snapshot["name"].strip() or not isinstance(snapshot.get("materials"), list)
+                or not isinstance(snapshot.get("documents"), list)):
             raise ValueError("invalid snapshot")
-        for digest in references(snapshot):
+        for digest in set(references(snapshot)):
             if not is_digest(digest) or not stat.S_ISREG((directory(self.root / "blobs") / digest).lstat().st_mode):
                 raise ValueError("missing workspace file")
+            # 新绑定的原件必须与摘要一致，普通复核保存无需反复读取整卷原件。
+            if digest not in existing and not self.blob(digest):
+                raise RequestError("原件为空，请重新选择文件。")
+        material_ids = set()
         for material in snapshot["materials"]:
+            identity = material.get("id")
+            # 旧版仅保存文件引用的材料允许缺省 id，但不能作为补证目标。
+            if "id" in material or not material.get("file"):
+                if not is_id(identity) or identity in material_ids:
+                    raise ValueError("invalid or duplicate material")
+                material_ids.add(identity)
+            revision = material.get("parseRevision", 0)
+            if type(revision) is not int or revision < 0:
+                raise ValueError("invalid parse revision")
             if material.get("evidenceScope", "auto") not in ("auto", "include", "exclude"):
                 raise ValueError("invalid evidence scope")
             if material.get("evidenceScopeMatch") is not None and not is_digest(material["evidenceScopeMatch"]):
                 raise ValueError("invalid evidence scope match")
             pages = material.get("evidenceExcludedPages", [])
-            if not isinstance(pages, list) or len(pages) > 500 or any(type(page) is not int or not 1 <= page <= 500 for page in pages):
+            if (not isinstance(pages, list) or len(pages) > 500
+                    or any(type(page) is not int or not 1 <= page <= 500 for page in pages)
+                    or len(set(pages)) != len(pages)):
                 raise ValueError("invalid evidence excluded pages")
         documents = snapshot["documents"]
         if len({document["id"] for document in documents}) != len(documents):
             raise ValueError("duplicate document")
         tasks = snapshot.get('supplementTasks', [])
         document_ids = {row['id'] for row in documents}
-        material_ids = {row.get('id') for row in snapshot['materials']}
         if not isinstance(tasks, list) or any(not isinstance(task, dict) or not is_id(task.get('id')) for task in tasks):
             raise ValueError('invalid supplement tasks')
         if len({task['id'] for task in tasks}) != len(tasks):
@@ -214,7 +239,8 @@ class Workspace:
             return expected
         if revision != expected:
             raise RequestError("VERSION_CONFLICT")
-        self.validate_snapshot(case_id, snapshot)
+        existing = set(references(current["snapshot"])) if current else set()
+        self.validate_snapshot(case_id, snapshot, existing=existing)
         cap = snapshot.get("maxPoints")
         prior_cap = current["snapshot"].get("maxPoints") if current else None
         if cap is not None and (type(cap) is not int or not 0 <= cap <= 2**31):

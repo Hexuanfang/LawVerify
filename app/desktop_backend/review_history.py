@@ -2,13 +2,40 @@
 
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import BytesIO
 import json
 import re
 import sqlite3
 from contextlib import closing
 from uuid import uuid4
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
+from zlib import error as ZipError
 
-from .files import MAX_FILE, MAX_MESSAGE, RequestError, directory, encode, is_digest, is_id, publish, read_file
+from .files import MAX_FILE, MAX_MESSAGE, RequestError, directory, encode, is_digest, is_id, publish, read_file, read_object
+
+
+def validate_export(data):
+    """导出文件须可重新读取，正文、批注及包清单须完整。"""
+    from document_review.docx import DocumentTree, NAMESPACES, PART
+
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            names = archive.namelist()
+            if (not data.startswith(b"PK\x03\x04") or len(set(names)) != len(names)
+                    or sum(entry.file_size for entry in archive.infolist()) > MAX_FILE
+                    or not {"[Content_Types].xml", "_rels/.rels", PART} <= set(names)
+                    or archive.testzip() is not None):
+                raise ValueError
+            for name in names:
+                if not name.endswith((".xml", ".rels")):
+                    continue
+                root = ElementTree.fromstring(archive.read(name), parser=ElementTree.XMLParser(target=DocumentTree()))
+                if name == PART and not any(root.tag == f"{{{ns}}}document" and root.find(f"{{{ns}}}body") is not None
+                                            for ns in NAMESPACES):
+                    raise ValueError
+    except (ValueError, KeyError, RuntimeError, OSError, BadZipFile, ZipError, ElementTree.ParseError) as error:
+        raise RequestError("无效的 Word 文件，请重新生成后导出。") from error
 
 
 def digest(value):
@@ -80,8 +107,12 @@ class ReviewHistory:
         if not is_id(run_id):
             raise RequestError("核验历史标识无效。")
         try:
-            record = json.loads(read_file(self.folder(case_id) / f"{run_id}.json", MAX_MESSAGE))
-            if (record.get("schema_version") != 1 or record.get("run_id") != run_id or record.get("case_id") != case_id
+            record = read_object(read_file(self.folder(case_id) / f"{run_id}.json", MAX_MESSAGE))
+            if (type(record.get("schema_version")) is not int or record["schema_version"] != 1
+                    or type(record.get("revision")) is not int or record["revision"] < 1
+                    or not isinstance(record.get("created_at"), str) or record.get("status") not in ("COMPLETE", "PARTIAL")
+                    or not is_id(record.get("document_id")) or not is_digest(record.get("document_sha256"))
+                    or record.get("run_id") != run_id or record.get("case_id") != case_id
                     or digest(record["receipt"]) != record["receipt_sha256"]
                     or record.get("record_sha256") != digest({key: value for key, value in record.items() if key != "record_sha256"})
                     or record["receipt"]["scope"]["case_id"] != case_id
@@ -114,7 +145,7 @@ class ReviewHistory:
             return record
         except FileNotFoundError as error:
             raise RequestError("核验历史不存在。") from error
-        except (ValueError, OSError, TypeError, KeyError) as error:
+        except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError) as error:
             if isinstance(error, RequestError):
                 raise
             raise RequestError("核验历史回执已损坏或身份不符。") from error
@@ -172,7 +203,7 @@ class ReviewHistory:
                     return fields
             except ValueError:
                 pass
-        return json.loads(data)
+        return read_object(data)
 
     def candidates(self, case_id, document_id, revision, statuses):
         """排序只使用候选元数据。返回前重新核对完整回执、原版本和当前材料授权。"""
@@ -402,8 +433,7 @@ class ReviewHistory:
         if not re.fullmatch(r"word-[0-9]+\.bin", request["file"]):
             raise RequestError("导出暂存文件无效。")
         data = read_file(self.workspace.staging / request["file"], MAX_FILE)
-        if not data.startswith(b"PK\x03\x04"):
-            raise RequestError("无效的 Word 文件。")
+        validate_export(data)
         guard = request["guard"]
         case_id, revision, reviews = guard["caseId"], guard["revision"], guard["reviews"]
         if not is_id(case_id) or type(revision) is not int or not isinstance(reviews, dict):
@@ -466,10 +496,16 @@ class ReviewHistory:
         for path in sorted(folder.glob("*.json")):
             if not is_id(path.stem):
                 continue
-            value = json.loads(read_file(path, 16 * 1024))
-            if value.get("decision_id") != path.stem or value.get("run_id") != run_id or value.get("decision_sha256") != digest(
-                    {key: row for key, row in value.items() if key != "decision_sha256"}):
-                raise RequestError("人工复核记录损坏。")
+            try:
+                value = read_object(read_file(path, 16 * 1024))
+                if (value.get("decision_id") != path.stem or value.get("run_id") != run_id
+                        or not all(isinstance(value.get(key), str) and value[key].strip()
+                                   for key in ("checkId", "decision", "reviewer", "created_at"))
+                        or value.get("decision_sha256") != digest(
+                            {key: row for key, row in value.items() if key != "decision_sha256"})):
+                    raise ValueError
+            except (OSError, ValueError, RecursionError) as error:
+                raise RequestError("人工复核记录损坏。") from error
             rows.append(value)
         return sorted(rows, key=lambda row: (row["created_at"], row["decision_id"]))
 

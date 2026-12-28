@@ -34,7 +34,7 @@ def load_manifest():
         manifest = json.loads(raw)
         files = manifest["files"]
         names = set()
-        if manifest["schemaVersion"] != 1 or not isinstance(files, list) or not files:
+        if type(manifest["schemaVersion"]) is not int or manifest["schemaVersion"] != 1 or not isinstance(files, list) or not files:
             raise ValueError
         for entry in files:
             name = entry["path"]
@@ -42,11 +42,11 @@ def load_manifest():
                     or any(not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", part)
                            for part in name.split("/"))
                     or name.casefold() in names or not is_digest(entry["sha256"])
-                    or type(entry["size"]) is not int or not 0 <= entry["size"] <= 2**31):
+                    or type(entry["size"]) is not int or not 0 < entry["size"] <= 2**31):
                 raise ValueError
             names.add(name.casefold())
         return sha256(raw).hexdigest(), files
-    except (KeyError, TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError, RecursionError) as error:
         raise RequestError("模型清单无效。") from error
 
 

@@ -280,6 +280,17 @@ class WorkspaceTests(unittest.TestCase):
                                      "snapshot": {"id": case_id, "name": name, "schemaVersion": 1,
                                                   "materials": materials, "documents": []}})
 
+    def test_deletion_is_blocked_while_another_window_is_running_a_case_task(self):
+        self.save("active", 0, "Active")
+        request = {"op": "deleteWorkspaceCase", "caseId": "active", "revision": 1}
+        other = Workspace(self.workspace.root, self.staging)
+        with other.task_lock("active"):
+            with self.assertRaisesRegex(RequestError, "正在运行"):
+                self.workspace.handle(request)
+            self.assertEqual(self.workspace.latest("active")["revision"], 1)
+        self.assertTrue(self.workspace.handle(request))
+        self.assertIsNone(self.workspace.latest("active"))
+
     def test_reads_old_go_snapshot_and_supports_retry_and_shared_blob_deletion(self):
         folder = self.workspace.root / "cases" / "old"
         folder.mkdir()

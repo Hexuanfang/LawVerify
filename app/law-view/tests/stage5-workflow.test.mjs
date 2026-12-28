@@ -165,6 +165,9 @@ test('风险优先，批准后仍保留整段复核并继续其他文书',()=>{
   const decision={run_id:'run-one',checkId:'a',claimBinding:claim.binding,targetType:'CLAIM',decision_id:'audit',decision:'CONFIRMED',reason:'已核对'};
   const after=recordClaimDecision(record,'one',claim,decision);
   assert.equal(claimDirectory(after,'one','doc','pending','',true,{sort:'risk'}).navigation.find(row=>row.item.id==='a').fragmentOnly,true);
+  const completed={...after,items:after.items.map(item=>item.id==='a'?{...item,status:'retained'}:item)};
+  const fragment=claimDirectory(completed,'one','doc','done','',true,{sort:'risk'}).filtered.find(row=>row.fragmentOnly);
+  assert.equal(fragment.systemCategory,'retained');
   const next=nextContinuousReview(record,after,'one','a','a',{query:'a',sort:'risk'});
   assert.equal(rowClaimId(next),'');
   const other=nextContinuousReview(after,after,'one','a','',{sort:'risk'},['a','b']);
@@ -184,6 +187,13 @@ test('补证登记、解析、重核、复核、撤销及追加使用实际材�
   const fake=recordSupplementRun(next,'one',{...result,reuse:{}},false);
   assert.equal(supplementTaskState(fake,fake.supplementTasks[0]),'recheck');
   next={...next,documents:next.documents.map(doc=>({...doc,phase:'complete',evidenceScopeStale:false})),harnessReceipts:{...next.harnessReceipts,one:{...next.harnessReceipts.one,historyRunId:'run-new'}}};
+  const locked=[{materialId:'m',excluded:true,locked:true}];
+  const filing={...result,claim_review:{checks:[{...claim,status:'SUPPORTED',source_results:[
+    {source_kind:'PROCEDURE_SOURCE',status:'SUPPORTED',reference_ids:['filing']}]}]},
+    reuse:{claimSelection:{...result.reuse.claimSelection,filing_supplements:{[task.id]:{m:['filing']}}}}};
+  assert.equal(recordSupplementRun(next,'one',result,false,locked).supplementTasks[0].checked.one,undefined);
+  assert.equal(recordSupplementRun(next,'one',filing,false,locked).supplementTasks[0].checked.one.runId,'run-new');
+  assert.equal(recordSupplementRun(next,'one',filing,false,[{...locked[0],locked:false}]).supplementTasks[0].checked.one,undefined);
   next=recordSupplementRun(next,'one',result,false);task=next.supplementTasks[0];
   assert.equal(supplementTaskState(next,task),'review');
   const unverified={...task,checked:{one:{binding:attachmentBinding(next,task)}}};

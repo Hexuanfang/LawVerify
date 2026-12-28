@@ -269,8 +269,21 @@ test('货款余额片段缺证时仅使用同一原文已核实的全案复算�
   receipt.case_review.calculations[0].anchor={...anchor,start:12,end:20};
   assert.equal(project().reason,'缺完整流水');
   receipt.case_review.calculations[0].anchor=anchor;
+  const deadline='上诉期限：2025-06-03';
+  const deadlineAnchor={start:0,end:deadline.length,quote:deadline};
+  Object.assign(probe,{statement:'上诉期限复算',quote:deadline,reason:'缺签收回证'});
+  Object.assign(claim,{statement:deadline,anchors:[deadlineAnchor]});
+  receipt.items[0].text=deadline;
+  receipt.specialty_configuration[0].kind='appeal_deadline';
+  const calculation=receipt.case_review.calculations[0];
+  Object.assign(calculation,{kind:'appeal_deadline',anchor:deadlineAnchor,reason:'顺延至2025-06-03',references:[{quote:'送达日期：2025-05-16'}]});
+  assert.equal(project().reason,'顺延至2025-06-03');
+  assert.equal(project().harnessResult.evidence.claims[0].reason,'缺签收回证');
+  calculation.status='INDETERMINATE';
+  assert.equal(project().reason,'缺签收回证');
+  calculation.status='SUPPORTED';
   claim.source_results[0].status='MISSING_EVIDENCE';
-  assert.equal(project().reason,'缺完整流水');
+  assert.equal(project().reason,'缺签收回证');
 });
 
 test('a saved revision invalidates changed item references and binds automatic review to its specific input',()=>{

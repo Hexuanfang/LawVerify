@@ -1,4 +1,6 @@
 import {useState} from 'react';
+import {DateInput} from '../components/DateInput.jsx';
+import {displayDate} from '../lib/date-input.js';
 import {WorkflowSourceDrawer} from '../components/WorkflowSourceDrawer.jsx';
 
 const numbers=[['caseNumber','本案案号'],['originalNumber','原审案号'],['arbitrationNumber','仲裁案号']];
@@ -14,7 +16,7 @@ function Candidates({items,apply,show}){
       <b>{row.materialName||row.source||row.blockId||'工作稿'} · {row.locator?.position||row.position?.position||row.regionId||'原文'}</b>
       <p>{row.quote}</p>
       <button type="button" className="link" onClick={()=>show(row)}>查看原件</button>
-      {apply&&<button type="button" className="link" onClick={()=>apply(row)}>采用 {row.value||row.name}</button>}
+      {apply&&<button type="button" className="link" onClick={()=>apply(row)}>采用 {displayDate(row.value)||row.name}</button>}
     </div>)}
   </details>;
 }
@@ -31,7 +33,10 @@ function MaterialFields({row,value,types,change,show}){
       <option value="">待确认</option><option value="own">本案裁判</option><option value="external">外部案例</option>
     </select></label>}
     <div className="field-grid">{metadata.map(([key,label])=><div key={key}>
-      <label className="field">{label}<input maxLength={key==='proofPurpose'?500:160} value={value[key]||''} onChange={event=>change({[key]:event.target.value})}/></label>
+      <label className="field">{label}
+        {key==='first'||key==='last'?<DateInput value={value[key]} onChange={date=>change({[key]:date})}/>:
+          <input maxLength={key==='proofPurpose'?500:160} value={value[key]||''} onChange={event=>change({[key]:event.target.value})}/>}
+      </label>
       <Candidates items={row.metadataCandidates?.[key]} show={show} apply={item=>change({[key]:item.value})}/>
     </div>)}</div>
   </details>;

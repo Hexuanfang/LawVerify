@@ -1,10 +1,13 @@
 import {useState} from 'react';
 import {Button} from '../components/ui.jsx';
+import {DateInput} from '../components/DateInput.jsx';
+import {displayDate} from '../lib/date-input.js';
 import {factOptions,legalLabels} from '../lib/legal-specialties.js';
 
 function Fields({form,fields,change}){
   return <div className="field-grid">{fields.map(([key,label,type])=><label key={key} className="field">{label}
     {type==='area'?<textarea value={form[key]||''} onChange={event=>change({[key]:event.target.value})}/>:
+      type==='date'?<DateInput value={form[key]} onChange={value=>change({[key]:value})}/>:
       <input type={type||'text'} value={form[key]||''} onChange={event=>change({[key]:event.target.value})}/>}
   </label>)}</div>;
 }
@@ -40,7 +43,10 @@ function RuleForm({form,patch,facts}){
   const dates=facts.filter(item=>item.ref.field==='date');
   return <>
     <Fields form={form} change={patch} fields={[[ 'issue','争点'],['sourceUrl','规则出处','url'],['version','评审版本'],['from','适用起日','date'],['until','适用截止日（不含）','date']]}/>
-    <Fields form={form.citation} change={changes=>patch({citation:{...form.citation,...changes}})} fields={citationFields}/>
+    <label className="checkline"><input type="checkbox" checked={!!form.versionByDate}
+      onChange={event=>patch({versionByDate:event.target.checked,citation:{...form.citation,version:''}})}/>按公布的施行日期核对法条版本</label>
+    <Fields form={form.citation} change={changes=>patch({citation:{...form.citation,...changes}})}
+      fields={form.versionByDate?citationFields.map(field=>field[0]==='version'?['version','法条施行日期','date']:field):citationFields}/>
     <Select label="起始事实日期" options={dates} value={form.start} change={start=>patch({start})}/>
     <Select label="结束事实日期（选填）" options={dates} value={form.end} change={end=>patch({end})}/>
     {['conditions','exceptions'].map(key=><List key={key} items={form[key]||[]} change={items=>patch({[key]:items})} label={key==='conditions'?'适用条件':'例外'} create={()=>({})} limit={50}>
@@ -102,12 +108,14 @@ function ComparisonForm({form,patch,facts,policy}){
         <Select label="案例类型" options={Object.entries(caseKinds).map(([id,text])=>({id,text}))} value={item.kind} change={kind=>change({kind,guidingCurrent:false})}/>
         <Select label="比较方向" options={[{id:'supporting',text:'支持'},{id:'adverse',text:'反向'}]} value={item.direction} change={direction=>change({direction})}/>
         {item.kind==='GUIDING_CASE'&&<label className="checkline"><input type="checkbox" checked={!!item.guidingCurrent} onChange={event=>change({guidingCurrent:event.target.checked})}/>已核对现行指导状态</label>}
-        {facts.filter(option=>form.facts.includes(option.id)).map(option=><label className="field" key={option.id}>类案对应事实 · {option.value}
+        {facts.filter(option=>form.facts.includes(option.id)).map(option=><label className="field" key={option.id}>类案对应事实 · {option.ref.field==='date'?displayDate(option.value):option.value}
           <input value={item.facts?.[option.id]||''} onChange={event=>change({facts:{...item.facts,[option.id]:event.target.value}})}/>
         </label>)}
       </>}
     </List>
-    <label className="checkline"><input type="checkbox" disabled={!policy.online} checked={policy.online&&!!form.authorized} onChange={event=>patch({authorized:event.target.checked})}/>授权本争点公开检索</label>
+    <label className="checkline"><input type="checkbox" disabled={!policy.online} checked={policy.online&&!!form.authorized} onChange={event=>patch({authorized:event.target.checked,reviewDetails:false})}/>授权本争点公开检索</label>
+    <label className="checkline"><input type="checkbox" disabled={!policy.online||!form.authorized} checked={policy.online&&!!form.authorized&&!!form.reviewDetails}
+      onChange={event=>patch({reviewDetails:event.target.checked,authorized:true})}/>同步查询两方向各首件公开候选的裁判理由</label>
     {!policy.online&&<p className="muted">本机模式下仅保存研究配置，联网授权待确认。</p>}
   </>;
 }
@@ -115,7 +123,7 @@ function ComparisonForm({form,patch,facts,policy}){
 export function LegalSetup({target,rows,draft,policy,locked,pending,onSave,onRemove}){
   const saved=draft.specialties?.[target.id];
   const label=legalLabels[target.kind];
-  const facts=factOptions(rows).map(item=>({...item,text:item.value+' · '+item.row.statement}));
+  const facts=factOptions(rows).map(item=>({...item,text:(item.ref.field==='date'?displayDate(item.value):item.value)+' · '+item.row.statement}));
   const checks=rows.filter(row=>!row.originalScope).map(row=>({id:row.candidate_id,text:row.statement}));
   const sources=[...new Map(rows.flatMap(row=>row.sources||[]).filter(item=>item.text).map(item=>[item.id,item])).values()];
   const rules=Object.entries(draft.specialties||{}).filter(([,item])=>item.kind==='rule_applicability'&&item.approved)
@@ -124,7 +132,7 @@ export function LegalSetup({target,rows,draft,policy,locked,pending,onSave,onRem
   const [form,setForm]=useState(()=>({issue:target.row.issue||'',citation:{},elements:[{facts:[]}],facts:[],sources:{},
     ruleSpecialtyId:rules.length===1?rules[0].id:'',...(saved?.form||{})}));
   const patch=changes=>setForm(previous=>({...previous,...changes,...(target.kind==='rule_applicability'&&!('sourceReviewed' in changes)?{sourceReviewed:false}:{}),
-    ...(target.kind==='case_comparison'&&!('authorized' in changes)?{authorized:false}:{})}));
+    ...(target.kind==='case_comparison'&&!('authorized' in changes)?{authorized:false,reviewDetails:false}:{})}));
   const props={form,patch,facts,checks,sources,template:policy.template,policy};
   const Form=target.kind==='rule_applicability'?RuleForm:target.kind==='structured_argument'?ArgumentForm:ComparisonForm;
   return <details className="sale-balance">

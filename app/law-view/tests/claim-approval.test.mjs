@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {subjectRegistration} from '../src/lib/claim-approval.js';
 import {approvalIdentity,approvalStorageKey,readApprovalDraft,saveApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,canApproveClaim,approvalIssue,approvalTotals,bulkApprovalEntries,finalizeClaimChoices,loadClaimRows,originalApprovalBindings,claimApprovalBindings,groupClaimRows,approvalGroupDecision,approvalGroupTotals} from '../src/lib/claim-approval.js';
 
 const row=(id='one',changes={})=>({candidate_id:id,statement:'已支付100元',anchors:[{start:3,end:10,quote:'已支付100元'}],claim:{binding:'binding-'+id},fragmentId:'fragment-'+id,state:'VERIFIED',sources:[{id:'source',version:'v1'}],...changes});
@@ -7,6 +8,19 @@ const validation={materialTypes:['收款凭证'],caseInfo:{plaintiff:'甲',defen
 const choice=r=>boundCheckChoice(r,{approved:true,issue:'付款',kinds:['收款凭证'],evidenceId:'source',facts:{amount:'100元'}});
 const entry=(r,decision,config)=>({binding:approvalRowIdentity(r),decision,choice:config});
 const state=entries=>({identity:'identity',entries,lastSelected:null});
+test('补证后仅预选唯一对应的申请人登记行，不能混用标题或另一方',()=>{
+  const materials={reg:{kind:'当事人登记表'},contract:{kind:'合同'}};
+  const sources=['当事人登记表','申请人：甲','被申请人：乙'].map((text,i)=>({id:'s'+i,materialId:'reg',text}));
+  const claim=row('a',{statement:'申请人：甲',claim:{element_type:'E-SUBJ',binding:'new'},sources});
+  assert.deepEqual(subjectRegistration(claim,materials),{approved:true,evidenceId:'s1',kinds:['当事人登记表']});
+  assert.equal(subjectRegistration({...claim,sources:[...sources,{...sources[1],id:'s3'}]},materials),null);
+  assert.equal(subjectRegistration({...claim,statement:'申请人：乙'},materials),null);
+  assert.equal(subjectRegistration(claim,{reg:materials.contract}),null);
+  assert.equal(subjectRegistration({...claim,originalScope:true},materials),null);
+  const plaintiff={...claim,statement:'原告：甲',sources:[{id:'p',materialId:'reg',text:'原告：甲'}]};
+  assert.equal(subjectRegistration(plaintiff,materials).evidenceId,'p');
+  assert.equal(subjectRegistration({...plaintiff,statement:'被告：甲'},materials),null);
+});
 test('真实分页超过 200 项，无重复、遗漏或预览截断',async()=>{
   const binding={planDigest:'p',documentVersion:'v',indexGeneration:'g'},all=Array.from({length:237},(_,i)=>({check_id:'c'+i}));
   const offsets=[];

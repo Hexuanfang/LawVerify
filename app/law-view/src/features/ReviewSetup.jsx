@@ -1,10 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button,Icon} from '../components/ui.jsx';
+import {DateInput} from '../components/DateInput.jsx';
+import {displayDate} from '../lib/date-input.js';
 import {businessLabel,reviewDisplayMessage} from '../lib/harness.js';
 import {workingDocumentLabel} from '../lib/case-documents.js';
 import {materialStatus} from '../lib/material-scope.js';
 import {defaultServicePermissions} from '../lib/service-permissions.js';
-import {approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,bulkApprovalEntries,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals} from '../lib/claim-approval.js';
+import {approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,bulkApprovalEntries,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals,subjectRegistration} from '../lib/claim-approval.js';
 import {nativeAvailable,workspace} from '../lib/native.js';
 import {ClaimPreparation} from './ClaimPreparation.jsx';
 import {calculationLabels,saleConfigurations,saveSale,removeSale} from '../lib/sale-balance.js';
@@ -129,7 +131,7 @@ function PrimarySource({row,value,materials,materialRows,onChange}){
         </select></label>
         {Object.entries(facts).filter(([key])=>row.factCandidates?.[key]?.length||value.facts?.[key]).map(([key,label])=>
           <label className="field" key={key}>{label}<select value={value.facts?.[key]||''} onChange={event=>onChange({facts:{...value.facts,[key]:event.target.value}})}>
-            <option value="">待确认</option>{setOf(row.factCandidates?.[key]).filter(item=>row.statement.includes(item)).map(item=><option key={item}>{item}</option>)}
+            <option value="">待确认</option>{setOf(row.factCandidates?.[key]).filter(item=>row.statement.includes(item)).map(item=><option key={item} value={item}>{key==='date'?displayDate(item):item}</option>)}
           </select></label>)}
       </div>
       <label className="checkline"><input type="checkbox" checked={!!value.completePeriod} onChange={event=>onChange(event.target.checked?
@@ -137,8 +139,10 @@ function PrimarySource({row,value,materials,materialRows,onChange}){
         {completePeriod:false,first:'',last:'',account:'',channel:''})}/>核对完整期间</label>
       {value.completePeriod&&<div className="field-grid">
         {[[ 'account','账户'],['channel','渠道'],['first','起日'],['last','截止日']].map(([key,label])=>
-          <label key={key} className="field">{label}<input type={['first','last'].includes(key)?'date':'text'} value={value[key]||''}
-            onChange={event=>onChange({[key]:event.target.value})}/></label>)}
+          <label key={key} className="field">{label}
+            {['first','last'].includes(key)?<DateInput value={value[key]} onChange={date=>onChange({[key]:date})}/>:
+              <input value={value[key]||''} onChange={event=>onChange({[key]:event.target.value})}/>}
+          </label>)}
       </div>}
     </details>}
   </>;
@@ -174,6 +178,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
   const patch=changes=>setState(value=>({...value,...changes}));
   const patchCase=(key,value)=>setState(previous=>({...previous,case:{...previous.case,[key]:value}}));
   const checkValue=row=>approvalEntry(draft,row)?.choice||editedApprovalChoice(document,upstream,row)||currentCheckChoice(row,state.checks[row.candidate_id])||currentCheckChoice(row,document.reviewContext?.sourceKey===upstream.sourceKey?document.reviewContext?.checks?.[row.candidate_id]:null)||{issue:row.issue||row.kind,kinds:setOf(row.suggested_kinds).filter(kind=>(upstream.materialTypes||kinds).includes(kind)),
+    ...subjectRegistration(row,state.materials),
     facts:Object.fromEntries(Object.entries(row.factCandidates||{}).filter(([,values])=>setOf(values).length===1).map(([key,values])=>[key,values[0]]))};
   function persistDraft(update){
     if(draftLoading)return Promise.resolve(false);
@@ -340,7 +345,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
           {appeal&&<label className="field">原审案号<input maxLength={160} value={appeal.originalNumber||''} onChange={event=>patch({caseDetails:{...state.caseDetails,originalNumber:event.target.value}})}/></label>}
           {arbitration&&<label className="field">仲裁案号<input maxLength={160} value={arbitration.arbitrationNumber||''} onChange={event=>patch({caseDetails:{...state.caseDetails,arbitrationNumber:event.target.value}})}/></label>}
           {select('己方诉讼地位',state.case.side,options(sides.includes(state.case.side)?sides:[state.case.side,...sides]),side=>patchCase('side',side))}
-          <label className="field">签收日候选 <span className="muted">需结合当前文书及法定证据核对</span><input aria-label="签收日候选" type="date" value={state.eventDate||''} onChange={event=>patch({eventDate:event.target.value,eventDateSource:null})}/></label>
+          <label className="field">签收日候选 <span className="muted">需结合当前文书及法定证据核对</span><DateInput aria-label="签收日候选" value={state.eventDate} onChange={eventDate=>patch({eventDate,eventDateSource:null})}/></label>
           {select('核验范围',state.scope,[...reviewScopes,...(legacyScopes[state.scope]?[[state.scope,legacyScopes[state.scope]]]:[])],scope=>patch({scope}))}
         </div>
         <PlanMetadata record={record} document={document} upstream={upstream} state={state} patch={patch} changeTemplate={changeTemplate}/>

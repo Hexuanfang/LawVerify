@@ -1,4 +1,5 @@
 import {approvalDecisionEntry,approvalEntry,approvalRowIdentity,canApproveClaim,specialtyChoice} from './claim-approval.js';
+import {displayDate,validDate as date} from './date-input.js';
 
 export const legalLabels={rule_applicability:'法条适用',structured_argument:'要件涵摄与争点攻防',case_comparison:'正反类案研究'};
 const factFields=['date','amount','identifier','currency','subject','counterparty','matter','case_number','rate'];
@@ -8,14 +9,15 @@ const requireValue=(value,label,limit=160)=>{
   if(!value?.trim()||value.trim().length>limit)throw new Error('请核对'+label+'。');
   return value.trim();
 };
-const date=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 const factKey=ref=>JSON.stringify({checkId:ref.checkId,field:ref.field});
 
 export function legalTargets(rows,upstream){
   return rows.filter(row=>canApproveClaim(row)&&!row.originalScope).flatMap(row=>{
     const patterns={rule_applicability:/第[一二三四五六七八九十百千万零0-9]+条|根据.*法/u,
       structured_argument:/争议焦点|诉讼请求|答辩请求|抗辩/u,case_comparison:/类案|指导案例|裁判观点/u};
-    return Object.entries(patterns).filter(([,pattern])=>pattern.test(row.statement)).map(([kind])=>{
+    // 诉请可作为同一争点的入口，法源、事实、授权仍分别确认。
+    const request=upstream.stage==='first_instance'&&row.claim?.element_type==='E-CLAIM';
+    return Object.entries(patterns).filter(([,pattern])=>request||pattern.test(row.statement)).map(([kind])=>{
       const match=upstream.specialtyCandidates?.find(item=>item.kind===kind&&item.checkId===row.candidate_id);
       return {kind,row,id:match?.id||kind+':'+row.candidate_id};
     });
@@ -41,6 +43,10 @@ function ruleConfiguration(form,choose){
   if(!date(form.from)||!date(form.until)||form.from>=form.until)throw new Error('请核对规则有效区间。');
   const rule={approved:true,sourceReviewed:true,sourceUrl,from:form.from,until:form.until,version:requireValue(form.version,'评审版本'),
     citation:citation(form.citation)};
+  if(form.versionByDate){
+    if(!date(rule.citation.version)||rule.citation.version>form.from)throw new Error('请核对法条施行日期和规则起日。');
+    rule.versionByDate=true;
+  }
   const factRefs={start:choose(form.start,true),...(form.end?{end:choose(form.end,true)}:{})};
   if(form.transition?.enabled){
     if(!date(form.transition.eventDate))throw new Error('请核对过渡规则适用日期。');
@@ -100,6 +106,7 @@ export function comparisonConfiguration(form,choose,policy){
   if(!factRefs.length)throw new Error('请选择与争点关联的事实。');
   const comparison={ruleSpecialtyId:form.ruleSpecialtyId,factRefs,scope:requireValue(form.scope,'公开检索范围',256),
     question:requireValue(form.question,'比较法律问题',500),authorized:policy.online&&form.authorized===true};
+  if(comparison.authorized&&form.reviewDetails===true)comparison.reviewDetails=true;
   for(const direction of ['supporting','adverse']){
     const value=requireValue(form[direction],'公开检索词',300);
     if(/\d{11,}/u.test(identity(value))||policy.privateValues.some(item=>identity(item)&&identity(value).includes(identity(item))))throw new Error('检索词含本案身份或账户信息。');
@@ -170,10 +177,30 @@ export function bindLegal(draft,target,form,rows,policy){
   return {...draft,entries,specialties:{...draft.specialties,[id]:specialty},saleBindings:{...draft.saleBindings,[id]:bindings}};
 }
 
-const resultText={REVIEWED_RULE_MATCH:'规则匹配',NO_APPROVED_RULE_WINDOW:'适用时点待核',COMPLETE:'已完成',
-  REVIEW_REQUIRED:'待复核',INCOMPLETE:'未完成',NEEDS_INPUT:'待补资料',NEEDS_APPROVAL:'待批准'};
+const resultText={REVIEWED_RULE_MATCH:'规则匹配',NO_APPROVED_RULE_WINDOW:'适用时点待核',EFFECTIVE_DATE_MISMATCH:'施行日期不符',COMPLETE:'已完成',
+  ELEMENT_ESTABLISHED:'已成立',REVIEW_REQUIRED:'待复核',INCOMPLETE:'未完成',NEEDS_INPUT:'待补资料',NEEDS_APPROVAL:'待批准'};
 const gapText={EVIDENCE_STANDARD_NOT_ESTABLISHED:'证明标准尚待核对',CONTRACT_ELEMENT_REQUIRED:'合同要件尚待补充',
-  REQUEST_SCOPE_REQUIRED:'请求范围尚待确认',CONCLUSION_REQUIRED:'结论尚待确认'};
+  REQUEST_SCOPE_REQUIRED:'请求范围尚待确认',CONCLUSION_REQUIRED:'结论尚待确认',ADVERSE_RELATED_CASE:'存在反向类案，须复核差异'};
+const searchText={CANDIDATES_FOUND:'找到候选',NOT_FOUND:'未检出',AUTHORITY_NO_RECORD:'来源无记录',
+  DETAIL_COMPARISON_REQUIRED:'待核对裁判详情',FORMAL_PREREQUISITES_REQUIRED:'待核对适用规则和事实',
+  NO_RELATED_CASE_FOUND_IN_SCOPE:'本次范围内未找到相关案例',PARTIAL_COVERAGE:'检索覆盖不完整',
+  ISSUE_ANNOTATION_REQUIRED:'待标注争点及原文',DETAIL_REVIEW_REQUIRED:'已核对详情，待标注争点及原文',
+  EFFECTIVE_STATUS_UNCONFIRMED:'生效状态待核',AUTHORITATIVE_DETAIL_REQUIRED:'待取得权威裁判全文',
+  TIMEOUT:'查询超时',MCP_GATEWAY_STATUS_UNKNOWN:'网关状态待核',MODEL_REQUEST_UNCONFIRMED:'请求待对账',
+  HISTORICAL_WINDOW_REQUIRED:'法源缺少有效期间',COMPARED:'已对照'};
+
+function issueComparisons(items,issue){
+  if(!issue)return [];
+  const results=items.flatMap(item=>item.harnessResult?.review?.issues||[])
+    .filter(value=>value.issue_id===issue.issue_id&&(value.case_comparison?.issue_id===issue.issue_id||
+      (value.case_comparison?.history_scope==='SOURCE_CONTENT_OMITTED'&&!value.case_comparison.issue_id)))
+    .map(value=>value.case_comparison);
+  // 同一争点跨段时，缺少本段事实的回执只记录前置条件。真正执行过的检索须唯一。
+  const executed=results.filter(value=>Object.keys(value.directions||{}).length);
+  if(executed.length)return executed;
+  return results.every(value=>value.search_status===results[0]?.search_status&&value.status===results[0]?.status)
+    ?results.slice(0,1):[];
+}
 export function legalResults(receipt,items=[]){
   return (receipt?.specialtyConfiguration||[]).filter(row=>legalLabels[row.kind]&&row.state!=='NOT_REQUESTED').map(row=>{
     const target=receipt.claimReview?.checks?.find(check=>check.check_id===row.checkId)||
@@ -182,22 +209,47 @@ export function legalResults(receipt,items=[]){
     const issue=issues.length===1?issues[0]:null;
     const findings=row.kind==='rule_applicability'?(issue?.applicability||[]).filter(value=>value.rule_id===row.ruleId):
       row.kind==='structured_argument'?[issue?.reasoning].filter(value=>value&&value.argument_id===row.argumentId):
-      items.flatMap(item=>item.harnessResult?.review?.issues||[]).filter(value=>issue&&value.issue_id===issue.issue_id&&value.case_comparison).map(value=>value.case_comparison);
+      issueComparisons(items,issue);
     const result=row.state==='BOUND'&&findings.length===1?findings[0]:null;
-    const details=[];
+    const details=[],sourceLinks={};
+    function addSource(parts,url,excerpt){
+      const label=parts.filter(Boolean).join(' · ');
+      const before=label&&url?label+' · ':label;
+      const after=excerpt?(label||url?' · ':'')+excerpt:'';
+      if(url)sourceLinks[details.length]={before,url,after};
+      details.push(before+(url||'')+after);
+    }
     const citation=result?.citation;
     if(citation?.source){
       const source=citation.source;
-      details.push([citation.name,citation.provision,source.version,source.authority,source.url].filter(Boolean).join(' · '));
-      if(result.period)details.push('事实期间 '+result.period.first+' 至 '+result.period.last);
+      addSource([citation.name,citation.provision,date(source.version)?displayDate(source.version):source.version,source.authority],source.url);
+      if(source.effective_from)details.push('施行日期 '+displayDate(source.effective_from)+(source.effective_until?' · 截止日（不含） '+displayDate(source.effective_until):''));
+      const publication=result.publication_window;
+      if(publication){
+        addSource(['公布文本',publication.locator,'施行日期 '+displayDate(publication.effective_from)],publication.url);
+        addSource(['现行有效法律目录核对至 '+displayDate(publication.verified_through)],publication.directory_url);
+      }
+      if(result.period)details.push('事实期间 '+displayDate(result.period.first)+' 至 '+displayDate(result.period.last));
       if(source.target_text)details.push(source.target_text);
     }
-    if(result?.search_status)details.push('检索状态 '+result.search_status);
+    if(result?.search_status)details.push('检索状态 '+(searchText[result.search_status]||result.search_status));
+    if(result?.history_scope==='SOURCE_CONTENT_OMITTED')details.push('历史轮次仅保留检索状态');
+    if(result?.status==='HISTORICAL_WINDOW_REQUIRED')details.push('法源缺少可核实的有效期间，待核对适用时点。');
+    if(result?.scope)details.push('检索范围 '+result.scope);
+    for(const [direction,report] of Object.entries(result?.directions||{})){
+      const label=direction==='supporting'?'支持':'反向';
+      details.push(label+' · '+(searchText[report.status]||report.status)+' · 已对照 '+(report.reviewed_relations||0)+' 件');
+      for(const candidate of report.candidates||[]){
+        const detail=result.detail_checks?.find(item=>item.case_number===candidate.case_number);
+        details.push([label,candidate.case_number,candidate.provider,searchText[detail?.status]||detail?.status||'候选'].filter(Boolean).join(' · '));
+        if(detail?.source)addSource([detail.court,detail.source.authority,detail.source.version,detail.source.locator],detail.source.url,detail.excerpt);
+      }
+    }
     for(const element of result?.elements||[])details.push([element.name||element.element_id,resultText[element.status]||'待复核',
       element.burden&&'举证责任 '+element.burden,element.standard&&'证明标准 '+element.standard].filter(Boolean).join(' · '));
     for(const response of result?.responses||[])details.push([response.id,resultText[response.status]||'待复核',...(response.reasons||[])].join(' · '));
-    for(const relation of result?.relations||[])details.push([relation.case_number,relation.direction,relation.status].filter(Boolean).join(' · '));
-    return {...row,label:legalLabels[row.kind],target,details,gaps:(result?.reasons||[]).map(code=>gapText[code]||code),status:resultText[result?.status||row.state]||'待核',
+    for(const relation of result?.relations||[])details.push([relation.case_number,relation.direction==='supporting'?'支持':'反向',relation.status].filter(Boolean).join(' · '));
+    return {...row,label:legalLabels[row.kind],target,details,sourceLinks,gaps:(result?.reasons||[]).map(code=>gapText[code]||code),status:resultText[result?.status||row.state]||'待核',
       reason:result?.reason||row.reason||(!result?'待取得同一争点的有效回执。':'')};
   });
 }

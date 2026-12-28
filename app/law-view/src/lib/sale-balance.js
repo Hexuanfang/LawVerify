@@ -2,6 +2,7 @@ import {approvalDecisionEntry, approvalEntry, approvalRowIdentity, canApproveCla
 import {procedureResults,deadlineDetails,deadlineFields,deadlineRule,deadlineEvidence,judgmentKinds,serviceKinds} from './appeal.js';
 import {arbitrationLabels} from './arbitration.js';
 import {legalLabels,legalResults} from './legal-specialties.js';
+import {displayDate,displayMessageDates} from './date-input.js';
 
 export const saleFields = [
   {key:'number', label:'买卖合同编号', field:'identifier'},
@@ -223,6 +224,16 @@ export function saleConfigurations(specialties, bindings, checks, rows) {
     if(!rule?.approved||rule.kind!=='rule_applicability'||checks[rule.checkId]?.issue!==checks[value.checkId]?.issue)
       current[id]={...value,approved:false};
   }
+  // 新一轮拆解会重新编号。只停用已失效且被同一配置唯一替代的旧目标，保留历史和主动暂缓项。
+  const targets=new Set(rows.map(row=>row.candidate_id));
+  const configured=Object.values(current).filter(value=>value.approved&&value.requested&&targets.has(value.checkId));
+  for(const [id,value] of Object.entries(current)){
+    if(value.approved||!value.requested||!value.parameters||targets.has(value.checkId))continue;
+    const replacements=configured.filter(next=>next.kind===value.kind&&
+      JSON.stringify(next.parameters)===JSON.stringify(value.parameters)&&
+      JSON.stringify(next.rule)===JSON.stringify(value.rule));
+    if(replacements.length===1)current[id]={...value,requested:false};
+  }
   return current;
 }
 
@@ -250,7 +261,7 @@ function loanDetails(calculation){
   const input=calculation?.inputs;
   if(!input||calculation.currency!=='CNY'||[input.number,input.borrower,input.cutoff,input.principal,
     calculation.calculated,calculation.rule_id,calculation.rule_version].some(value=>value==null))return [];
-  const details=['借款 '+input.number+' · 借款人 '+input.borrower+' · 截止 '+input.cutoff];
+  const details=['借款 '+input.number+' · 借款人 '+input.borrower+' · 截止 '+displayDate(input.cutoff)];
   if(calculation.kind==='loan_balance'){
     if(input.paid==null)return [];
     details.push('实际放款 '+input.principal+' 元 − 归还本金 '+input.paid+' 元 = 本金余额 '+calculation.calculated+' 元');
@@ -259,7 +270,7 @@ function loanDetails(calculation){
       calculation.segments.some(segment=>[segment.first,segment.last,segment.days,segment.principal].some(value=>value==null)))return [];
     const rate=calculation.references?.find(ref=>/^\s*年利率\s*[:：]/u.test(ref.quote))?.quote;
     details.push((rate||'年利率 '+input.annual_rate)+' · 日基数 '+input.day_basis+' · '+({HALF_UP:'四舍五入',HALF_EVEN:'四舍六入五成双'}[input.rounding]||input.rounding));
-    for(const segment of calculation.segments)details.push(segment.first+' 至 '+segment.last+' 前 · 本金 '+segment.principal+' 元 · '+segment.days+' 天');
+    for(const segment of calculation.segments)details.push(displayDate(segment.first)+' 至 '+displayDate(segment.last)+' 前 · 本金 '+segment.principal+' 元 · '+segment.days+' 天');
     details.push('复算利息 '+calculation.calculated+' 元');
   }
   if(calculation.asserted!=null&&calculation.difference!=null)details.push('文书金额 '+calculation.asserted+' 元 · 差额（复算减文书）'+calculation.difference+' 元');
@@ -294,7 +305,7 @@ export function saleResults(receipt,items=[],context={}) {
     const input = calculation?.inputs;
     const details = row.kind==='appeal_deadline'?deadlineDetails(calculation):loanKind(row.kind)?loanDetails(calculation):input && calculation.currency === 'CNY' && calculation.calculated != null &&
       [input.number,input.buyer,input.first,input.cutoff,input.due,input.paid,calculation.rule_id,calculation.rule_version].every(value=>value!=null) ? [
-      '合同 '+input.number+' · 买方 '+input.buyer+' · 核算期间 '+input.first+' 至 '+input.cutoff,
+      '合同 '+input.number+' · 买方 '+input.buyer+' · 核算期间 '+displayDate(input.first)+' 至 '+displayDate(input.cutoff),
       '已到期货款 '+input.due+' 元 − 已分配付款 '+input.paid+' 元 = 复算余额 '+calculation.calculated+' 元',
       calculation.asserted != null && calculation.difference != null ? '文书金额 '+calculation.asserted+' 元 · 差额（复算减文书）'+calculation.difference+' 元' : '文书金额待核',
       '规则 '+calculation.rule_id+' · '+calculation.rule_version,
@@ -322,14 +333,23 @@ export function compareSaleRounds(current,previous,items,context){
     specialtyConfiguration:prior.specialty_configuration,
   };
   const oldItems=(prior.items||[]).map(row=>({fragmentId:row.fragment_id,text:row.text,harnessResult:row.result}));
-  const oldRows=saleResults(earlier,oldItems);
+  // 历史文书对照只使用当轮独立主张回执核实过的原件。补证后绑定会改变。
+  const checks={};
+  for(const row of earlier.claimReview?.checks||[]){
+    if(row.approval_state!=='APPROVED'||row.dispatch_state!=='APPROVED_EXECUTED'||!row.binding||
+      !row.result_refs?.some(ref=>ref.kind==='REVIEW_CHECK'&&ref.result_id===row.check_id&&ref.fragment_id===row.fragment_id))continue;
+    const sources=(row.source_results||[]).filter(source=>source.source_kind==='PROCEDURE_SOURCE'&&source.required);
+    if(sources.length!==1||!sources[0].reference_ids?.length)continue;
+    checks[row.check_id]={approved:true,claimBinding:row.binding,anchors:row.anchors,procedureSourceIds:sources[0].reference_ids};
+  }
+  const oldRows=specialtyResults(earlier,oldItems,{checks});
   const anchorKey=row=>{
     const anchors=row.target?.anchors;
     const anchor=anchors?.length===1?anchors[0]:row.calculation?.anchor;
     if(!anchor?.quote||!Number.isInteger(anchor.start)||!Number.isInteger(anchor.end)||anchor.end<=anchor.start)return null;
     return JSON.stringify([row.kind,anchor.start,anchor.end,anchor.quote]);
   };
-  const rows=saleResults(current,items,context);
+  const rows=specialtyResults(current,items,context);
   return rows.flatMap(after=>{
     const key=anchorKey(after);
     if(!key||rows.filter(row=>anchorKey(row)===key).length!==1)return [];
@@ -337,10 +357,13 @@ export function compareSaleRounds(current,previous,items,context){
     if(matches.length!==1)return [];
     const before=matches[0];
     const a=before.calculation,b=after.calculation;
+    if(!calculationLabels[after.kind]){
+      return [{before,after,change:before.status!==after.status?before.status+' → '+after.status:''}];
+    }
     if(after.kind==='appeal_deadline'){
       const sameCase=['case_number','appellant','decision_type'].every(field=>a?.inputs?.[field]&&a.inputs[field]===b?.inputs?.[field]);
       const change=sameCase&&a.calculated&&b.calculated?
-        (a.calculated===b.calculated?'复算截止日未变':'复算截止日由 '+a.calculated+' 变为 '+b.calculated):
+        (a.calculated===b.calculated?'复算截止日未变':'复算截止日由 '+displayDate(a.calculated)+' 变为 '+displayDate(b.calculated)):
         before.status!==after.status?before.status+' → '+after.status:'';
       return [{before,after,change}];
     }
@@ -367,7 +390,7 @@ export function saleReportLines(receipt,materials=[],items=[],context={}) {
       return [material?.title||material?.name||ref.document_id,ref.locator?.location?.position,ref.quote].filter(Boolean).join(' · ');
     });
     return [(calculationLabels[row.kind]||row.label)+' · '+row.status, row.target?.statement||row.calculation?.anchor?.quote,
-      ...row.details, !row.details.length&&row.reason,...row.gaps,
-      row.fragment&&'片段复算（全案仍待核） · '+row.fragment.reason,...references].filter(Boolean).join('；');
+      ...row.details, !row.details.length&&displayMessageDates(row.reason),...row.gaps.map(displayMessageDates),
+      row.fragment&&'片段复算（全案仍待核） · '+displayMessageDates(row.fragment.reason),...references].filter(Boolean).join('；');
   });
 }

@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {Button} from '../components/ui.jsx';
+import {DateInput} from '../components/DateInput.jsx';
 import {agreementKinds,arbitrationConfiguration,arbitrationLabels,noticeKinds} from '../lib/arbitration.js';
 
 function originalForm(saved){
@@ -14,8 +15,10 @@ function originalForm(saved){
 
 function Fields({fields,form,patch}){
   return <div className="field-grid">{fields.map(([key,label,type])=>
-    <label className="field" key={key}>{label}<input type={type||'text'} value={form[key]||''}
-      onChange={event=>patch({[key]:event.target.value})}/></label>)}</div>;
+    <label className="field" key={key}>{label}
+      {type==='date'?<DateInput value={form[key]} onChange={value=>patch({[key]:value})}/>:
+        <input type={type||'text'} value={form[key]||''} onChange={event=>patch({[key]:event.target.value})}/>}
+    </label>)}</div>;
 }
 
 function Source({label,sources,selected,quote,change,onSource}){

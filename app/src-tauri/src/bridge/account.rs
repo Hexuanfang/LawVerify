@@ -155,6 +155,33 @@ pub fn open_account_website(window: WebviewWindow, page: &str) -> Result<(), Str
         "download" => "https://lawverify.zhijing.fun/download",
         _ => return Err("无效的账号网页。".into()),
     };
+    open_browser(url)
+}
+
+fn legal_source_url(raw: &str) -> Option<Url> {
+    if !raw.starts_with("https://") || raw.contains('\\') ||
+        raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    let host = url.host_str()?;
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() ||
+        !host.contains('.') || host.parse::<IpAddr>().is_ok() || host.ends_with(".localhost") {
+        return None;
+    }
+    Some(url)
+}
+
+#[tauri::command]
+pub fn open_legal_source(window: WebviewWindow, url: &str) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("只能在 LawVerify 主窗口打开法源。".into());
+    }
+    let source = legal_source_url(url).ok_or("无效的法源网址。")?;
+    open_browser(source.as_str())
+}
+
+fn open_browser(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     let mut command = {
         use std::os::windows::process::CommandExt;
@@ -168,4 +195,14 @@ pub fn open_account_website(window: WebviewWindow, page: &str) -> Result<(), Str
     let mut command = Command::new("xdg-open");
     command.arg(url).spawn().map_err(|_| "无法打开系统浏览器。".to_owned())?;
     Ok(())
+}
+
+#[test]
+fn legal_source_keeps_path_and_rejects_unsafe_targets() {
+    let url = "https://www.pkulaw.com/pfnl/case.html?view=full&lang=zh#reason";
+    assert_eq!(legal_source_url(url).unwrap().as_str(), url);
+    for invalid in ["javascript:alert(1)", "file:///a", "http://example.org/", "//example.org/",
+        "https://user@example.org/", "https://127.0.0.1/", "https://example.org/\n", "https://example.org\\a"] {
+        assert!(legal_source_url(invalid).is_none(), "{invalid}");
+    }
 }

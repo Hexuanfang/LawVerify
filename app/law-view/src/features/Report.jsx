@@ -1,7 +1,10 @@
+import {displayMessageDates} from '../lib/date-input.js';
 import { useEffect, useState } from 'react';
 import { Button, Icon, Modal } from '../components/ui.jsx';
+import {LegalSourceLink} from '../components/LegalSourceLink.jsx';
+import {sourceUrls} from '../lib/source-url.js';
 import { capabilityRows, progress } from '../lib/review.js';
-import { currentReview, evidenceTaskAudit, nativeAvailable } from '../lib/native.js';
+import { currentReview, evidenceTaskAudit, nativeAvailable, lookupCase } from '../lib/native.js';
 import { claimDecisionCurrent, claimReviewReady, claimSourcesReady, fieldReviewCurrent, isReviewTarget, sourceCoverageReady } from '../lib/harness.js';
 import { caseDocuments, documentStateLabels, workingDocumentLabel } from '../lib/case-documents.js';
 import { WorkflowShell } from '../components/WorkflowShell.jsx';
@@ -26,7 +29,40 @@ async function publicationIssue(caseId,{documentId,runId}){
   }
 }
 
-export function ReportPage({workflow,record:sourceRecord,selection,onDocument,onGo,onExport,onGate,onFieldReview,onTask}){
+function CandidateLookup({record,document,items,revision,canQuery}){
+  const [result,setResult]=useState(null),[busy,setBusy]=useState(false);
+  const receipt=record.harnessReceipts?.[document.id];
+  const candidates=items.flatMap(item=>item.harnessResult?.review?.issues||[]).flatMap(issue=>{
+    const comparison=issue.case_comparison;
+    if(!comparison?.directions)return [];
+    return Object.values(comparison.directions).flatMap(direction=>direction.candidates?.slice(0,1)||[])
+      .filter(row=>row.provider==='pkulaw'&&comparison.detail_checks?.some(check=>check.case_number===row.case_number&&check.status==='AUTHORITATIVE_DETAIL_REQUIRED'))
+      .map(row=>({runId:receipt.historyRunId,issueId:issue.issue_id,number:row.case_number}));
+  });
+  const savedLinks=new Set(items.flatMap(item=>sourceUrls(item.note)));
+  const canLookup=Boolean(canQuery&&candidates.length&&record.maxPoints&&revision);
+  if(!canLookup&&!savedLinks.size)return null;
+  async function fetchCandidate(candidate){
+    setBusy(true);
+    try{setResult(await lookupCase(record.id,revision,document,candidate,record.maxPoints));}
+    catch(error){setResult({error:error.message});}
+    finally{setBusy(false);}
+  }
+  return <section className="panel pad">
+    {Array.from(savedLinks,url=><p key={url}>复核备注中的原文链接 · <LegalSourceLink url={url}/></p>)}
+    {canLookup&&<>
+      {candidates.map(row=><Button key={row.number} disabled={busy||!!result} onClick={()=>fetchCandidate(row)}>补查裁判全文 · {row.number}</Button>)}
+      <p>仅发送候选案号，按法源查询计费，受案卷积分上限约束。</p>
+    </>}
+    {busy&&<p>正在查询…</p>}
+    {result?.error&&<p role="alert">{result.error}</p>}
+    {result?.number&&<div><b>{result.court} · {result.number}</b><p><LegalSourceLink url={result.url}/></p><p>{result.version}</p>
+      <p>{result.truncated?'供应商标记为截断':result.text?'返回正文，待核验完整性':'供应商未返回完整正文'}</p>
+      <p>{result.reasoning}</p><p>{result.disposition}</p><p>{result.text}</p></div>}
+  </section>;
+}
+
+export function ReportPage({workflow,record:sourceRecord,revision,selection,onDocument,onGo,onExport,onGate,onFieldReview,onTask}){
   const documents=sourceRecord.documents.filter(isReviewTarget),record={...sourceRecord,documents,items:sourceRecord.items.filter(item=>documents.some(doc=>doc.id===item.docId))};
   const versionReady=documents.length>0&&(!nativeAvailable()||currentReview(sourceRecord));
   const documentRows=caseDocuments(record,nativeAvailable());
@@ -67,7 +103,7 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
   const auditReady=versionIdentityReady&&claimRows.every(row=>row.confirmed)&&fields.every(row=>row.confirmed);
   const fragmentsReady=totals.total>0&&totals.total===totals.done&&record.documents.every(doc=>currentItems.some(row=>row.docId===doc.id));
   const indexGenerations=[...new Set(Object.values(record.harnessReceipts||{}).map(receipt=>receipt.scope?.index_generation).filter(Boolean))];
-  const indexLabel=indexGenerations.length===1?String(indexGenerations[0]).slice(0,12):indexGenerations.length?`${indexGenerations.length} 个有效索引`:'待生成';
+  const indexLabel=indexGenerations.length?`${indexGenerations.length} 个有效索引`:'待生成';
   const checks=[['当前工作稿、索引和核验回执有效',versionIdentityReady&&!checking&&!issue],['原文覆盖完整',coverageReady],['独立主张必要来源已核',sourcesReady],['全部律师复核记录完成',auditReady],['整段及引用复核完成',fragmentsReady]];
   const pendingFields=fields.filter(row=>!row.confirmed).length;
   const gateCounts=[documentRows.filter(row=>row.stale).length+issues.length,coverageBlocks.length,claimRows.filter(row=>!row.stale&&row.claim.status!=='SUPPORTED').length+pendingFields,claimRows.filter(row=>!row.stale&&!row.confirmed).length+pendingFields,totals.pending];
@@ -105,7 +141,7 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
       <div className={'workflow-risk-banner report-gate-banner '+(allowed?'success':'')} role="status"><Icon name={allowed?'check':'warning'} size={18}/><div><b>{checking?'正在核对核验任务的发布状态':allowed?'全部待核文书均满足正式导出条件':'当前案卷仍有正式导出阻断项'}</b><p>{issue?.message||(allowed?'可选择带批注版或清洁版 Word。':checking?'核对完成后显示导出条件。':'查看各文书待处理风险和未满足的导出条件，完成后开放 Word 导出。')}</p></div></div>
       <section className="library-summary report-metrics"><span><b>{documentRows.length}</b> 份文书</span><span><b>{documentRows.filter(row=>row.state==='complete'&&!pendingPublication.has(row.document.id)).length}</b> 份完成</span><span><b>{reviewRows.length-processedReviews+pendingFields}</b> 项当前待复核</span><span><b>{processedReviews+fields.length-pendingFields}</b> 项律师已处理</span></section>
       {fields.length>0&&onFieldReview&&<section className="panel"><header className="panel-head"><h2>缺项适用性复核</h2></header>
-        {fields.map(row=><div className="report-row" key={row.doc.id+row.field.field_id}><div><b>{workingDocumentLabel(row.doc)} · {row.field.field}</b><p>{row.confirmed?row.receipt.fieldDecisions[row.field.field_id].reason:row.field.reason}</p></div>
+        {fields.map(row=><div className="report-row" key={row.doc.id+row.field.field_id}><div><b>{workingDocumentLabel(row.doc)} · {row.field.field}</b><p>{displayMessageDates(row.confirmed?row.receipt.fieldDecisions[row.field.field_id].reason:row.field.reason)}</p></div>
           <Button disabled={busy} onClick={()=>setFieldReview({...row,reason:''})}>{row.confirmed?'撤销不适用':'复核缺项'}</Button></div>)}</section>}
       {fieldReview&&<Modal open title="复核缺项适用性" onClose={()=>{if(!busy)setFieldReview(null);}}>
         <div className="body"><b>{workingDocumentLabel(fieldReview.doc)} · {fieldReview.field.field}</b>
@@ -117,6 +153,7 @@ export function ReportPage({workflow,record:sourceRecord,selection,onDocument,on
       <div className="prototype-report-grid cols"><div className="report-findings-column">
       {!!documentRows.length&&<section className="report-summary report-document-status panel"><header className="panel-head"><h2>各文书状态</h2></header>{documentRows.map(({document,state,partial,stale,counts,claims,confirmed,diagnostics})=><div className="report-document-row" key={document.id}><div className="report-document-info"><span className={'document-state '+state}><i/>{pendingPublication.has(document.id)?'待核对发布状态':partial?'部分完成':documentStateLabels[state]}</span><b>{workingDocumentLabel(document)}</b><small>{stale?'等待当前版本回执':`${claims?confirmed:counts.done}/${claims||counts.total} 项律师已处理`}{!stale&&claims?` · 整段 ${counts.done}/${counts.total}`:''}{!stale&&diagnostics?` · ${diagnostics} 处待核范围`:''}</small></div><span className="report-history-actions">{nativeAvailable()&&!record.demo&&<ReviewHistory caseId={record.id} document={document}/>}<button type="button" className="link" onClick={()=>onDocument(document.id)}><Icon name="arrow" size={15}/> {state==='complete'?'查看复核记录':'继续办理'}</button></span></div>)}</section>}
       {documentRows.map(({document,items,stale})=><CaseFindings key={document.id} record={sourceRecord} document={document} items={items} stale={stale} onGo={onGo} onTask={onTask}/>)}
+      {currentRows.map(({document,items})=><CandidateLookup key={document.id} record={record} document={document} items={items} revision={revision} canQuery={allowed&&workflow.online}/>)}
       {currentRows.map(({document,items})=><SaleResults key={document.id} receipt={record.harnessReceipts?.[document.id]}
         materials={record.materials} document={document} items={items} onGo={target=>{
           const item=items.find(row=>row.fragmentId===target.fragment_id);

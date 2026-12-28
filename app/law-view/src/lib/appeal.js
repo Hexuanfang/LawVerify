@@ -1,5 +1,6 @@
 import {approvalDecisionEntry,approvalEntry,approvalRowIdentity,canApproveClaim,specialtyChoice} from './claim-approval.js';
 import {arbitrationDetails,arbitrationLabels} from './arbitration.js';
+import {displayDate,validDate} from './date-input.js';
 
 export const deadlineFields=[
   {key:'case_number',label:'原审案号',field:'case_number'},
@@ -13,7 +14,8 @@ export const appealValues={outcome:'裁判结果',amount:'金额',party:'当事�
 export const appealKinds={statement:'原审陈述',change_request:'改判请求',opponent_request:'对方请求',new_request:'新增请求',new_evidence:'新证据'};
 const identity=value=>value.normalize('NFKC').replace(/\s/gu,'');
 const uniqueQuote=(source,quote)=>Boolean(quote&&source?.text?.split(quote).length===2);
-const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+export const closedDateList=value=>[...new Set((value||'').split(/[\s,，、]+/u).filter(Boolean))].sort();
+export const maxClosedDates=366;
 
 function originalField(source,label){
   const lines=(source?.text||'').split(/\r?\n/u);
@@ -43,20 +45,20 @@ export function deadlineEvidence(selected,originalNumber,rule){
     throw new Error('请核对受送达人、送达文书、直接送达方式和已签收状态。');
   const served=originalField(receipt,'送达日期');
   if(!validDate(served)||!service.row.statement.includes(served))throw new Error('请核对回证与上诉状中的送达日期。');
-  if(served<rule.effectiveFrom||served>rule.effectiveUntil)throw new Error('签收日超出所选规则的有效期。');
+  if(rule&&(served<rule.effectiveFrom||served>rule.effectiveUntil))throw new Error('签收日超出所选规则的有效期。');
   return {type,served,recipient:appellant.value};
 }
 
 export function deadlineRule(form){
   const {ruleId,sourceUrl,effectiveFrom,effectiveUntil,calendarVersion,calendarFrom,calendarUntil}=form;
-  const closedDates=[...new Set((form.closedDates||'').split(/[\s,，、]+/u).filter(Boolean))].sort();
+  const closedDates=closedDateList(form.closedDates);
   const judgmentDays=Number(form.judgmentDays),rulingDays=Number(form.rulingDays);
   if(!ruleId?.trim()||!calendarVersion?.trim()||ruleId.length>160||calendarVersion.length>160)throw new Error('请填写规则标识及日历版本。');
   const url=URL.canParse(sourceUrl)?new URL(sourceUrl):null;
   if(!url||url.protocol!=='https:'||url.username||url.password||sourceUrl.length>400)throw new Error('请填写公开 HTTPS 规则出处。');
   if(![judgmentDays,rulingDays].every(days=>Number.isInteger(days)&&days>=1&&days<=365))throw new Error('请核对判决和裁定的期限天数。');
   if(![effectiveFrom,effectiveUntil,calendarFrom,calendarUntil].every(validDate)||effectiveFrom>effectiveUntil||calendarFrom>calendarUntil||
-    closedDates.length>366||closedDates.some(value=>!validDate(value)||value<calendarFrom||value>calendarUntil))
+    closedDates.length>maxClosedDates||closedDates.some(value=>!validDate(value)||value<calendarFrom||value>calendarUntil))
     throw new Error('请核对规则、日历起止日期和休假日。');
   if(!form.ordinaryDomestic||!form.sourceReviewed||!form.calendarReviewed)throw new Error('请确认适用范围、期限规则和休假日历。');
   return {approved:true,ordinaryDomestic:true,sourceReviewed:true,calendarReviewed:true,
@@ -67,11 +69,26 @@ export function deadlineRule(form){
 export function appealTargets(rows,upstream){
   return rows.filter(row=>canApproveClaim(row)&&!row.originalScope).flatMap(row=>{
     const kind=/^\s*上诉期限\s*[：:]/u.test(row.statement)?'appeal_deadline':
-      /原审|一审判决|上诉请求/u.test(row.statement)?'appeal_comparison':null;
+      row.claim?.element_type==='E-ERR'||/原审判项|原审判决|一审判决|上诉请求|改判|撤销原判|发回重审/u.test(row.statement)?'appeal_comparison':null;
     if(!kind)return [];
     const match=upstream.specialtyCandidates?.find(item=>item.kind===kind&&item.checkId===row.candidate_id);
     return [{kind,row,id:match?.id||kind+':'+row.candidate_id}];
   });
+}
+
+// 只预填单行、单项、金额唯一的判项。完整性和对照目标仍须逐项确认。
+export function dispositionSuggestion(row,original,number){
+  if(!number||identity(originalField(original,'案号'))!==identity(number))return {};
+  const quote=originalField(original,'判决如下');
+  const match=quote.match(/^(?:原告|被告)(?:支付|偿还|返还|赔偿)(货款|借款|本金|利息|违约金|赔偿金)(\d+(?:\.\d{1,2})?)元[。.]?$/u);
+  if(!match||!uniqueQuote(original,quote))return {};
+  const [,matter,amount]=match;
+  const items=[{id:'1',matter,quote,values:{amount}}];
+  const request=row.claim?.element_type==='E-CLAIM'&&/^请求改判|^改判/u.test(row.statement);
+  const statement=row.claim?.element_type==='E-ERR';
+  const amounts=[...row.statement.matchAll(/(\d+(?:\.\d{1,2})?)元/gu)];
+  const values=(request||statement)&&amounts.length===1&&row.statement.includes(matter)?{amount:amounts[0][1]}:{};
+  return {originalId:original.id,items,values,checkKind:request?'change_request':'statement'};
 }
 
 function confirmedValues(values,quote){
@@ -146,9 +163,9 @@ export function deadlineDetails(calculation){
   if(!input||[input.case_number,input.appellant,input.decision_type,input.served_on,input.days,input.nominal,
     calculation.calculated,calculation.rule_id,calculation.rule_version,calculation.calendar_version].some(value=>value==null))return [];
   const lines=['原审案号 '+input.case_number+' · 上诉人 '+input.appellant+' · '+input.decision_type,
-    '直接送达 · '+input.appellant+' 已签收 '+input.served_on+' · 送达当日不计入 · 期限 '+input.days+' 日 · 期满 '+input.nominal,
-    (input.nominal!==calculation.calculated?'顺延至 ':'复算截止日 ')+calculation.calculated];
-  if(calculation.asserted&&calculation.difference_days!=null)lines.push('文书日期 '+calculation.asserted+' · 差额（复算减文书）'+calculation.difference_days+' 日');
+    '直接送达 · '+input.appellant+' 已签收 '+displayDate(input.served_on)+' · 送达当日不计入 · 期限 '+input.days+' 日 · 期满 '+displayDate(input.nominal),
+    (input.nominal!==calculation.calculated?'顺延至 ':'复算截止日 ')+displayDate(calculation.calculated)];
+  if(calculation.asserted&&calculation.difference_days!=null)lines.push('文书日期 '+displayDate(calculation.asserted)+' · 差额（复算减文书）'+calculation.difference_days+' 日');
   else lines.push('文书期限待填写');
   lines.push('规则 '+calculation.rule_id+' · '+calculation.rule_version+' · 日历 '+calculation.calendar_version);
   return lines;
@@ -175,7 +192,8 @@ function filingResults(receipt,items,context){
       target.anchors?.some(anchor=>anchor.quote&&anchor.quote===matches[0].check.anchor?.quote&&
         choice.anchors?.some(bound=>bound.quote===anchor.quote&&bound.start===anchor.start&&bound.end===anchor.end))?matches[0].check:null;
     const references=check?.references||[];
-    const complete=check?.verdict==='SUPPORTED'&&choice.procedureSourceIds.every(id=>references.some(ref=>ref.evidence_id===id));
+    const complete=check?.verdict==='SUPPORTED'&&(!target.status||target.status==='SUPPORTED')&&
+      choice.procedureSourceIds.every(id=>references.some(ref=>ref.evidence_id===id));
     const details=check?[filingLabels[check.filing_type],check.matter].filter(Boolean):[];
     const gaps=(check?.missing_sources||[]).map(key=>'缺少'+(filingSources[key]||'必要来源'));
     if(check&&choice.procedureSourceIds.some(id=>!references.some(ref=>ref.evidence_id===id)))gaps.push('所选文书原文未全部核实');

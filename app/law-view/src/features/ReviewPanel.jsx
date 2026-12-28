@@ -40,11 +40,11 @@ function RoutineStep({record,item,onSupply,onPause,onPass,onReopen,onCitation,on
   const calculation=resolvedSaleCalculation(record.harnessReceipts?.[item.docId],item);
   const focusReason=calculation?.reason||(missing?item.reason:firstRisk?.reason)||item.reason||item.refs[0]?.reason||'查看对应证据，确认本句是否获得支持。';
   const gaps=calculation?[]:(item.harnessResult?.evidence?.claims||[]).flatMap(claim=>claim.missing||[]).map(value=>typeof value==='string'?value:JSON.stringify(value)).filter(value=>value!==focusReason);
-  if(item.status==='waiting'&&!missing)return <><h2>本句仍待复核</h2><KeyGap>{item.reason||'需要继续确认当前引用及核验事实。'}</KeyGap>{reference}{otherActions}<MainAction onClick={onReopen}>继续核验本句</MainAction></>;
+  if(item.status==='waiting'&&!missing)return <><h2>本句仍待复核</h2><KeyGap>{reviewDisplayMessage(item.reason)||'需要继续确认当前引用及核验事实。'}</KeyGap>{reference}{otherActions}<MainAction onClick={onReopen}>继续核验本句</MainAction></>;
   const specialized=item.harnessResult?.review?.first_instance||item.harnessResult?.review?.appeal_comparison||item.harnessResult?.review?.arbitration;
   const primary=missing?{label:'补充凭证',action:onSupply}:allowed?{label:'确认并继续',action:()=>reason.trim()?onPass(reason.trim()):setShowReason(true)}:!claimsReady?{label:'查看待复核主张',action:()=>document.querySelector('.claim-review-section')?.scrollIntoView({block:'start',behavior:'smooth'})}:{label:'逐项核对引用',action:()=>onCitation({kind:'all'})};
   const alternatives=[{label:'修改正文',action:onEdit},{label:'暂存待核',action:()=>onPause(reason.trim(),'review'),disabled:!reason.trim()},{label:'确认保留',action:()=>onRetain(reason.trim()),disabled:!reason.trim()},{label:'核验备注',action:()=>onCitation({kind:'note'})}];
-  return <><h2>当前核验意见</h2>{calculation?<p className="lead">全案复算已核实。{focusReason}</p>:missing||firstRisk||gaps.length?<KeyGap><p>{focusReason}</p>{gaps.length>0&&<ul>{gaps.map((value,index)=><li key={index}>{value}</li>)}</ul>}</KeyGap>:<p className="lead">{focusReason}</p>}
+  return <><h2>当前核验意见</h2>{calculation?<p className="lead">全案复算已核实。{reviewDisplayMessage(focusReason)}</p>:missing||firstRisk||gaps.length?<KeyGap><p>{reviewDisplayMessage(focusReason)}</p>{gaps.length>0&&<ul>{gaps.map((value,index)=><li key={index}>{value}</li>)}</ul>}</KeyGap>:<p className="lead">{reviewDisplayMessage(focusReason)}</p>}
     {specialized&&<details className="secondary"><summary>专项文书一致性 · {specialized.status==='COMPLETE'?'已完成':'待复核'}</summary>{(specialized.checks||[]).map(check=><div className="evidence-box" key={check.check_id}><b>{check.filing_type||'文书对照'} · {check.verdict==='SUPPORTED'?'一致':check.verdict==='CONTRADICTED'?'存在矛盾':'待核'}</b><p>{check.anchor?.quote}</p>{(check.references||[]).map((ref,index)=><p key={index}>{ref.locator?.location?.position||'关联原文'} · {ref.quote}</p>)}</div>)}</details>}
     {item.supplement&&<div className="evidence-box"><b>新增依据 · {item.supplement.title}</b><p>{item.supplement.detail}</p></div>}
     {item.refs.length?reference:<blockquote className="whole-quote">{item.text}</blockquote>}
@@ -115,7 +115,17 @@ export function ReviewPanel(props){
   if(!item)return <section className="inspector-empty"><Icon name="shield" size={30}/><h2>当前版本暂无有效回执</h2><p>材料或工作稿变化后需重新准备和核验。</p>{record.documents.length>0&&onStartReview&&<MainAction disabled={busy} onClick={onStartReview}>{preparationReady?'开始智能核验':'继续办理'}</MainAction>}</section>;
   if(supply)return <SupplementPanel canUseCloud={props.canUseCloud} key={`${item.id}:${supply}`} record={record} item={item} editingPending={supply==='pending'} onCancel={onSupplyCancel} onCommit={onSupplement}/>;
   if(citation?.kind==='note')return <NoteStep key={item.id} item={item} onNote={props.onNote} onClose={()=>onCitation(null)}/>;
-  if(citation)return <div className="workflow-body"><ReferenceMatrix key={JSON.stringify(citation)} record={record} item={item} citation={citation} onSource={onSource} onClose={()=>onCitation(null)} onMark={props.onMark} onLevel={props.onLevel} onNoteOpen={()=>onCitation({kind:'note'})} onLinkSource={props.onLinkSource} onEdit={()=>{onCitation(null);onEdit();}}/></div>;
+  if(citation){
+    const receipt=record.harnessReceipts?.[item.docId];
+    const claim=receipt?.claimReview?.checks?.find(row=>row.check_id===props.activeClaimId&&row.fragment_id===item.fragmentId);
+    const legal=['law','case'].includes(citation.kind)&&!citation.refId;
+    return <div className="workflow-body">
+      {legal&&<><div className="workflow-title"><h2>法源与关联</h2><button className="link" onClick={()=>onCitation(null)}>返回当前核验</button></div>
+        <SaleResults legalOnly document={record.documents.find(doc=>doc.id===item.docId)} items={record.items.filter(row=>row.docId===item.docId)} receipt={receipt} item={item} claim={claim} materials={record.materials} onSource={onSource}/>
+        <h3>正文直接引用</h3></>}
+      <ReferenceMatrix key={JSON.stringify(citation)} record={record} item={item} citation={citation} onSource={onSource} onClose={legal?undefined:()=>onCitation(null)} onMark={props.onMark} onLevel={props.onLevel} onNoteOpen={()=>onCitation({kind:'note'})} onLinkSource={props.onLinkSource} onEdit={()=>{onCitation(null);onEdit();}}/>
+    </div>;
+  }
   if(editing)return <div className="workflow-body"><h2>核对正文修改</h2><p className="lead">请在中栏原位修改正文并采纳，之后仍需确认引用和整句。</p>{error&&<p role="alert" className="error">{error}</p>}</div>;
   if(roundEnd){return <div className="workflow-body"><h2>当前复核范围已完成</h2><p className="lead">继续处理其他待办、下一份文书或查看核验报告。</p><MainAction onClick={onRecommended}>{props.roundAction||'继续案件办理'}</MainAction></div>;}
   const materialChange=item.materialChanges?.[0]||item.materialChange;

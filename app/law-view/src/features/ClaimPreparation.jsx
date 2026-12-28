@@ -51,7 +51,7 @@ export function ClaimPreparation({legal,arbitration,appeal,sale,record,document,
     return ()=>{active=false;};
   },[full,binding?.planDigest,document.id,retry]);
   const loadingPage=full&&loadedRows===null&&!pageError;
-  const rows=useMemo(()=>referenceOnly?[]:full?[...(loadedRows||[]),...checks.filter(row=>!row.claim&&!loadedRows?.some(claim=>claim.candidate_id===row.candidate_id))]:checks,[full,loadedRows,checks,referenceOnly]);
+  const rows=useMemo(()=>referenceOnly||pageError?[]:full?[...(loadedRows||[]),...checks.filter(row=>!row.claim&&!loadedRows?.some(claim=>claim.candidate_id===row.candidate_id))]:checks,[full,loadedRows,checks,referenceOnly,pageError]);
   const draft=effectiveApprovalDraft(rows,rawDraft,document,upstream,checkValue,choiceIssue);
   const displayRows=useMemo(()=>groupClaimRows(rows),[rows]);
   const totals=approvalGroupTotals(displayRows,draft);
@@ -76,7 +76,8 @@ export function ClaimPreparation({legal,arbitration,appeal,sale,record,document,
   const location=located&&located.id===activeId?located.found:null;
   const sourceName=id=>record.materials.find(row=>row.id===id)?.title||upstream.materials.find(row=>row.id===id)?.name||'入卷材料';
   const editTargets=active?[approvalGroupMembers(active).find(row=>row.candidate_id===activeId)||approvalGroupMembers(active)[0]]:[];
-  const locked=busy||saving||loadingPage||Boolean(pageError);
+  const navigatingBlocked=busy||saving||loadingPage;
+  const locked=navigatingBlocked||Boolean(pageError);
   const showBulk=pending&&!referenceOnly&&(full||!decomposition?.previewOmittedCount);
   const remainingBulkIssues=bulkResult?.identity===rawDraft.identity
     ?rows.filter(row=>bulkResult.needsReview.has(row.candidate_id)&&approvalGroupDecision(row,draft)==='pending'):[];
@@ -137,7 +138,7 @@ export function ClaimPreparation({legal,arbitration,appeal,sale,record,document,
       <footer><small>本机办理进度 · 当前文书</small></footer>
     </aside>
     <section className="claim-preparation-summary"><div className="between"><div><h1>主张批准</h1><p>{referenceOnly?'当前文书仅供专项对照。':pending?'批准核验范围，实际核验结论将在律师复核时确认。':'当前核验范围已确认。'}</p></div></div>
-      <div className="approval-overview"><span>共 <b>{loadingPage?'—':totals.total}</b> 项</span>{pending&&<><span><b>{loadingPage?'—':totals.approved}</b> 已批准</span><span><b>{loadingPage?'—':totals.pending}</b> 待批准</span><span><b>{loadingPage?'—':totals.deferred}</b> 已登记待核</span></>}<span><b>{loadingPage?'—':totals.unavailable}</b> 无法批准</span>{!pending&&<Button disabled={locked} onClick={onReopen}>重新批准</Button>}</div>
+      <div className="approval-overview"><span>共 <b>{loadingPage?'—':totals.total}</b> 项</span>{pending&&<><span><b>{loadingPage?'—':totals.approved}</b> 已批准</span><span><b>{loadingPage?'—':totals.pending}</b> 待批准</span><span><b>{loadingPage?'—':totals.deferred}</b> 已登记待核</span></>}<span><b>{loadingPage?'—':totals.unavailable}</b> 无法批准</span>{!pending&&<Button disabled={navigatingBlocked} onClick={onReopen}>重新批准</Button>}</div>
       {!!rangeWarnings.length&&<div className="workflow-risk-banner">{rangeWarnings.join(' · ')}。相关范围保留实际待核状态。</div>}
       {pending&&remainingBulkIssues.length>0&&<details className="workflow-risk-banner">
         <summary>{remainingBulkIssues.length} 条主张需补齐专项配置或单独登记待核</summary>
@@ -173,8 +174,8 @@ export function ClaimPreparation({legal,arbitration,appeal,sale,record,document,
       </footer>
     </aside>
     <div className={'approval-commit flow-footer'+(pending&&!allHandled?' is-pending':'')}>
-      <div className="approval-commit-status" aria-live="polite"><b>{loadingPage?'正在读取主张':`已批准 ${pending?totals.approved:document.reviewContext?.claimApprovalSummary?.approved??'—'} / ${totals.eligible} 项`}</b><small>{pending&&!allHandled?'请处理当前文书的待批准主张':pending?'全部可核验事项已处理，可启动本份文书核验':'当前核验范围已确认'}</small></div>
-      <div className="actions"><Button onClick={onSettings} disabled={locked}>返回核验方案</Button>
+      <div className="approval-commit-status" aria-live="polite"><b>{pageError?'主张读取失败':loadingPage?'正在读取主张':`已批准 ${pending?totals.approved:document.reviewContext?.claimApprovalSummary?.approved??'—'} / ${totals.eligible} 项`}</b><small>{pageError?'请重新读取或返回核验方案':pending&&!allHandled?'请处理当前文书的待批准主张':pending?'全部可核验事项已处理，可启动本份文书核验':'当前核验范围已确认'}</small></div>
+      <div className="actions"><Button onClick={onSettings} disabled={navigatingBlocked}>返回核验方案</Button>
         {showBulk&&<Button className="approval-bulk-action" icon="check" title="批准当前文书各页中可批准的待处理主张" disabled={locked||!totals.pending} onClick={handleApproveAll}>一键全部审批</Button>}
         <Button primary disabled={locked||pending&&!allHandled} onClick={pending?()=>onFinalize(rows,draft):onContinue}>{pending?(referenceOnly?'确认专项对照':adjustmentPending?'确认批准，预览定向重核':'开始智能核验'):(adjustmentPending?'确认定向重核':'继续办理')}<Icon name="right"/></Button>
       </div>

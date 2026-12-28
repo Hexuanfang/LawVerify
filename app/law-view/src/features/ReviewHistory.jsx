@@ -1,36 +1,36 @@
+import {displayDateTime} from '../lib/date-input.js';
 import {useEffect,useState} from 'react';
 import {Button,Modal} from '../components/ui.jsx';
+import {LegalSourceLink} from '../components/LegalSourceLink.jsx';
 import {businessLabel,reviewDisplayMessage} from '../lib/harness.js';
 import {compareReviewHistory,historySources,reviewHistoryDetail,reviewHistoryList} from '../lib/review-history.js';
 import './review-history.css';
 
 const status=value=>businessLabel(value,'待核对');
-const label=row=>row.status==='INVALID'?'回执损坏 · '+row.run_id:
-  '第 '+row.revision+' 版 · '+status(row.status)+' · '+new Date(row.created_at).toLocaleString()+' · '+row.run_id.slice(0,8);
+const label=row=>'第 '+row.revision+' 版 · '+status(row.status)+' · '+displayDateTime(row.created_at);
 
 function RoundSummary({record}){
-  const {receipt,materials,scope,decisions}=record;
+  const {receipt,materials,decisions}=record;
   const checks=receipt.claim_review?.checks||[];
   const diagnostics=receipt.claim_review?.diagnostics||[];
   return <section className="history-summary">
     <h3>{label(record)}</h3>
-    <p>工作稿 {record.document_sha256} · 索引 {scope?.index_generation||'未登记'}</p>
     <p>{receipt.summary?.total??receipt.items.length} 段原文 · {checks.length} 项主张 · {decisions?.length||0} 条复核记录</p>
     <p>{Object.entries(receipt.summary?.counts||{}).map(([key,count])=>status(key)+' '+count).join(' · ')}</p>
     <details><summary>材料范围与版本</summary>
-      {Object.entries(materials||{}).map(([id,row])=><p key={id}>{row.kind||'材料'} · {id} · 版本 {row.document_version||'未登记'} · {row.sha256}</p>)}
+      {Object.entries(materials||{}).map(([id,row])=><p key={id}>{row.kind||'材料'} · 版本 {row.document_version||'未登记'}</p>)}
       {receipt.reuse&&<p>复用 {receipt.reuse.reused_fragment_ids?.length||0} 段 · 重核 {receipt.reuse.rerun_fragment_ids?.length||0} 段</p>}
     </details>
-    {!!diagnostics.length&&<details><summary>未核范围及诊断记录（{diagnostics.length}）</summary>
-      {diagnostics.map((row,index)=><p key={index}>{row.field||row.anchor_refs?.map(a=>a.quote||a.block_id).join(' · ')} · {reviewDisplayMessage(row.reason||'待核')}</p>)}
+    {!!diagnostics.length&&<details><summary>未核事项（{diagnostics.length}）</summary>
+      {diagnostics.map((row,index)=><p key={index}>{row.field||row.anchor_refs?.map(a=>a.quote).filter(Boolean).join(' · ')||'待核范围'} · {reviewDisplayMessage(row.reason||'待核')}</p>)}
     </details>}
     {record.limitations?.some(x=>x.reason==='EXTERNAL_SOURCE_HISTORY_SUMMARY_ONLY')&&<small>外部法源只保留历史摘要。</small>}
   </section>;
 }
 
 function Decisions({rows}){
-  return rows.map(row=><p key={row.decision_id}>{row.reviewer} · {({CONFIRMED:'已确认',NOT_APPLICABLE:'不适用',REVOKED:'已撤销'})[row.decision]||status(row.decision)} · {row.reason}
-    {row.inheritedFrom&&<small>继承自 {row.inheritedFrom.runId} · {row.inheritedFrom.decisionId}</small>}</p>);
+  return rows.map(row=><p key={row.decision_id}>{row.reviewer} · {({CONFIRMED:'已确认',NOT_APPLICABLE:'不适用',REVOKED:'已撤销'})[row.decision]||status(row.decision)} · {reviewDisplayMessage(row.reason)}
+    {row.inheritedFrom&&<small>沿用上一轮复核意见</small>}</p>);
 }
 
 function HistoryPage({rows,children}){
@@ -53,17 +53,20 @@ function ClaimDetail({record,claim}){
   return <div className="history-claim">
     <b>{claim.statement}</b>
     <p>{status(claim.status)} · {reviewDisplayMessage(claim.reason||'')}</p>
-    {(claim.anchors||[]).map((a,index)=><p key={index}>{a.block_id} · {a.start}–{a.end} · {a.quote}</p>)}
+    {(claim.anchors||[]).map((a,index)=><p key={index}>{a.quote||'原文缺失'}</p>)}
     {(claim.source_results||[]).map((source,index)=><p key={index}>{status(source.source_kind)} · {status(source.status)} · {reviewDisplayMessage(source.reason||'')}</p>)}
-    {references.map((ref,index)=><p key={index}>{status(ref.relation)} · {ref.document_id} · {ref.locator?.location?.position||'位置待核'} · {ref.quote}</p>)}
-    {legal.map((ref,index)=><p key={index}>{ref.identity?.name||ref.identity?.case_number||ref.citation_id} · {ref.identity?.provision} · {ref.verification?.source?.version} · {status(ref.status)}</p>)}
+    {references.map((ref,index)=><p key={index}>{status(ref.relation)} · {record.materials?.[ref.document_id]?.kind||'材料'} · {ref.locator?.location?.position||'位置待核'} · {ref.quote}</p>)}
+    {legal.map((ref,index)=><div key={index}>
+      <p>{[ref.identity?.name||ref.identity?.case_number||'法源',ref.identity?.provision,ref.verification?.source?.version,status(ref.status)].filter(Boolean).join(' · ')}</p>
+      {ref.verification?.source?.url&&<p><LegalSourceLink url={ref.verification.source.url}/></p>}
+    </div>)}
     <Decisions rows={decisions}/>
   </div>;
 }
 
 function Paragraphs({record}){
   return <HistoryPage rows={record.receipt.items}>{(item,index)=><p key={index}>
-    {item.text||item.fragment_id||'原文缺失'} · {status(item.result?.conclusion?.status)}
+    {item.text||'原文缺失'} · {status(item.result?.conclusion?.status)}
   </p>}</HistoryPage>;
 }
 

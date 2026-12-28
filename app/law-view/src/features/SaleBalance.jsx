@@ -1,5 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Button} from '../components/ui.jsx';
+import {SourceDetails} from '../components/LegalSourceLink.jsx';
+import {displayDate,displayMessageDates} from '../lib/date-input.js';
 import {calculationLabels,compareSaleRounds,kindFor,loanFormFields,saleFields,saleOptions,specialtyResults} from '../lib/sale-balance.js';
 import {nativeAvailable, previousReview} from '../lib/native.js';
 import {approvalEntry} from '../lib/claim-approval.js';
@@ -43,6 +45,7 @@ export function SaleBalanceSetup({target, rows, materials, checks, draft, locked
   const missing=options.filter(field=>!selected[field.key]).map(field=>field.label);
   let ruleIssue='';
   if(deadline)try{
+    if(!missing.length)deadlineEvidence(selected,originalNumber);
     const rule=deadlineRule(calendar);
     if(!missing.length)deadlineEvidence(selected,originalNumber,rule);
   }catch(error){ruleIssue=error.message;}
@@ -75,7 +78,7 @@ export function SaleBalanceSetup({target, rows, materials, checks, draft, locked
             setValues({...values,[field.key]:event.target.value});setAgreed(false);
           }}>
             <option value="">选择原文及来源</option>
-            {field.options.map(({row,source,value,id})=><option key={id} value={id}>{value&&value+' · '}{row.statement} · {sourceName(source)}</option>)}
+            {field.options.map(({row,source,value,id})=><option key={id} value={id}>{value&&(field.field==='date'?displayDate(value):value)+' · '}{row.statement} · {sourceName(source)}</option>)}
           </select>:<span>{option?.row.statement||'待确认'}</span>}
         </label>
         {option?<button className="link" type="button" onClick={()=>onSource(option.source)}>查看原件 · {sourceName(option.source)}</button>:
@@ -109,7 +112,8 @@ export function SaleBalanceSetup({target, rows, materials, checks, draft, locked
 export function SaleComparison({caseId,document,receipt,items}){
   const [history,setHistory]=useState(null);
   const runId=receipt?.historyRunId;
-  const enabled=nativeAvailable()&&runId&&receipt.specialtyConfiguration?.some(row=>['sale_balance','loan_balance','loan_interest'].includes(row.kind)&&row.state==='BOUND');
+  const hasFiling=Object.values(document.reviewContext?.checks||{}).some(choice=>choice.approved&&choice.procedureSourceIds?.length);
+  const enabled=nativeAvailable()&&runId&&(hasFiling||receipt.specialtyConfiguration?.some(row=>row.state==='BOUND'));
   useEffect(()=>{
     if(!enabled)return;
     let active=true;
@@ -123,14 +127,15 @@ export function SaleComparison({caseId,document,receipt,items}){
   if(!enabled||history?.runId!==runId||history.previous===null)return null;
   const rows=compareSaleRounds(receipt,history.previous,items,document.reviewContext);
   return <section className="sale-balance sale-comparison">
-    <h3>{rows.length&&rows.every(row=>row.after.kind===rows[0].after.kind)?calculationLabels[rows[0].after.kind]:'专项复算'} · 两轮对照</h3>
-    {rows.length===0&&<p className="warn">{history.error||'上一轮没有可唯一对应的复算原文。'}</p>}
+    <h3>{rows.length&&rows.every(row=>row.after.kind===rows[0].after.kind)?calculationLabels[rows[0].after.kind]||rows[0].after.label:'专项核验'} · 两轮对照</h3>
+    {rows.length===0&&<p className="warn">{history.error||'上一轮没有可唯一对应的专项原文。'}</p>}
     {rows.map(({before,after,change})=><div key={after.id}>
-      <p>{after.kind!=='sale_balance'&&calculationLabels[after.kind]+' · '}{after.target?.statement||after.calculation?.anchor?.quote}</p>
+      <p>{after.kind!=='sale_balance'&&(calculationLabels[after.kind]||after.label)+' · '}{after.target?.statement||after.calculation?.anchor?.quote}</p>
       <div className="sale-rounds">{[before,after].map((row,index)=><div key={index}>
         <b>{index?'本轮':'上一轮'} · {row.status}</b>
-        {row.details.length?row.details.map(line=><p key={line}>{line}</p>):<p>{row.reason}</p>}
-        {row.fragment&&<p>片段复算（全案仍待核） · {row.fragment.reason}</p>}
+        {row.details.length?<SourceDetails row={row}/>:<p>{displayMessageDates(row.reason)}</p>}
+        {row.gaps.map(line=><p key={line} className="warn">{line}</p>)}
+        {row.fragment&&<p>片段复算（全案仍待核） · {displayMessageDates(row.fragment.reason)}</p>}
         {(row.calculation?.references||row.fragment?.references)?.map(ref=><p key={ref.evidence_id+':'+ref.start}>{ref.quote}</p>)}
       </div>)}</div>
       {change&&<p><b>{change}</b></p>}
@@ -138,17 +143,17 @@ export function SaleComparison({caseId,document,receipt,items}){
   </section>;
 }
 
-export function SaleResults({document, receipt, item, items, claim, onGo, onSource, materials}) {
-  const rows=specialtyResults(receipt,items,document?.reviewContext).filter(row=>!item || (claim ? row.checkId===claim.check_id :
+export function SaleResults({document, receipt, item, items, claim, onGo, onSource, materials, legalOnly=false}) {
+  const rows=specialtyResults(receipt,items,document?.reviewContext).filter(row=>!legalOnly||['rule_applicability','structured_argument','case_comparison'].includes(row.kind)).filter(row=>!item || (claim ? row.checkId===claim.check_id :
     row.target?.fragment_id===item.fragmentId));
   return rows.map(row=><section className="sale-balance" key={row.id}>
     <h3>{calculationLabels[row.kind]||row.label} · {row.status}</h3>
     {document&&!item&&<small>{workingDocumentLabel(document)}</small>}
     <p>{row.target?.statement||row.calculation?.anchor?.quote}</p>
-    {row.details.map(line=><p key={line}>{line}</p>)}
-    {!row.details.length&&row.reason&&<p className="warn">{row.reason}</p>}
+    <SourceDetails row={row}/>
+    {!row.details.length&&row.reason&&<p className="warn">{displayMessageDates(row.reason)}</p>}
     {row.gaps.map(line=><p key={line} className="warn">{line}</p>)}
-    {row.fragment&&<p><b>片段复算（全案仍待核）</b> · {row.fragment.reason}</p>}
+    {row.fragment&&<p><b>片段复算（全案仍待核）</b> · {displayMessageDates(row.fragment.reason)}</p>}
     {(row.calculation?.references||row.fragment?.references)?.map((ref,index)=>{
       const material=materials.find(entry=>entry.id===ref.document_id);
       return <div key={index}><b>{material?.title||material?.name||ref.path||ref.evidence_id}</b> {ref.quote}

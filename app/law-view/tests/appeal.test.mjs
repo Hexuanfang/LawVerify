@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appealTargets,comparisonParameters,deadlineRule,deadlineEvidence} from '../src/lib/appeal.js';
+import {appealTargets,comparisonParameters,deadlineRule,deadlineEvidence,dispositionSuggestion} from '../src/lib/appeal.js';
 import {specialtyResults,saleReportLines,compareSaleRounds} from '../src/lib/sale-balance.js';
 
 const form={ruleId:'test',sourceUrl:'https://example.invalid/rule',effectiveFrom:'2025-01-01',effectiveUntil:'2025-12-31',
@@ -54,13 +54,38 @@ test('报告按同一原文比较期限，待填写及过期绑定不能显示�
   const current={document,historyRunId:'next',specialtyConfiguration:[config],caseReview:{calculations:[calculation]}};
   const previous={run_id:'old',document_sha256:'draft',receipt:{document,specialty_configuration:[config],
     case_review:{calculations:[{...calculation,calculated:'2025-06-02'}]}}};
-  assert.equal(compareSaleRounds(current,previous)[0].change,'复算截止日由 2025-06-02 变为 2025-06-03');
-  assert.match(saleReportLines(current)[0],/文书期限待核.*签收.*顺延至 2025-06-03/);
+  assert.equal(compareSaleRounds(current,previous)[0].change,'复算截止日由 2025/06/02 变为 2025/06/03');
+  assert.match(saleReportLines(current)[0],/文书期限待核.*签收.*顺延至 2025\/06\/03/);
   assert.doesNotMatch(saleReportLines(current)[0],/期限一致/);
   previous.receipt.case_review.calculations[0].inputs={...calculation.inputs,appellant:'乙'};
   assert.equal(compareSaleRounds(current,previous)[0].change,'');
   current.specialtyConfiguration=[{...config,state:'STALE'}];
-  assert.doesNotMatch(saleReportLines(current)[0],/2025-06-03/);
+  assert.doesNotMatch(saleReportLines(current)[0],/2025\/06\/03/);
+});
+
+test('单项原判预填须区分原判金额与改判金额，不能代替完整性确认',()=>{
+  const source={id:'a',text:'案号：A1\n判决如下：被告支付货款100元。'};
+  const row={claim:{element_type:'E-CLAIM'},statement:'请求改判被告支付货款60元'};
+  const form=dispositionSuggestion(row,source,'A1');
+  assert.equal(form.checkKind,'change_request');
+  assert.equal(form.items[0].values.amount,'100');
+  assert.equal(form.values.amount,'60');
+  assert.equal(form.complete,undefined);
+  assert.deepEqual(dispositionSuggestion(row,source,'A2'),{});
+  assert.deepEqual(dispositionSuggestion(row,{...source,text:source.text+'\n判决如下：被告支付利息10元。'},'A1'),{});
+  assert.deepEqual(appealTargets([{...row,statement:'原审案号：A1'}],{}),[]);
+});
+
+test('两轮原审判项对照按原文定位，审批前不得展示旧结论',()=>{
+  const document={sha256:'draft'};
+  const target={check_id:'c',statement:'请求改判',anchors:[{start:1,end:5,quote:'请求改判'}]};
+  const config={id:'a',kind:'appeal_comparison',checkId:'c',state:'BOUND'};
+  const current={document,historyRunId:'next',specialtyConfiguration:[config],claimReview:{checks:[target]},
+    caseReview:{issues:[{procedure_review:{checks:[{check_id:'c',code:'CHANGE_REQUESTED'}]}}]}};
+  const previous={run_id:'old',document_sha256:'draft',receipt:{document,specialty_configuration:[{...config,state:'NEEDS_APPROVAL'}],claim_review:current.claimReview}};
+  assert.equal(compareSaleRounds(current,previous)[0].change,'待批准 → 已关联改判请求');
+  previous.receipt.claim_review={checks:[{...target,anchors:[{...target.anchors[0],start:2}]}]};
+  assert.deepEqual(compareSaleRounds(current,previous),[]);
 });
 
 test('过期或重复判项结果不能写入报告',()=>{
@@ -88,4 +113,26 @@ test('一审文书对照只展示本轮匹配的原文，缺项和旧绑定不�
   assert.match(report(),/待核.*所选文书原文未全部核实/);
   context.checks.c.claimBinding='v2';
   assert.doesNotMatch(report(),/claim原文/);
+});
+
+test('一审补证前后按同一原文对照，每轮使用各自回执的已核实来源',()=>{
+  const anchor={start:0,end:4,quote:'答辩请求'};
+  const document={sha256:'draft'};
+  const prior={check_id:'old',binding:'v1',fragment_id:'p1',statement:anchor.quote,anchors:[anchor],
+    approval_state:'APPROVED',dispatch_state:'APPROVED_EXECUTED',status:'NEEDS_REVIEW',
+    result_refs:[{kind:'REVIEW_CHECK',result_id:'old',fragment_id:'p1'}],
+    source_results:[{source_kind:'PROCEDURE_SOURCE',required:true,reference_ids:['list']}]};
+  const oldCheck={check_id:'old',anchor,filing_type:'DEFENSE',verdict:'INDETERMINATE',missing_sources:['original_claim'],
+    references:[{evidence_id:'list'}]};
+  const previous={run_id:'first',document_sha256:document.sha256,receipt:{document,claim_review:{checks:[prior]},
+    items:[{fragment_id:'p1',result:{review:{first_instance:{checks:[oldCheck]}}}}]}};
+  const current={document,historyRunId:'second',claimReview:{checks:[{...prior,check_id:'new',binding:'v2',status:'SUPPORTED'}]}};
+  const check={...oldCheck,check_id:'new',verdict:'SUPPORTED',missing_sources:[],references:[{evidence_id:'list'},{evidence_id:'claim'}]};
+  const items=[{fragmentId:'p1',harnessResult:{review:{first_instance:{checks:[check]}}}}];
+  const context={checks:{new:{approved:true,claimBinding:'v2',anchors:[anchor],procedureSourceIds:['list','claim']}}};
+  const compare=()=>compareSaleRounds(current,previous,items,context);
+  assert.equal(compare()[0].change,'待核 → 对照完成');
+  assert.deepEqual(compare()[0].before.gaps,['缺少起诉状']);
+  prior.approval_state='UNAPPROVED';
+  assert.deepEqual(compare(),[]);
 });

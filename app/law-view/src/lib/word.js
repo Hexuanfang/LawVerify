@@ -1,6 +1,7 @@
 import { SuperDoc } from 'superdoc';
 import { loadFile, saveWorkingFile } from './files.js';
-import { dateLabel, referenceMark } from './review.js';
+import { referenceMark } from './review.js';
+import { displayDate, displayMessageDates } from './date-input.js';
 import { businessLabel } from './harness.js';
 
 const user = { name:'LawVerify', email:'review@example.invalid' };
@@ -94,9 +95,9 @@ const xmlEscape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':
 const paragraph=(value,title=false)=>`<w:p>${title?'<w:pPr><w:pageBreakBefore/></w:pPr>':''}<w:r>${title?'<w:rPr><w:b/><w:sz w:val="32"/></w:rPr>':''}<w:t xml:space="preserve">${xmlEscape(value)}</w:t></w:r></w:p>`;
 
 function conclusion(item) {
-  const parts=[item.status==='pass'?'整句通过':'确认保留',item.reason||'已确认当前表述'];
-  if(item.dateChecks)parts.push(`付款到期日 ${dateLabel(item.dateChecks.due)}；损失起算日 ${dateLabel(item.dateChecks.loss)}`);
-  if(item.linkedDate)parts.push('关联起算日 '+dateLabel(item.linkedDate));
+  const parts=[item.status==='pass'?'整句通过':'确认保留',displayMessageDates(item.reason)||'已确认当前表述'];
+  if(item.dateChecks)parts.push(`付款到期日 ${displayDate(item.dateChecks.due)}；损失起算日 ${displayDate(item.dateChecks.loss)}`);
+  if(item.linkedDate)parts.push('关联起算日 '+displayDate(item.linkedDate));
   if(item.supplement)parts.push('补充依据 '+item.supplement.title+' · '+item.supplement.detail);
   for(const ref of item.refs||[]){
     const candidate=ref.source?.status==='CANDIDATE_ONLY';

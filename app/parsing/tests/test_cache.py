@@ -86,6 +86,14 @@ class CacheTests(TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(recovered.pending, results[0].pending)
 
+    def test_desktop_cache_without_temporary_audit_files(self):
+        first = cache.parse_cached_visual(self.source, self.digest, None)
+        second = cache.parse_cached_visual(self.source, self.digest, None)
+        self.assertTrue(second.audit["cache_hit"])
+        self.assertEqual(first.regions, second.regions)
+        self.assertEqual(self.calls, [1])
+        self.assertEqual({p.name for p in self.root.iterdir()}, {"cache", "source.png"})
+
     def test_concurrent_identical_chunk_uses_one_inflight_receipt(self):
         directory = self.root / "requests"
         directory.mkdir()

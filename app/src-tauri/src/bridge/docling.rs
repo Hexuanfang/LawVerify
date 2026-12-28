@@ -164,6 +164,8 @@ pub(super) fn evidence_command(app: &AppHandle) -> Result<Command, String> {
         return Err("本机模型目录必须为绝对路径。".into());
     }
     command.env("LAWVERIFY_MODEL_CACHE_DIR", model_cache);
+    // 解析进程与案卷进程使用同一工作区的缓存，避免跨工作区删除共享数据。
+    command.env("LOCAL_EVIDENCE_OCR_CACHE_DIR", data.join("workspace-v1").join("ocr-v3-cache"));
     command.current_dir(project).args(["-I", "-B", "-X", "utf8", "-u", "-c",
         "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('desktop_backend', run_name='__main__')"]);
     #[cfg(windows)]

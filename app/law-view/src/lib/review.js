@@ -9,6 +9,11 @@ export const levels = ['充分支持','部分支持','不支持'];
 
 export const closed = item => ['pass','retained'].includes(item?.status);
 
+export function evidenceConflict(result){
+  return result?.evidence?.claims?.some(row=>['CONFLICT','CONTRADICTED','OPPOSED'].includes(row.verdict)||
+    row.references?.some(ref=>ref.relation==='OPPOSE'))||false;
+}
+
 export function documentTaskLabel(item) {
   if(item.status==='pending'&&item.originalText&&item.originalText!==item.text)return '正文已修订 · 待重核';
   if(closed(item)||item.status==='pending')return '';
@@ -43,7 +48,10 @@ export function authorizationOnly(result) {
 }
 
 export function needsSupply(item) {
-  return !closed(item) && (item.status==='missing'&&!authorizationOnly(item.harnessResult)||item.supplement?.pending||item.status==='waiting'&&!['impact','references','whole'].includes(item.step));
+  const result=item.harnessResult;
+  const interrupted=['INCOMPLETE','INVALID_INPUT'].includes(result?.conclusion?.status);
+  const missing=item.status==='missing'&&(!interrupted||result.evidence?.claims?.some(claim=>claim.missing?.length));
+  return !closed(item) && (missing||item.supplement?.pending||item.status==='waiting'&&!['impact','references','whole'].includes(item.step));
 }
 
 export function priorityItem(items) {
@@ -64,6 +72,7 @@ export function referenceMark(item, ref) {
 export function referenceRisk(item,ref) {
   const mark=referenceMark(item,ref);
   if(mark)return mark!==verdicts[ref.kind]?.[0];
+  if(ref.source?.relation==='OPPOSE')return true;
   if(ref.risk!==undefined)return Boolean(ref.risk);
   return /不能|缺少|缺失|冲突|矛盾|待核|未核|未完成|区别|不一致|不适用/.test(ref.reason||'');
 }

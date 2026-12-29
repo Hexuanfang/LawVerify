@@ -4,7 +4,7 @@ import {DateInput} from '../components/DateInput.jsx';
 import {displayDate} from '../lib/date-input.js';
 import {reviewDisplayMessage} from '../lib/harness.js';
 import {defaultServicePermissions} from '../lib/service-permissions.js';
-import {sourcePosition,approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,selectedBatchEntries,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals,subjectRegistration} from '../lib/claim-approval.js';
+import {sourcePosition,approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,selectedBatchEntries,approvePendingGroups,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals,subjectRegistration} from '../lib/claim-approval.js';
 import {nativeAvailable,workspace} from '../lib/native.js';
 import {ClaimPreparation} from './ClaimPreparation.jsx';
 import {calculationLabels,saleConfigurations,saveSale,removeSale} from '../lib/sale-balance.js';
@@ -14,7 +14,7 @@ import {bindLegal,draftCitation,legalLabels} from '../lib/legal-specialties.js';
 import {PlanMetadata} from './PlanMetadata.jsx';
 import './review-setup-summary.css';
 
-const documentTypes=[['民事起诉状','民事起诉状'],['答辩状','民事答辩状'],['代理词','代理意见'],['上诉状','上诉状'],['仲裁申请书','仲裁申请书'],['仲裁答辩书','仲裁答辩书'],['仲裁反请求申请书','仲裁反请求申请书']];
+const documentTypes=[['民事起诉状','民事起诉状'],['答辩状','民事答辩状'],['代理词','代理意见'],['上诉状','上诉状'],['仲裁申请书','仲裁申请书'],['仲裁答辩书','仲裁答辩书'],['仲裁反请求申请书','仲裁反请求申请书'],['其他文书','其他文书']];
 const caseTypes=['买卖合同纠纷','民间借贷纠纷','服务合同纠纷'];
 const reviewScopes=[['full','全部事实、证据及法律依据'],['facts_evidence','事实与证据'],['facts_amounts','事实、金额及期限']];
 const legacyScopes={facts:'事实、证据及法律依据',requests:'诉讼请求或答辩请求'};
@@ -285,6 +285,27 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
       return {...previous,entries:{...previous.entries,...entries}};
     });
   }
+  // 全部定位和校验完成后只写一次草稿，仍由用户单独启动智能核验。
+  async function approveAll(rows,groups,activeId,locate,signal){
+    if(!pending||referenceOnly||busy||saving||draftLoading||draftSaving||settingsDirty||finalizing.current)return;
+    finalizing.current=true;
+    setSaving(true);
+    try{
+      const current=effectiveApprovalDraft(rows,draft,document,upstream,checkValue,choiceIssue);
+      const {entries,approved,remaining}=await approvePendingGroups(groups,current,checkValue,validation,locate);
+      if(signal.aborted)return;
+      const next=remaining[0]||activeId;
+      const saved=await persistDraft(previous=>{
+        if(previous!==draft||previous.identity!==draftIdentity)throw new Error('主张清单已变化，请重新核对。');
+        return {...previous,lastSelected:next,entries:{...previous.entries,...entries}};
+      });
+      if(!saved)return;
+      setSelectedCandidate(next);
+      return {approved,remaining:remaining.length};
+    }catch(issue){
+      if(!signal.aborted)setError('未能批量批准，请重试。'+(issue.message||''));
+    }finally{finalizing.current=false;setSaving(false);}
+  }
   async function finalize(rows,effectiveDraft=draft){
     if(!pending||saving||busy||draftLoading||draftSaving||settingsDirty||finalizing.current)return false;
     finalizing.current=true;
@@ -406,7 +427,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
         </div>
     </div></section></aside>}</div>
   </aside>:null;
-  return <form className="claim-preparation-form" onSubmit={stage===2?save:event=>event.preventDefault()}><ClaimPreparation settings={settings} legal={legal} arbitration={arbitration} appeal={appeal} sale={sale} record={record} document={document} upstream={upstream} checks={referenceOnly?[]:visibleChecks} selected={selectedCandidate} setSelected={remember} checkValue={checkValue} draft={draft} pending={pending} referenceOnly={referenceOnly} onDecide={decide} onSourceChange={changeSource} onApproveBatch={approveBatch} onFinalize={finalize} onReopen={()=>save(null,true)} choiceIssue={choiceIssue} renderChoiceEditor={(row,value,onChange,onSource,readOnly=false,legalOptions)=>
+  return <form className="claim-preparation-form" onSubmit={stage===2?save:event=>event.preventDefault()}><ClaimPreparation online={online} settings={settings} legal={legal} arbitration={arbitration} appeal={appeal} sale={sale} record={record} document={document} upstream={upstream} checks={referenceOnly?[]:visibleChecks} selected={selectedCandidate} setSelected={remember} checkValue={checkValue} draft={draft} pending={pending} referenceOnly={referenceOnly} onDecide={decide} onSourceChange={changeSource} onApproveBatch={approveBatch} onApproveAll={approveAll} onFinalize={finalize} onReopen={()=>save(null,true)} choiceIssue={choiceIssue} renderChoiceEditor={(row,value,onChange,onSource,readOnly=false,legalOptions)=>
     <SourcePreference key={row.candidate_id} readOnly={readOnly} legalOptions={legalOptions} row={row} value={value} materials={state.materials} materialRows={upstream.materials}
       statuteLookup={legal?Boolean(online&&state.legal.statutes):undefined} researchLabel={researchConfirmed?researchLabel:''}
       caseInfo={state.case} filings={procedureSources} record={record} onChange={onChange} onSource={onSource}/>} validateChoice={(row,value)=>approvalIssue(row,boundCheckChoice(row,value),validation)} busy={busy||draftLoading} saving={saving||draftSaving} error={error} onContinue={onContinue} onSettings={()=>onStage(2)} onClaimPage={referenceOnly?null:onClaimPage} onClaimEdit={referenceOnly?null:onClaimEdit} reviewer={reviewer}/></form>;

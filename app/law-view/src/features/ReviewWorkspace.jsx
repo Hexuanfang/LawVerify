@@ -12,6 +12,7 @@ import { reviewRunAction } from '../lib/review-run-action.js';
 import { statuteRevision } from '../lib/review-findings.js';
 import { supplementTaskState, supplementStates } from '../lib/supplement-tasks.js';
 import { ReviewPanel } from './ReviewPanel.jsx';
+import { isLegalKind } from '../lib/review-references.js';
 import { pendingEditReview } from '../lib/claim-adjustment.js';
 import { WorkflowShell } from '../components/WorkflowShell.jsx';
 import { WorkflowSourceDrawer } from '../components/WorkflowSourceDrawer.jsx';
@@ -177,7 +178,7 @@ export function ReviewWorkspace({workflow,report,reportBusy,onCloseReport,record
         <div className="between">
           <small>{item?.section||'当前复核事项'}</small>
           <div className="scene-verdict">
-            {item&&(selectedRow?.systemCategory?<FindingBadge category={selectedRow.systemCategory}/>:<Status status={inspectorStatus} label={selectedRow?.label||statusText(item)}/>)}
+            {item&&(selectedRow?.systemCategory?<FindingBadge label={selectedRow.statusLabel} category={selectedRow.systemCategory}/>:<Status status={inspectorStatus} label={selectedRow?.label||statusText(item)}/>)}
             {decisionDone&&<span className="status green">律师已处理</span>}
           </div>
         </div>
@@ -190,12 +191,12 @@ export function ReviewWorkspace({workflow,report,reportBusy,onCloseReport,record
         </div>
       </header>
       {item&&!supply&&!editing&&<div className="tabs finding-tabs" role="group" aria-label="当前主张详情">
-        <button className={!showItemHistory&&!['law','case'].includes(selection.citation?.kind)?'active':''} onClick={()=>{setShowItemHistory(false);onCitation(null);}}>证据与反证</button>
-        <button className={!showItemHistory&&['law','case'].includes(selection.citation?.kind)?'active':''} onClick={()=>{setShowItemHistory(false);onCitation({kind:item.refs.some(ref=>ref.kind==='law')?'law':'case'});}}>法源与关联</button>
+        <button className={!showItemHistory&&!isLegalKind(selection.citation?.kind)?'active':''} onClick={()=>{setShowItemHistory(false);onCitation(null);}}>证据与反证</button>
+        <button className={!showItemHistory&&isLegalKind(selection.citation?.kind)?'active':''} onClick={()=>{setShowItemHistory(false);onCitation({kind:item.refs.some(ref=>ref.kind==='law')?'law':'case'});}}>法源</button>
         <button className={showItemHistory?'active':''} onClick={()=>setShowItemHistory(true)}>处理记录</button>
       </div>}
       <div ref={inspector} className="inspector-scroll">{showItemHistory&&item&&!supply&&!editing?<section className="pad finding-history"><h3>当前处理记录</h3>{item.reason&&<p>{displayMessageDates(item.reason)}</p>}{item.note&&<p>备注 · {item.note}</p>}{(record.history||[]).filter(entry=>entry.itemId===item.id).map((entry,index)=><div className="list-row" key={index}><div><small>{displayDateTime(entry.time)}</small><p>{displayMessageDates(entry.message)}</p></div></div>)}{!(record.history||[]).some(entry=>entry.itemId===item.id)&&<p className="muted">当前主张尚无操作记录。</p>}<Button onClick={()=>setShowItemHistory(false)}>返回当前核验</Button></section>:referenceOnly?<section className="inspector-empty"><Icon name="file" size={30}/><h2>专项对照文书</h2><p>当前文书已确认为历史或对方文书，可供本案专项原文对照。</p>{onPreparation&&<Button primary onClick={()=>onPreparation(2)}>调整文书用途</Button>}</section>:
-        <ReviewPanel canUseCloud={workflow.canUseCloud} key={`${item?.id||'empty'}:${item?.step||''}:${item?.status||''}`} record={record} item={item} citation={selection.citation} supply={supply} editing={editing} busy={busy} error={error} onSource={openSource} activeClaimId={activeClaim?.check_id} fragmentOnly={fragmentOnly} onClaimDraft={(key,value)=>setClaimDrafts(previous=>({...previous,[key]:value}))} claimDrafts={claimDrafts} onRelatedClaim={claim=>{const target=record.items.find(row=>row.docId===doc?.id&&row.fragmentId===claim.fragment_id);if(target)pick(target.id,null,claim.check_id);}} onLocateClaim={locateClaim} onPrepareClaims={onPreparation?()=>allowed()&&onPreparation(3,doc.id):null} onClaimRecheck={onClaimRecheck?(claim,intent)=>onClaimRecheck(doc,[{checkId:claim.check_id,binding:claim.binding}],{intent}):null} onCitation={onCitation} onSupply={openSupply} onSupplyCancel={()=>setSupply('')} onEdit={openEdit} onNext={scopePosition>=0&&scopePosition<scoped.length-1?()=>go(1):null} onReport={onReport} onRecommended={onRecommended} roundEnd={roundEnd} roundAction={roundAction} onStartReview={startCurrent} preparationReady={canStartSelected} revisionPending={revisionPending} {...callbacks}/>}</div></aside>
+        <ReviewPanel canUseCloud={workflow.canUseCloud} key={`${item?.id||'empty'}:${item?.step||''}:${item?.status||''}`} record={record} item={item} citation={selection.citation} supply={supply} editing={editing} busy={busy} error={error} onSource={openSource} activeClaimId={activeClaim?.check_id} fragmentOnly={fragmentOnly} onClaimDraft={(key,value)=>setClaimDrafts(previous=>({...previous,[key]:value}))} claimDrafts={claimDrafts} onRelatedClaim={claim=>{const target=record.items.find(row=>row.docId===doc?.id&&row.fragmentId===claim.fragment_id);if(target)pick(target.id,null,claim.check_id);}} onLocateClaim={locateClaim} onPrepareClaims={onPreparation?()=>allowed()&&onPreparation(3,doc.id):null} onClaimRecheck={onClaimRecheck?(claim,intent)=>onClaimRecheck(doc,[{checkId:claim.check_id,binding:claim.binding}],{intent}):null} onCitation={onCitation} onSupply={openSupply} onSupplyCancel={()=>setSupply('')} onEdit={openEdit} onNext={scopePosition>=0&&scopePosition<scoped.length-1?()=>go(1):null} onReport={onReport} onRecommended={onRecommended} roundEnd={roundEnd} roundAction={roundAction} needsClaimReview={selectedRow?.needsClaimReview} claimReviewReason={selectedRow?.claimReviewReason} onContinue={resume&&canStartSelected?startCurrent:null} onStartReview={startCurrent} preparationReady={canStartSelected} revisionPending={revisionPending} {...callbacks}/>}</div></aside>
     {sourceRef&&<WorkflowSourceDrawer key={sourceRef.material+':'+(sourceRef.page||'unknown')} material={record.materials.find(material=>material.id===sourceRef.material)} quote={sourceRef.quote} page={sourceRef.page??null} onClose={()=>setSourceRef(null)} onManage={ref=>onMaterials(ref)}/> }
   </div></WorkflowShell>;
 }

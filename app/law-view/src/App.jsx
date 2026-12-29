@@ -23,7 +23,7 @@ import { reviseWord, exportReviewedWord } from './lib/word.js';
 import {saleReportLines} from './lib/sale-balance.js';
 import {caseReportLines} from './lib/case-findings.js';
 import { canPass, changeMaterial, closed, confirmMaterialChange, markReferences, needsSupply, priorityItem, registerSupplement, updateItem } from './lib/review.js';
-import { canResumeReview, claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsConnectionRecovery, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
+import { canResumeReview, pendingEvidenceCompletion, claimReviewFragmentReady, claimReviewReady, claimReviewNote, importHarnessReceipt, isReviewTarget, needsConnectionRecovery, needsRevisionReview, pendingReviewDocuments, rebindRevisionContext, recordClaimDecision, reviewCaseCause, reviewDisplayMessage, reviewReceiptMessage, revisedReviewItem, revisionReviewRequestMatches } from './lib/harness.js';
 import { finishHarnessProgress, mergeHarnessProgress } from './lib/harness-run.js';
 import { accountRequest, checkReviewRecovery, claimDecompositionPage, currentReview, deleteWorkspaceCase, editClaim, fromSnapshot, loadCases, nativeAvailable, preparationStatus, runPreparation, runReview, saveWord, toSnapshot, workspace } from './lib/native.js';
 import { applyMaterialDraft, needsMaterialParsing, materialBlocksPlan, invalidateExcludedEvidence } from './lib/material-scope.js';
@@ -526,13 +526,14 @@ export function App(){
     if(preparation?.key===prepKey&&preparation.state==='ready'&&result?.result.ready)return;
     await prepareCase(record,{show:true,resumeStage:requested,documentId:document.id,viewSaved:Boolean(record.harnessReceipts?.[document.id]?.claimReview)});
   }
-  function continueCaseFlow(documentId=null){
+  function continueCaseFlow(documentId=null,completeEvidence=false){
     const document=record.documents.find(row=>row.id===(typeof documentId==='string'?documentId:selection.documentId))||record.documents.find(isReviewTarget);
     if(!document){setView('case');return;}
     caseFlow.current=null;
     if(!isReviewTarget(document)){setView('case');return;}
     if(!document.reviewContext?.confirmed||document.reviewContext.claimConfirmationPending){showPreparation(document.reviewContext?.confirmed?3:2,document.id);return;}
-    if(!pendingReviewDocuments(record).some(row=>row.id===document.id)){openDocument(document.id);return;}
+    if(!pendingReviewDocuments(record).some(row=>row.id===document.id)&&
+       !(completeEvidence&&canUseCloud()&&pendingEvidenceCompletion(record,document))){openDocument(document.id);return;}
     startReview(document.id,false,{fromApproval:true});
   }
   function retryPreparation(){

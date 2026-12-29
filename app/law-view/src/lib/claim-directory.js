@@ -1,7 +1,7 @@
 import { caseDocuments } from './case-documents.js';
 import { claimDecisionCurrent } from './harness.js';
 import { claimTitle } from './claim-adjustment.js';
-import { closed,statusLabels } from './review.js';
+import { closed,evidenceConflict,statusLabels } from './review.js';
 import { reviewFindings } from './review-findings.js';
 
 export const fragmentReviewId='';
@@ -27,7 +27,7 @@ function rowsForCase(record,documents){
     const stale=Boolean(statuses.get(item.docId)?.stale),referenceOnly=statuses.get(item.docId)?.state==='reference';
     if(!claims.length||stale){
       const done=!stale&&closed(item),conflict=!stale&&!done&&item.status!=='pending'&&(
-        item.harnessResult?.evidence?.claims?.some(claim=>claim.verdict==='CONTRADICTED')||Object.values(item.marks||{}).includes('矛盾'));
+        evidenceConflict(item.harnessResult)||Object.values(item.marks||{}).includes('矛盾'));
       const state=stale?'warn':done?'ok':conflict?'error':item.status==='pending'?'pending':'warn';
       return [{item,id:item.id,title:item.title,done,state,stale,referenceOnly,
         label:stale?'当前版本待核验':conflict?'存在冲突 · 待处理':statusLabels[item.status]||'待核验'}];
@@ -82,6 +82,11 @@ export function claimDirectory(record,documentId,mode='doc',filter='all',query='
       .map(row=>[JSON.stringify([row.itemId,row.claimId||null]),row]));
     for(const row of caseRows){
       const found=findings.get(JSON.stringify([row.item.id,row.claim?.check_id||null]));
+      if(!row.fragmentOnly){
+        row.needsClaimReview=found?.needsClaimReview;
+        row.claimReviewReason=found?.claimReviewReason;
+        row.statusLabel=found?.statusLabel;
+      }
       row.systemCategory=row.fragmentOnly
         ? (row.done ? (row.item.status==='retained'?'retained':'confirmed') : 'review')
         : found?.category||(row.state==='error'?'conflict':row.state==='warn'?'review':'supported');

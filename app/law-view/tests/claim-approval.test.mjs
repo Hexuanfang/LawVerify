@@ -1,10 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {batchCandidates,selectedBatchEntries,savedApprovalProgress,savedGroupDecision,subjectRegistration} from '../src/lib/claim-approval.js';
+import {approvePendingGroups,batchCandidates,selectedBatchEntries,savedApprovalProgress,savedGroupDecision,subjectRegistration} from '../src/lib/claim-approval.js';
 import {approvalIdentity,approvalStorageKey,readApprovalDraft,saveApprovalDraft,restoreApprovalDraft,approvalEntry,approvalRowIdentity,boundCheckChoice,currentCheckChoice,canApproveClaim,approvalIssue,approvalTotals,bulkApprovalEntries,finalizeClaimChoices,loadClaimRows,originalApprovalBindings,claimApprovalBindings,groupClaimRows,approvalGroupDecision,approvalGroupTotals} from '../src/lib/claim-approval.js';
 
 const row=(id='one',changes={})=>({candidate_id:id,statement:'已支付100元',anchors:[{start:3,end:10,quote:'已支付100元'}],claim:{binding:'binding-'+id},fragmentId:'fragment-'+id,state:'VERIFIED',sources:[{id:'source',version:'v1'}],...changes});
 const validation={materialTypes:['收款凭证'],caseInfo:{plaintiff:'甲',defendant:'乙',side:'原告'},procedureSources:[{id:'filing'}]};
+
+test('跨页批准只处理传入范围的待批准组，保留旧决定和原文绑定',async()=>{
+  const rows=Array.from({length:207},(_,i)=>row('r'+i,{anchors:[{start:i*10,end:i*10+7,quote:'已支付100元'}]}));
+  const draft=state({r1:entry(rows[1],'approved',choice(rows[1])),r2:entry(rows[2],'deferred',{})});
+  const original=row('original',{originalScope:true,state:'UNRESOLVED',anchors:rows[3].anchors});
+  const groups=groupClaimRows([...rows,original]);
+  let lookups=0;
+  const result=await approvePendingGroups(groups.slice(1),draft,()=>({approved:false}),validation,async()=>{lookups++;return true;});
+  assert.equal(result.approved,204);
+  assert.equal(lookups,1);
+  assert.deepEqual(result.remaining,[]);
+  assert.equal(Object.keys(result.entries).length,205);
+  assert.deepEqual(Object.keys(draft.entries),['r1','r2']);
+  for(const key of ['r0','r1','r2'])assert.equal(result.entries[key],undefined);
+  const saved=state({...draft.entries,...result.entries});
+  assert.equal(originalApprovalBindings([original],saved).original.decision,'approved');
+  assert.equal(claimApprovalBindings(rows,saved).r206.decision,'approved');
+  assert.equal(saved.entries.original.choice.approved,false);
+});
+
+test('某成员配置无效或任一原文无法唯一定位时整组保留，其他组继续',async()=>{
+  const invalid=row('invalid'),ordinary=row('ordinary');
+  const ambiguous=row('ambiguous',{anchors:[...ordinary.anchors,{start:50,end:52,quote:'重复'}]});
+  const valid=row('valid',{anchors:[{start:10,end:12,quote:'有效'}]});
+  const groups=groupClaimRows([ordinary,invalid,ambiguous,valid,row('manual',{manualOnly:true,anchors:[]})]);
+  const result=await approvePendingGroups(groups,state({}),r=>r===invalid?{...choice(r),evidenceId:'gone'}:{approved:false},
+    validation,async quote=>quote!=='重复');
+  assert.equal(result.approved,1);
+  assert.deepEqual(result.remaining,['ordinary','ambiguous']);
+  assert.deepEqual(Object.keys(result.entries),['valid']);
+});
 const choice=r=>boundCheckChoice(r,{approved:true,issue:'付款',kinds:['收款凭证'],evidenceId:'source',facts:{amount:'100元'}});
 const entry=(r,decision,config)=>({binding:approvalRowIdentity(r),decision,choice:config});
 const state=entries=>({identity:'identity',entries,lastSelected:null});

@@ -1,5 +1,6 @@
 import { businessLabel, claimDecisionCurrent, fieldReviewCurrent, providerProblems, reviewDiagnosticGroups, reviewDisplayMessage } from './harness.js';
-import { closed, needsSupply } from './review.js';
+import { closed, evidenceConflict, needsSupply } from './review.js';
+import { claimReviewAction, interruption } from './claim-review-action.js';
 
 export const findingGroups = [
   ['conflict', '证据冲突'], ['missing', '缺少必要依据'], ['legal', '法源待核'],
@@ -71,19 +72,10 @@ function legalFindings(item) {
   return [...new Map(failures.map(row => [row.key, row])).values()];
 }
 
-function claimCategory(claim) {
-  if (claim.dispatch_state === 'NOT_EXECUTED' || claim.status === 'INCOMPLETE') return 'incomplete';
-  if (claim.status === 'CONTRADICTED' || claim.source_results?.some(source => source.status === 'CONTRADICTED')) return 'conflict';
-  if (claim.source_results?.some(source => source.required && ['STATUTE', 'PRECEDENT'].includes(source.source_kind) && source.status !== 'SUPPORTED')) return 'legal';
-  if (claim.status === 'MISSING_EVIDENCE') return 'missing';
-  if (claim.status === 'SUPPORTED' && !claim.source_results?.some(source => source.required && source.status !== 'SUPPORTED')) return 'supported';
-  return 'review';
-}
-
 function itemCategory(item) {
   const status = item.harnessResult?.conclusion?.status;
-  if (['INCOMPLETE', 'INVALID_INPUT'].includes(status) || item.status === 'pending') return 'incomplete';
-  if (item.harnessResult?.evidence?.claims?.some(claim => claim.verdict === 'CONTRADICTED') || Object.values(item.marks || {}).includes('矛盾')) return 'conflict';
+  if (['INCOMPLETE', 'INVALID_INPUT'].includes(status) || item.status === 'pending') return needsSupply(item)?'missing':'incomplete';
+  if (evidenceConflict(item.harnessResult) || Object.values(item.marks || {}).includes('矛盾')) return 'conflict';
   if (needsSupply(item)) return 'missing';
   if (item.status === 'retained') return 'retained';
   if (status === 'ALL_CHECKED_SUPPORTED') return 'supported';
@@ -117,7 +109,8 @@ export function reviewFindings(record, documentRows) {
       const match = fragmentItems.get(claim.fragment_id||linked?.item.fragmentId);
       const item = match?.item;
       const canLocate = Boolean(item && claim.anchors?.some(anchor => anchor.quote && item.text?.includes(anchor.quote)));
-      const category = canLocate ? claimCategory(claim) : 'incomplete';
+      const action = claimReviewAction(claim, item?.harnessResult, false, item?.refs);
+      const category = canLocate ? action.category : 'incomplete';
       if (item) {
         if (!mapped.has(item.id)) mapped.set(item.id, new Set());
         mapped.get(item.id).add(category);
@@ -134,9 +127,10 @@ export function reviewFindings(record, documentRows) {
           sourceReasons.push([failure.title, failure.reason].filter(Boolean).join(' · '));
         }
       }
-      const detail = [...new Set([...sourceReasons, claim.reason && reviewDisplayMessage(claim.reason),
+      const detail = [...new Set([...sourceReasons, action.reason || (claim.reason && reviewDisplayMessage(claim.reason)),
         ...[...(linked?.reasons||[])].map(reviewDisplayMessage), !canLocate && '当前主张尚无法绑定可定位的核验原文。'].filter(Boolean))].join(' · ');
       findings.push({ ...base, id: JSON.stringify([document.id, 'claim', claim.check_id]), category,
+        statusLabel: action.statusLabel, needsClaimReview: action.id==='prepare', claimReviewReason: action.reason,
         title: claim.statement, detail, itemId: canLocate ? item.id : undefined, claimId: canLocate && claim.fragment_id ? claim.check_id : undefined, itemOrder:match?.index,
         reviewState: category === 'supported' && claimDecisionCurrent(receipt, claim) ? '律师已确认' : '待复核' });
     }
@@ -145,6 +139,7 @@ export function reviewFindings(record, documentRows) {
       const categories = mapped.get(item.id);
       const needsSeparateRisk = ['conflict','missing','incomplete'].includes(category) && !categories?.has(category);
       if (category && (!categories || needsSeparateRisk)) findings.push({ ...base, id: JSON.stringify([document.id, 'fragment', item.id]), category,
+        statusLabel: category==='incomplete'?interruption(item.harnessResult)?.statusLabel:undefined,
         title: item.title || item.text, detail: reviewDisplayMessage(item.reason), itemId: item.id, itemOrder,
         reviewState: ['supported','confirmed','retained'].includes(category) && closed(item) ? '律师已处理' : '待复核' });
       for (const {key, title, reason} of failuresByItem.get(item.id) || []) {

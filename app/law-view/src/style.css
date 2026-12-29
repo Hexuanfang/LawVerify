@@ -1126,6 +1126,20 @@ del {color:var(--danger);text-decoration-color:#ab6544;}ins {color:var(--brand);
 .law-workflow .prototype-claim-section {flex: 1; display: flex; flex-direction: column; margin-bottom: 0;}
 .law-workflow .prototype-claim-detail {display: flex; flex-direction: column; flex: 1;}
 .law-workflow .prototype-claim-detail .claim-decision-area {margin-top: auto;}
+.review-evidence-list {display:grid;gap:8px;margin:8px 0 12px;min-width:0;}
+.review-evidence-row {display:grid;gap:6px;width:100%;min-width:0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:white;text-align:left;color:inherit;overflow-wrap:anywhere;}
+.review-evidence-row:hover,.review-evidence-row:focus-visible {background:#f7faff;border-color:#94afe6;}
+.review-evidence-title {display:flex;align-items:center;gap:8px;font-size:14px;}
+.review-evidence-title b {flex:1;min-width:0;}
+.review-evidence-title .icon {flex:none;color:var(--brand);}
+.evidence-role {flex:none;font-size:12px;font-weight:600;padding:3px 6px;border-radius:5px;background:#eff3f8;color:#4c617b;}
+.evidence-role[data-relation=OPPOSE] {background:#ffedeb;color:#ad352e;}
+.evidence-role[data-relation=SUPPORT] {background:#e5f5ef;color:#126a55;}
+.review-evidence-text {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#40516a;font-size:13px;line-height:1.65;}
+.review-evidence-row small {font-size:12px;color:#536987;}
+.review-candidates {margin:8px 0 12px;}
+.review-candidates summary {cursor:pointer;font-size:14px;font-weight:600;padding:6px 0;}
+.review-candidates summary span {font-weight:400;font-size:12px;color:#805409;}
 .review-desktop-notice {display: none;}
 .law-workflow .claim-preparation-detail {padding-inline: 13px;}
 .claim-source-heading {display: flex; gap: 10px; align-items: center; min-width: 0;}

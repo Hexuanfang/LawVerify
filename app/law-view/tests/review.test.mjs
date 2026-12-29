@@ -43,6 +43,12 @@ test('automatic recovery requires a saved partial receipt and only transient fai
   assert.equal(needsConnectionRecovery({...receipt,history_run_id:null}),false);
   assert.equal(needsConnectionRecovery({...receipt,reuse:{claimSelection:{}}}),false);
   assert.equal(needsConnectionRecovery({...receipt,items:[item('MODEL_REQUEST_UNCONFIRMED')]}),false);
+  const split=item('UNPROCESSED_FRAGMENT');
+  split.result.evidence.issues[0].stage='split';
+  assert.equal(needsConnectionRecovery({...receipt,items:[split]}),false);
+  split.result.evidence.unprocessed_spans=[{start:56,end:77}];
+  assert.equal(needsConnectionRecovery({...receipt,items:[split]}),true);
+  assert.equal(needsConnectionRecovery({...receipt,items:[split,item('CASE_BUDGET_EXCEEDED')]}),false);
   for(const code of ['MCP_EGRESS_NOT_AUTHORIZED','CASE_BUDGET_EXCEEDED','MODEL_TRANSFER_NOT_ALLOWED','INVALID_SPLIT']){
     assert.equal(needsConnectionRecovery({...receipt,items:[...receipt.items,item(code)]}),false);
   }

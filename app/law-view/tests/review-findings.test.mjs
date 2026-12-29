@@ -14,6 +14,12 @@ const claim=(id,fragmentId,status,extra={})=>({check_id:id,fragment_id:fragmentI
 const item=(id,text,status)=>({id,fragmentId:id,text,title:text,harnessResult:{conclusion:{status}}});
 const findings=record=>reviewFindings(record,caseDocuments(record,false));
 
+test('同段正反证据混合的 CONFLICT 必须出现在冲突列表',()=>{
+  const row=item('f1','原文甲','REVIEW_REQUIRED');
+  row.harnessResult.evidence={claims:[{verdict:'CONFLICT',references:[{relation:'SUPPORT'},{relation:'OPPOSE'}]}]};
+  assert.equal(findings(scenario([],[row]))[0].category,'conflict');
+});
+
 test('expired statute replacement is a draft for the unique current anchor only',()=>{
   const source={locator:'第五百七十七条',authority:'合成来源',version:'v2'};
   const reference={kind:'statute',citation_id:'legal-1',status:'REVIEW_REQUIRED',anchor:{quote:'《示例旧法》第一条'},

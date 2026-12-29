@@ -4,6 +4,8 @@ import { levels, materialText, originalMaterialText, refKinds, referenceMark, re
 import { displayDate, displayMessageDates } from '../lib/date-input.js';
 import {LegalSourceLink} from '../components/LegalSourceLink.jsx';
 
+import { evidenceLabel, isLegalKind, referenceScope } from '../lib/review-references.js';
+
 const points=[
   ['交付与验收',['delivery','shipping']],
   ['付款到期日',['payment','invoice','duty','receiptCase']],
@@ -131,7 +133,7 @@ function ReferencePair({record,item,ref,point,locked,onSource,onMark,onLinkSourc
   return <div className={'reference-pair '+(compact?'pair-compact':'')}>
     <section className="reference-match" data-reference-match>
       <h3 className="pair-heading"><Icon name="book" size={16}/>引用对照</h3>
-      {!compact&&<div className="pair-identity"><span className={'source-icon '+ref.kind}><Icon name={typeIcons[ref.kind]||'file'} size={20}/></span><div><h4>{sourceName(record,ref)}</h4><p>{sourceIdentity(ref,material)}</p></div></div>}
+      {!compact&&<div className="pair-identity"><span className={'source-icon '+ref.kind}><Icon name={typeIcons[ref.kind]||'file'} size={20}/></span><div><h4>{sourceName(record,ref)}</h4><p>{ref.kind==='evidence'&&evidenceLabel(ref)+' · '}{sourceIdentity(ref,material)}</p></div></div>}
       <blockquote className="document-quotation">“{documentQuote(record,item,ref,point)}”</blockquote>
       <div className="pair-verdicts" role="group" aria-label={sourceName(record,ref)+'核验判断'}>{(verdicts[ref.kind]||[]).map(value=><button key={value} disabled={locked} aria-pressed={mark===value} className={mark===value?(value===verdicts[ref.kind][0]?'chosen positive':'chosen caution'):''} onClick={()=>onMark([ref.id],value)}>{value}</button>)}</div>
     </section>
@@ -150,8 +152,10 @@ function Compare({record,refs,initial,onClose}){
 }
 
 export function ReferenceMatrix({record,item,citation,onSource,onClose,onMark,onLevel,onNoteOpen,onLinkSource,onEdit,embedded=false,hideTitle=false}){
-  const initialType=typeof citation==='string'?citation:citation?.kind||'all',initialRef=citation?.refId,initialPoint=citation?.point??-1;
-  const refs=item.refs||[],multiple=refs.length>1;
+  const kind=typeof citation==='string'?citation:citation?.kind,initialRef=citation?.refId,initialPoint=citation?.point??-1;
+  const legal=isLegalKind(kind),initialType=legal&&initialRef?kind:'all';
+  const refs=referenceScope(item.refs||[],kind),multiple=refs.length>1;
+  const filters=refKinds.filter(([value])=>refs.some(ref=>ref.kind===value));
   const [type,setType]=useState(initialType),[point,setPoint]=useState(initialPoint),[risk,setRisk]=useState(false);
   const [open,setOpen]=useState(()=>initialRef||firstUnresolved(item,referencesInScope(refs,initialType,initialPoint))),[selected,setSelected]=useState([]);
   const [compare,setCompare]=useState(false),[support,setSupport]=useState(false);
@@ -176,17 +180,17 @@ export function ReferenceMatrix({record,item,citation,onSource,onClose,onMark,on
   const caseRefs=sorted.filter(ref=>ref.kind==='case');
 
   return <div className={'reference-matrix '+(embedded?'embedded-reference':'')}>
-    {!hideTitle&&(!embedded||multiple)&&<div className="workflow-title reference-title"><h2>引用材料 <small>{marked} / {refs.length} 已判断</small></h2>{onClose&&<button className="link" onClick={onClose}>返回当前核验</button>}</div>}
-    {multiple&&item.id==='due'&&<div className="point-filters"><button className={point<0?'active':''} onClick={()=>filter('all',-1)}>整句材料</button>{points.map(([label],index)=><button key={label} className={point===index?'active':''} onClick={()=>filter('all',index)}>{label}</button>)}</div>}
-    {multiple&&<div className="matrix-toolbar"><div className="type-filters">{[['all','全部'],...refKinds].map(([value,label])=>{const count=value==='all'?subset.length:subset.filter(ref=>ref.kind===value).length;return <button key={value} data-kind={value} disabled={!count} aria-pressed={type===value} className={type===value?'active':''} onClick={()=>filter(value)}>{label} <span>{count}</span></button>;})}</div><button className="link" aria-pressed={risk} onClick={()=>filterRisk(!risk)}>{risk?'显示全部材料':'只看异常'} {riskCount}</button></div>}
+    {!hideTitle&&(!embedded||multiple)&&<div className="workflow-title reference-title"><h2>{legal?'法条与案例':'证据与反证'} <small>{marked} / {refs.length} 已判断</small></h2>{onClose&&<button className="link" onClick={onClose}>返回当前核验</button>}</div>}
+    {multiple&&!legal&&item.id==='due'&&<div className="point-filters"><button className={point<0?'active':''} onClick={()=>filter('all',-1)}>整句材料</button>{points.map(([label],index)=><button key={label} className={point===index?'active':''} onClick={()=>filter('all',index)}>{label}</button>)}</div>}
+    {multiple&&<div className="matrix-toolbar">{filters.length>1&&<div className="type-filters">{[['all','全部'],...filters].map(([value,label])=>{const count=value==='all'?subset.length:subset.filter(ref=>ref.kind===value).length;return <button key={value} data-kind={value} disabled={!count} aria-pressed={type===value} className={type===value?'active':''} onClick={()=>filter(value)}>{label} <span>{count}</span></button>;})}</div>}<button className="link" aria-pressed={risk} onClick={()=>filterRisk(!risk)}>{risk?'显示全部':'只看异常'} {riskCount}</button></div>}
     {multiple&&<div className="matrix-review-summary"><span className={riskCount?'matrix-risk-count':''}><Icon name={riskCount?'issue':pendingCount?'pending':'check'} size={15}/>{riskCount?`${riskCount} 份有疑点`:pendingCount?'暂无已识别疑点':typeRows.length?'当前范围均已确认':'当前范围没有引用'}</span>{pendingCount>0&&<span>{pendingCount} 份待核对</span>}{confirmedCount>0&&<span>{confirmedCount} 份已确认</span>}</div>}
-    {multiple&&<div className="matrix-column-labels"><span>引用材料</span><span>原文要点</span><span>核验提示</span><span/></div>}
+    {multiple&&<div className="matrix-column-labels"><span>{legal?'法源':'材料'}</span><span>原文要点</span><span>核验提示</span><span/></div>}
     {sorted.map(ref=>{
       const mark=referenceMark(item,ref),expanded=multiple?open===ref.id:true,abnormal=referenceRisk(item,ref);
       if(!multiple)return <article key={ref.id} ref={ref.id===initialRef?activeRow:null} className="standalone-reference">{pair(ref)}</article>;
       return <article className={'matrix-row '+(expanded?'matrix-row-open':'')} key={ref.id} ref={ref.id===initialRef?activeRow:null}>
         <button className="matrix-row-title" aria-expanded={expanded} onClick={()=>setOpen(expanded?'':ref.id)}>
-          <span className="matrix-material-name"><span className={'citation '+ref.kind}>{typeLabel(ref.kind)}</span><b>{sourceName(record,ref)}</b></span><span className="matrix-summary-quote">{ref.quote||ref.position||'待补充原文'}</span>
+          <span className="matrix-material-name"><span className={'citation '+ref.kind}>{legal?typeLabel(ref.kind):evidenceLabel(ref)}</span><b>{sourceName(record,ref)}</b></span><span className="matrix-summary-quote">{ref.quote||ref.position||'待补充原文'}</span>
           <span className={'matrix-row-state '+(mark===verdicts[ref.kind]?.[0]?'ok':abnormal?'warn':'muted')}>{(mark||abnormal)&&<Icon name={mark===verdicts[ref.kind]?.[0]?'check':'issue'} size={13}/>} {mark||(abnormal?'有疑点':'待核对')}</span><Icon name="down" size={13}/>
         </button>
         {expanded&&<div className="matrix-detail">{pair(ref)}</div>}

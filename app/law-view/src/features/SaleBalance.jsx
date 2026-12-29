@@ -143,8 +143,11 @@ export function SaleComparison({caseId,document,receipt,items}){
   </section>;
 }
 
-export function SaleResults({document, receipt, item, items, claim, onGo, onSource, materials, legalOnly=false}) {
-  const rows=specialtyResults(receipt,items,document?.reviewContext).filter(row=>!legalOnly||['rule_applicability','structured_argument','case_comparison','automatic_research'].includes(row.kind)).filter(row=>!item || (claim ? row.checkId===claim.check_id||row.checkIds?.includes(claim.check_id) :
+export function SaleResults({document, receipt, item, items, claim, onGo, onSource, materials, legalOnly=false, evidenceOnly=false}) {
+  const rows=specialtyResults(receipt,items,document?.reviewContext).filter(row=>{
+    const legal=['rule_applicability','structured_argument','case_comparison','automatic_research'].includes(row.kind);
+    return (!legalOnly||legal)&&(!evidenceOnly||!legal);
+  }).filter(row=>!item || (claim ? row.checkId===claim.check_id||row.checkIds?.includes(claim.check_id) :
     row.target?.fragment_id===item.fragmentId));
   return rows.map(row=>row.kind==='automatic_research'?<details className="sale-balance" key={row.id}>
     <summary>{row.label} · {row.status}</summary>

@@ -26,6 +26,7 @@ const businessLabels={...stateLabel,...executionLabels,
   DEPENDENCY_NOT_RESOLVED:'关联主张尚未核实。',REQUIRED_SOURCE_OR_DEPENDENCY_UNRESOLVED:'必要依据或关联主张尚未核实。',
   NO_ANCHORED_FIRST_PASS_CANDIDATE:'首次拆解未生成可定位的主张。',
   D5_CHECK_NOT_RELEASED:'主张拆解未通过独立复核。系统保留了原文，但未执行这项独立核验。',
+  PROCEDURE_TARGET_NOT_UNIQUELY_LOCATED:'未能唯一定位要回应的诉请或原审文书。',
   CLAIM_RESULT_MISSING:'未找到能与这项主张一一对应的核验结果。',
   LEGAL_APPLICATION_REVIEW:'已核对引文出处。请结合案情判断能否支持整项主张。',
   CLAIM_PARTIAL_MATCH:'已核对相关证据，但证据只覆盖主张的一部分。请对照原文确认范围。',
@@ -101,7 +102,7 @@ function executionCodes(result,raw=false){
   return codes;
 }
 
-function executionProblems(result){
+export function executionProblems(result){
   return [...new Set(executionCodes(result).map(code=>businessLabel(code,'本段核验未完成，请查看任务详情')))];
 }
 
@@ -112,6 +113,11 @@ export function needsConnectionRecovery(receipt){
   const transient=new Set(['NETWORK_ERROR','TIMEOUT','MCP_GATEWAY_STATUS_UNKNOWN','MODEL_OUTPUT_INCOMPLETE',
     'HTTP_502','HTTP_503','HTTP_504','MODEL_REQUEST_UNCONFIRMED']);
   const codes=missing.map(row=>executionCodes(row.result,true));
+  // 仅对模型漏拆且有明确漏段的任务做有限续跑，保留配置、预算和无效拆分错误。
+  if(missing.length===1&&codes[0].length===1&&codes[0][0]==='UNPROCESSED_FRAGMENT'){
+    const evidence=missing[0].result.evidence;
+    return evidence?.issues?.[0]?.stage==='split'&&array(evidence.unprocessed_spans).length>0;
+  }
   return codes.length>0&&codes.every(row=>row.length&&row.every(code=>transient.has(code)))&&
     codes.some(row=>row.some(code=>code!=='MODEL_REQUEST_UNCONFIRMED'));
 }
@@ -253,6 +259,18 @@ export function reviewCaseCause(record){
   return values.length===1?values[0]:record.type;
 }
 
+export function pendingEvidenceCompletion(record,document){
+  const receipt=record.harnessReceipts?.[document?.id],ctx=document?.reviewContext;
+  if(!receipt?.historyRunId||!ctx?.confirmed||ctx.claimConfirmationPending||!ctx.modelTransfer||
+      document.evidenceScopeStale||!isReviewTarget(document)||canResumeReview(record,document))return false;
+  const hash=document.workingFile?.hash||document.workingFileId||document.file?.hash||document.sha256;
+  return Boolean(hash&&receipt.document?.sha256===hash&&receipt.claimReview?.checks?.some(row=>{
+    const approval=ctx.claimApproval?.[row.check_id];
+    return row.reason==='CLAIM_SCOPE_DIFFERENT'&&row.alignment?.relation==='NONE'&&!row.supplement&&
+      !row.alignment.blocked&&row.binding&&approval?.binding===row.binding&&['approved','confirmed'].includes(approval.decision);
+  }));
+}
+
 export function pendingReviewDocuments(record){
   return record.documents.filter(isReviewTarget).filter(document=>{
     const hash=document.workingFile?.hash||document.workingFileId||document.file?.hash||document.sha256;
@@ -324,9 +342,13 @@ export function claimExecutionSummary(review){
   const checks=array(review?.checks);
   const pending=checks.filter(row=>row.dispatch_state==='NOT_EXECUTED');
   const blocked=pending.filter(row=>row.reason==='D5_CHECK_NOT_RELEASED').length;
-  const missing=pending.filter(row=>row.reason==='CLAIM_RESULT_MISSING').length;
-  const other=pending.length-blocked-missing;
-  const parts=[blocked&&`${blocked} 项拆解待复核`,missing&&`${missing} 项未匹配到结果`,other&&`${other} 项未执行`].filter(Boolean);
+  const unbound=pending.filter(row=>row.reason==='CLAIM_RESULT_MISSING');
+  const target=unbound.filter(row=>row.source_results?.some(source=>source.required&&source.reason==='PROCEDURE_TARGET_NOT_UNIQUELY_LOCATED')).length;
+  const missing=unbound.length-target;
+  const different=pending.filter(row=>row.reason==='CLAIM_SCOPE_DIFFERENT').length;
+  const other=pending.length-blocked-unbound.length-different;
+  const parts=[blocked&&`${blocked} 项拆解待复核`,missing&&`${missing} 项未匹配到结果`,different&&`${different} 项比对范围不一致`,
+    target&&`${target} 项待定位对照文书`,other&&`${other} 项未执行`].filter(Boolean);
   return parts.length?`共 ${checks.length} 项独立主张，${parts.join('，')}。`:'';
 }
 
@@ -353,7 +375,7 @@ export function reviewReceiptMessage(receipt,{resuming=false}={}){
     const pending=claimExecutionSummary(receipt.claim_review);
     const progress=pending?'段落核验已返回。'+pending:receipt.claim_review?.status==='PARTIAL'?'段落核验已返回，独立主张仍有待核事项。':'核验已完成，';
     const checks=array(receipt.claim_review?.checks);
-    const linked=checks.filter(row=>row.result_refs?.length&&!row.supplement&&(row.alignment||row.reason==='LEGAL_APPLICATION_REVIEW')).length;
+    const linked=checks.filter(row=>row.result_refs?.length&&!row.supplement&&row.dispatch_state==='ORDINARY_EXECUTED').length;
     const checked=checks.filter(row=>row.supplement?.assessment_complete).length;
     const auto=(linked?`已关联 ${linked} 项已有结果。`:'')+(checked?`已自动补核 ${checked} 项。`:'');
     return `${progress}${reuseMessage}${auto}${impactMessage}请优先查看冲突和待核事项。`;

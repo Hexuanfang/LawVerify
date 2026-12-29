@@ -255,6 +255,28 @@ export function bulkApprovalEntries(rows,draft,checkValue,validation){
   return {entries:Object.fromEntries(entries),approved:entries.size,needsReview,...(needsReview.length?{issues}:{})};
 }
 
+// 批准的是核验范围。按显示组整体校验，保留已办理的成员和需要单独处理的组。
+export async function approvePendingGroups(groups,draft,checkValue,validation,locate){
+  const entries={},remaining=[],locations=new Map();
+  let approved=0;
+  for(const group of groups){
+    if(approvalGroupDecision(group,draft)!=='pending')continue;
+    const members=approvalGroupMembers(group).filter(row=>canApproveClaim(row)&&
+      !['approved','deferred'].includes(approvalEntry(draft,row)?.decision));
+    const result=bulkApprovalEntries(members,draft,checkValue,validation);
+    let ready=result.approved===members.length;
+    for(const {quote} of members.flatMap(row=>row.anchors)){
+      if(!ready)break;
+      if(!locations.has(quote))locations.set(quote,await locate(quote));
+      ready=locations.get(quote);
+    }
+    if(!ready){remaining.push(group.candidate_id);continue;}
+    Object.assign(entries,result.entries);
+    approved++;
+  }
+  return {entries,approved,remaining};
+}
+
 export function approvalTotals(rows,draft){
   let approved=0,deferred=0,unavailable=0,pending=0;
   for(const row of rows){

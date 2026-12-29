@@ -25,9 +25,9 @@ function ContextList({contexts,record,online,onConfirm,onApplySettings,running,s
       .catch(()=>{/* 保留原始诊断记录计数，等待当前准备结果重新读取。 */});
     return()=>{active=false;};
   },[record.id,selected,planBinding?.planDigest,selectedDecomposition?.unresolvedCount,running]);
-  function continueConfirmed(){
+  function continueConfirmed(completeEvidence=false){
     const current=documents.find(doc=>doc.id===selected);
-    if(current&&settingsApplied(selected)&&current.reviewContext?.claimConfirmationPending!==true&&!['historical','opponent'].includes(current.reviewContext?.caseDetails?.documentPurpose)){onContinue(selected);return;}
+    if(current&&settingsApplied(selected)&&current.reviewContext?.claimConfirmationPending!==true&&!['historical','opponent'].includes(current.reviewContext?.caseDetails?.documentPurpose)){onContinue(selected,completeEvidence===true);return;}
     const next=awaiting[0];if(next){onDocumentPick(next.result.documentId);onStage(settingsApplied(next.result.documentId)?3:2);}else onContinue();
   }
   return <div className="prep-contexts claims-context">

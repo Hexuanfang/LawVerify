@@ -1,9 +1,10 @@
 import {businessLabel,reviewDisplayMessage,resolvedSaleCalculation} from '../lib/harness.js';
-import {claimExecutionLabel,claimReviewAction} from '../lib/claim-review-action.js';
+import {claimExecutionLabel,claimReviewAction,interruption} from '../lib/claim-review-action.js';
 import {claimTitle} from '../lib/claim-adjustment.js';
 import { useRef, useState } from 'react';
-import { Button, FileBadge, Icon } from '../components/ui.jsx';
-import { canPass, closed, needsSupply, referenceRisk } from '../lib/review.js';
+import { Button, Icon } from '../components/ui.jsx';
+import { claimReferences, evidenceLabel, isLegalKind, nextCitation, referenceScope } from '../lib/review-references.js';
+import { canPass, closed, needsSupply, referenceMark, referenceRisk } from '../lib/review.js';
 import { SupplementTaskPanel } from './SupplementTaskPanel.jsx';
 import { taskLocation } from '../lib/supplement-tasks.js';
 import { SupplementPanel } from './SupplementPanel.jsx';
@@ -36,22 +37,31 @@ function NoteStep({item,onNote,onClose}){
   </div>;
 }
 
-function RoutineStep({record,item,onSupply,onPause,onPass,onReopen,onCitation,onRetain,onEdit,busy,reference,otherActions}){
+function RoutineStep({record,item,onSupply,onPause,onPass,onReopen,onCitation,onRetain,onEdit,busy,reference,otherActions,onContinue,needsClaimReview,claimReviewReason,onPrepareClaims}){
   const [reason,setReason]=useState(''),[showReason,setShowReason]=useState(false);
   const preset=commonReviewReasons.includes(reason)?reason:'';
   const missing=needsSupply(item),firstRisk=item.refs.find(ref=>referenceRisk(item,ref)),claimsReady=claimReviewFragmentReady(record,item),allowed=canPass(item)&&claimsReady&&(!firstRisk||item.refs.every(ref=>item.confirmedRefs?.includes(ref.id)));
-  const needsReason=allowed&&!missing;
+  const opposition=item.refs.find(ref=>ref.source?.relation==='OPPOSE'&&!referenceMark(item,ref));
+  const needsReason=allowed&&!missing&&!opposition;
   const calculation=resolvedSaleCalculation(record.harnessReceipts?.[item.docId],item);
   const focusReason=calculation?.reason||(missing?item.reason:firstRisk?.reason)||item.reason||item.refs[0]?.reason||'查看对应证据，确认本句是否获得支持。';
   const gaps=calculation?[]:(item.harnessResult?.evidence?.claims||[]).flatMap(claim=>claim.missing||[]).map(value=>typeof value==='string'?value:JSON.stringify(value)).filter(value=>value!==focusReason);
+  const interrupted=!missing&&interruption(item.harnessResult);
+  if(interrupted||needsClaimReview||item.harnessResult?.conclusion?.status==='INVALID_INPUT'){
+    const resume=interrupted&&onContinue;
+    return <><h2>{interrupted?.statusLabel||'主张待核对'}</h2>
+      <KeyGap>{interrupted?.reason||claimReviewReason||'这段原文的主张范围还未确认，请先核对拆解结果。'}</KeyGap>
+      <MainAction disabled={busy||!(resume||onPrepareClaims)} onClick={resume||onPrepareClaims} hint={resume?interrupted.hint:undefined}>{resume?'继续核验':'核对主张'}</MainAction>
+      {reference}{otherActions}</>;
+  }
   if(item.status==='waiting'&&!missing)return <><h2>本句仍待复核</h2><KeyGap>{reviewDisplayMessage(item.reason)||'需要继续确认当前引用及核验事实。'}</KeyGap>{reference}{otherActions}<MainAction onClick={onReopen}>继续核验本句</MainAction></>;
   const specialized=item.harnessResult?.review?.first_instance||item.harnessResult?.review?.appeal_comparison||item.harnessResult?.review?.arbitration;
-  const primary=missing?{label:'补充凭证',action:onSupply}:allowed?{label:'确认并继续',action:()=>onPass(reason.trim())}:!claimsReady?{label:'查看待复核主张',action:()=>document.querySelector('.claim-review-section')?.scrollIntoView({block:'start',behavior:'smooth'})}:{label:'逐项核对引用',action:()=>onCitation({kind:'all'})};
+  const primary=opposition?{label:'查看冲突',action:()=>onCitation({kind:opposition.kind,refId:opposition.id})}:missing?{label:'补充凭证',action:onSupply}:allowed?{label:'确认并继续',action:()=>onPass(reason.trim())}:!claimsReady?{label:'查看待复核主张',action:()=>document.querySelector('.claim-review-section')?.scrollIntoView({block:'start',behavior:'smooth'})}:{label:'核对下一处引用',action:()=>onCitation(nextCitation(item))};
   const alternatives=[{label:'修改正文',action:onEdit},{label:'暂存待核',action:()=>onPause(reason.trim(),'review'),disabled:!reason.trim()},{label:'确认保留',action:()=>onRetain(reason.trim()),disabled:!reason.trim()},{label:'核验备注',action:()=>onCitation({kind:'note'})}];
   return <><h2>当前核验意见</h2>{calculation?<p className="lead">全案复算已核实。{reviewDisplayMessage(focusReason)}</p>:missing||firstRisk||gaps.length?<KeyGap><p>{reviewDisplayMessage(focusReason)}</p>{gaps.length>0&&<ul>{gaps.map((value,index)=><li key={index}>{value}</li>)}</ul>}</KeyGap>:<p className="lead">{reviewDisplayMessage(focusReason)}</p>}
     {specialized&&<details className="secondary"><summary>专项文书一致性 · {specialized.status==='COMPLETE'?'已完成':'待复核'}</summary>{(specialized.checks||[]).map(check=><div className="evidence-box" key={check.check_id}><b>{check.filing_type||'文书对照'} · {check.verdict==='SUPPORTED'?'一致':check.verdict==='CONTRADICTED'?'存在矛盾':'待核'}</b><p>{check.anchor?.quote}</p>{(check.references||[]).map((ref,index)=><p key={index}>{ref.locator?.location?.position||'关联原文'} · {ref.quote}</p>)}</div>)}</details>}
     {item.supplement&&<div className="evidence-box"><b>新增依据 · {item.supplement.title}</b><p>{item.supplement.detail}</p></div>}
-    {item.refs.length?reference:<blockquote className="whole-quote">{item.text}</blockquote>}
+    {reference||<blockquote className="whole-quote">{item.text}</blockquote>}
     <div className="claim-decision-area fragment-decision"><div className="claim-reason-control"><span className="claim-reason-label">{needsReason?'律师复核理由（必填）':'律师意见 · 选择或自行填写'}</span><div className="claim-reason-actions"><select aria-label="选择常用理由" value={preset} disabled={busy} onChange={event=>{setReason(event.target.value);setShowReason(false);}}><option value="">{reason&&!preset?'已填写自定义意见':'选择常用理由'}</option>{commonReviewReasons.map(value=><option key={value}>{value}</option>)}</select>{!needsReason&&<Button icon="edit" disabled={busy} aria-expanded={showReason} onClick={()=>setShowReason(value=>!value)}>{showReason?'收起意见':'填写意见'}</Button>}</div>{(showReason||needsReason)&&<textarea autoFocus={!needsReason} placeholder="也可直接填写复核理由" aria-label="律师复核理由" rows={2} maxLength={1000} value={reason} disabled={busy} onChange={event=>setReason(event.target.value)}/>}</div>
       <div className="claim-primary-actions"><div className="review-action-row"><Button primary data-review-primary disabled={busy||needsReason&&!reason.trim()} onClick={primary.action}>{primary.label}</Button><details className="review-action-menu"><summary>其他操作 <Icon name="down" size={13}/></summary><div>{alternatives.map(({label,action,disabled})=><Button key={label} disabled={busy||disabled} onClick={event=>{event.currentTarget.closest('details').open=false;action();}}>{label}</Button>)}</div></details></div><small className="muted">确认后自动进入当前范围中的下一待处理事项。</small></div>
     </div>
@@ -62,7 +72,34 @@ const claimStates={SUPPORTED:'证据支持',CONTRADICTED:'存在冲突',MISSING_
 
 const commonReviewReasons=['已核对原文及必要依据，确认本项。','必要依据尚需补充。','需重新核对原文或来源。'];
 
-function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,item,record,onSource,onEdit,onSupply,onRelated,drafts,onDraft,onClaimRecheck,onPrepareClaims}){
+function SourceStatus({claim,legal=false}){
+  const rows=(claim?.source_results||[]).filter(source=>['STATUTE','PRECEDENT'].includes(source.source_kind)===legal);
+  if(!rows.length)return null;
+  return <div className="claim-source-list">{rows.map(source=>{
+    const supported=source.status==='SUPPORTED';
+    const label=supported&&legal?'已核对出处':claimStates[source.status]||businessLabel(source.status);
+    return <div key={source.requirement_id}>
+      <span>{businessLabel(source.source_kind,'关联来源')}{source.required&&<small>必要</small>}</span>
+      <span className={supported?'ok':'warn'}>{label}{source.reference_ids?.length?` · ${source.reference_ids.length} 处`:''}</span>
+    </div>;
+  })}</div>;
+}
+
+function EvidenceList({refs,record,onSource,onCitation}){
+  return <div className="review-evidence-list">{refs.map(ref=>{
+    const material=record.materials.find(row=>row.id===ref.material);
+    const label=evidenceLabel(ref);
+    return <button key={ref.id} type="button" className="review-evidence-row"
+      onClick={()=>material?onSource(ref):onCitation({kind:'evidence',refId:ref.id})}>
+      <span className="review-evidence-title"><span className="evidence-role" data-relation={ref.source?.relation}>{label}</span>
+        <b>{material?.title||material?.name||ref.title}</b><Icon name="right" size={14}/></span>
+      {ref.quote&&<span className="review-evidence-text">{ref.quote}</span>}
+      <small>{[ref.position,material?'查看原件':'对照引用'].filter(Boolean).join(' · ')}</small>
+    </button>;
+  })}</div>;
+}
+
+function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,item,record,onSource,onEdit,onSupply,onRelated,drafts,onDraft,onClaimRecheck,onPrepareClaims,onContinue}){
   const [deferring,setDeferring]=useState(false);
   const draftKey=`${receipt.historyRunId}:${claim.check_id}${deferring?':defer':''}`;
   const reason=drafts?.[draftKey]??'';
@@ -70,10 +107,9 @@ function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,
   const [showReason,setShowReason]=useState(Boolean(reason&&!preset));
   const confirmed=claimDecisionCurrent(receipt,claim);
   const editable=nativeAvailable()&&Boolean(receipt.historyRunId&&onDecision);
-  const refIds=new Set((claim.source_results||[]).flatMap(source=>source.reference_ids||[]));
-  for(const ref of claim.supplement?.references||[])refIds.add(ref.evidence_id);
-  for(const ref of claim.result_refs||[])if(ref.kind==='LEGAL_REFERENCE')refIds.add(ref.result_id);
-  const matched=item.refs.filter(ref=>refIds.has(ref.source?.evidence_id)||refIds.has(ref.id));
+  const {direct,segment,candidates,legal}=claimReferences(item.refs,claim);
+  const evidenceCount=direct.length+segment.length+candidates.length;
+  const list=refs=><EvidenceList refs={refs} record={record} onSource={onSource} onCitation={onCitation}/>;
   const related=(receipt.claimReview?.checks||[]).filter(row=>row.check_id!==claim.check_id&&row.group_ids?.some(id=>claim.group_ids?.includes(id)));
   const kind=claim.original_only?'原文核验事项':businessLabel(claim.element_type,'文书内容');
   async function submit(decision){
@@ -82,16 +118,26 @@ function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,
       setDeferring(false);
     }
   }
-  const recommendation=claimReviewAction(claim,item.harnessResult,confirmed);
+  const recommended=claimReviewAction(claim,item.harnessResult,confirmed,item.refs);
+  const recommendation=recommended.id==='resume'&&!onContinue?{...recommended,id:'prepare',label:'核对主张',hint:''}:recommended;
   const primary=deferring?'defer':recommendation.id;
   const deciding=['confirm','reopen','defer'].includes(primary);
-  const recheck=onClaimRecheck&&claim.fragment_id?()=>onClaimRecheck(claim,recommendation.id):null;
-  const handlers={edit:onEdit,supplement:()=>onSupply(),prepare:onPrepareClaims,recheck,complete:recheck,retry:recheck,
-    compare:()=>matched.length===1&&matched[0].material?onSource(matched[0]):onCitation(matched.length===1?{kind:matched[0].kind,refId:matched[0].id}:{kind:'all'}),
+  const recheck=onClaimRecheck&&claim.fragment_id?()=>onClaimRecheck(claim,'recheck'):null;
+  const handlers={edit:onEdit,supplement:()=>onSupply(),prepare:onPrepareClaims,recheck,resume:onContinue,
+    legal:()=>{
+      const ref=legal[0];
+      onCitation(ref?{kind:ref.kind,refId:ref.id}:{kind:'law'});
+    },
+    compare:()=>{
+      const refs=[...direct,...segment];
+      const relation=recommendation.category==='conflict'?'OPPOSE':'SUPPORT';
+      const ref=refs.find(row=>row.source?.relation===relation)||refs[0]||candidates[0];
+      onCitation({kind:'evidence',refId:ref?.id});
+    },
     confirm:()=>submit('CONFIRMED'),reopen:()=>submit('NEEDS_REVIEW'),defer:()=>submit('NEEDS_REVIEW')};
   const actions=[
     ['edit','修订本句',onEdit],['supplement','补充凭证',handlers.supplement],
-    ...(['prepare','complete','retry','recheck'].includes(primary)?[]:[['recheck','定向重核',recheck]]),
+    ...(['prepare','resume','recheck'].includes(primary)?[]:[['recheck','定向重核',recheck]]),
     ['defer','登记待复核',!confirmed&&editable&&(()=>setDeferring(true))],
   ].filter(([id,,action])=>action&&id!==primary);
   return <section className="claim-review-detail prototype-claim-detail">
@@ -102,11 +148,18 @@ function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,
       <div><small>执行状态</small><b>{claimExecutionLabel(claim)}</b></div>
       <div><small>系统结论</small><b className={claim.status==='CONTRADICTED'?'error':claim.status==='SUPPORTED'?'ok':'warn'}>{claimStates[claim.status]||'待核'}</b></div>
     </div>
-    {recommendation.reason&&<div className={'claim-risk '+(claim.status==='CONTRADICTED'?'conflict':'')}><b>{claimStates[claim.status]||'待核事项'}</b><p>{recommendation.reason}</p></div>}
+    {recommendation.reason&&<div className={'claim-risk '+(claim.status==='CONTRADICTED'?'conflict':'')}><b>{recommendation.statusLabel||claimStates[claim.status]||'待核事项'}</b><p>{recommendation.reason}</p></div>}
     {!!claim.anchors?.length&&<div className="claim-origin compact"><div className="between"><small>原文锚点 {claim.anchors.length} 处</small>{claim.anchors.some(anchor=>!anchor.origin||anchor.origin==='WORKING_DOCUMENT')&&<button className="link" type="button" onClick={()=>onLocateClaim(claim)}>定位原文 <Icon name="right" size={13}/></button>}</div>{claim.anchors.filter(anchor=>anchor.quote!==claim.statement).map((anchor,index)=><blockquote key={index}>{anchor.quote}</blockquote>)}</div>}
-    <h3>实际核验依据</h3>{!claim.source_results?.length&&<p className="muted">本轮未返回独立来源条目，请核对原文及整段引用。</p>}<div className="claim-source-list">{(claim.source_results||[]).map(source=><div key={source.requirement_id}><span>{({DOCUMENT:'文书原文',CASE_EVIDENCE:'案内证据',PROCEDURE_SOURCE:'专项文书',STATUTE:'法条',PRECEDENT:'类案'})[source.source_kind]||businessLabel(source.source_kind,'关联来源')}{source.required&&<small>必要</small>}</span><span className={source.status==='SUPPORTED'?'ok':'warn'}>{claimStates[source.status]||businessLabel(source.status)}{source.reference_ids?.length?` · ${source.reference_ids.length} 处`:''}</span></div>)}</div>
-    {matched.map(ref=><div key={ref.id} className="claim-source-card"><div className="claim-source-heading">{ref.material?<FileBadge name={record.materials.find(material=>material.id===ref.material)?.name||ref.title}/>:<span className={'source-icon '+ref.kind}><Icon name={ref.kind==='law'?'book':ref.kind==='case'?'court':'file'} size={19}/></span>}<div><b>{record.materials.find(material=>material.id===ref.material)?.title||ref.title}</b><small>{ref.position}</small></div></div>{ref.quote&&<p className="claim-source-quote">{ref.quote}</p>}<div className="claim-source-actions">{ref.material?<button className="link" onClick={()=>onSource(ref)}>并排查看原件 <Icon name="right" size={13}/></button>:<button className="link" onClick={()=>onCitation({kind:ref.kind,refId:ref.id})}>查看出处</button>}</div></div>)}
-    {!!item.refs.length&&<button className="link" onClick={()=>onCitation({kind:'all'})}>对照本段全部引用 <Icon name="right" size={13}/></button>}
+    <h3>核验依据</h3><SourceStatus claim={claim}/>
+    {!!direct.length&&<><h3>本项引用（{direct.length}）</h3>{list(direct)}</>}
+    {!!segment.length&&<><h3>同段证据与反证（{segment.length}）</h3>
+      <small>以下材料关联到本段，需核对是否支持当前主张。</small>{list(segment)}</>}
+    {!!candidates.length&&<details className="review-candidates" open={!direct.length&&!segment.length}>
+      <summary>关联材料（{candidates.length}）<span>待核实</span></summary>
+      <small>仅为检索候选，尚未作为本项的核验依据。</small>{list(candidates)}
+    </details>}
+    {!evidenceCount&&<p className="muted">本段暂无关联证据。</p>}
+    {!!evidenceCount&&<button className="link" onClick={()=>onCitation({kind:'evidence'})}>对照本段证据 <Icon name="right" size={13}/></button>}
     {!!related.length&&<div className="claim-related"><h3>关联主张</h3>{related.map(row=><button type="button" className="link" key={row.check_id} onClick={()=>onRelated(row)}>{row.statement} <Icon name="right" size={13}/></button>)}</div>}
     <div className="claim-decision-area">{receipt.claimDecisions?.[claim.check_id]?.reason&&<p className="muted">最近律师决定 · {receipt.claimDecisions[claim.check_id].reason}</p>}
     {deciding&&<div className="claim-reason-control"><span className="claim-reason-label">{deferring?'登记待复核理由':confirmed?'撤销确认理由':'律师复核理由'}（必填）</span><div className="claim-reason-actions">
@@ -130,14 +183,14 @@ function ClaimReviewRow({claim,receipt,busy,onDecision,onCitation,onLocateClaim,
   </section>;
 }
 
-function ClaimReviewSection({record,item,busy,onDecision,onCitation,onLocateClaim,error,activeClaimId,onSource,onEdit,onSupply,onRelated,drafts,onDraft,onClaimRecheck,onPrepareClaims}){
+function ClaimReviewSection({record,item,busy,onDecision,onCitation,onLocateClaim,error,activeClaimId,onSource,onEdit,onSupply,onRelated,drafts,onDraft,onClaimRecheck,onPrepareClaims,onContinue}){
   const receipt=record.harnessReceipts?.[item.docId];
   const claims=receipt?.claimReview?.checks?.filter(row=>row.fragment_id===item.fragmentId)||[];
   if(!claims.length)return null;
   const active=claims.find(claim=>claim.check_id===activeClaimId)||claims.find(claim=>!claimDecisionCurrent(receipt,claim))||claims[0];
 
   return <section className="claim-review-section prototype-claim-section" aria-label="独立主张复核">
-    <ClaimReviewRow key={active.check_id} claim={active} receipt={receipt} busy={busy} onDecision={onDecision} onCitation={onCitation} onLocateClaim={onLocateClaim} item={item} record={record} onSource={onSource} onEdit={onEdit} onSupply={onSupply} onRelated={onRelated} drafts={drafts} onDraft={onDraft} onClaimRecheck={onClaimRecheck} onPrepareClaims={onPrepareClaims}/>{error&&<p className="error" role="alert">{error}</p>}</section>;
+    <ClaimReviewRow key={active.check_id} claim={active} receipt={receipt} busy={busy} onDecision={onDecision} onCitation={onCitation} onLocateClaim={onLocateClaim} item={item} record={record} onSource={onSource} onEdit={onEdit} onSupply={onSupply} onRelated={onRelated} drafts={drafts} onDraft={onDraft} onClaimRecheck={onClaimRecheck} onPrepareClaims={onPrepareClaims} onContinue={onContinue}/>{error&&<p className="error" role="alert">{error}</p>}</section>;
 }
 
 export function ReviewPanel(props){
@@ -154,12 +207,14 @@ export function ReviewPanel(props){
   if(citation){
     const receipt=record.harnessReceipts?.[item.docId];
     const claim=receipt?.claimReview?.checks?.find(row=>row.check_id===props.activeClaimId&&row.fragment_id===item.fragmentId);
-    const legal=['law','case'].includes(citation.kind)&&!citation.refId;
+    const legal=isLegalKind(citation.kind);
+    const hasRefs=referenceScope(item.refs,citation.kind).length>0;
     return <div className="workflow-body">
-      {legal&&<><div className="workflow-title"><h2>法源与关联</h2><button className="link" onClick={()=>onCitation(null)}>返回当前核验</button></div>
+      {legal&&<><div className="workflow-title"><h2>法源</h2><button className="link" onClick={()=>onCitation(null)}>返回当前核验</button></div>
+        <SourceStatus claim={claim} legal/>
         <SaleResults legalOnly document={record.documents.find(doc=>doc.id===item.docId)} items={record.items.filter(row=>row.docId===item.docId)} receipt={receipt} item={item} claim={claim} materials={record.materials} onSource={onSource}/>
-        <h3>正文直接引用</h3></>}
-      <ReferenceMatrix key={JSON.stringify(citation)} record={record} item={item} citation={citation} onSource={onSource} onClose={legal?undefined:()=>onCitation(null)} onMark={props.onMark} onLevel={props.onLevel} onNoteOpen={()=>onCitation({kind:'note'})} onLinkSource={props.onLinkSource} onEdit={()=>{onCitation(null);onEdit();}}/>
+        {hasRefs?<h3>正文直接引用</h3>:<p className="muted">本段未直接引用法条或案例。</p>}</>}
+      {hasRefs?<ReferenceMatrix key={JSON.stringify(citation)} hideTitle={legal} record={record} item={item} citation={citation} onSource={onSource} onClose={legal?undefined:()=>onCitation(null)} onMark={props.onMark} onLevel={props.onLevel} onNoteOpen={()=>onCitation({kind:'note'})} onLinkSource={props.onLinkSource} onEdit={()=>{onCitation(null);onEdit();}}/>:!legal&&<><h2>核验依据</h2><KeyGap>{reviewDisplayMessage(claim?.reason||item.reason)||'本段暂无可定位的证据。'}</KeyGap><SourceStatus claim={claim}/><button className="link" onClick={()=>onCitation(null)}>返回当前核验</button></>}
     </div>;
   }
   if(editing)return <div className="workflow-body"><h2>核对正文修改</h2><p className="lead">请在中栏原位修改正文并采纳，之后仍需确认引用和整句。</p>{error&&<p role="alert" className="error">{error}</p>}</div>;
@@ -179,16 +234,17 @@ export function ReviewPanel(props){
     </div>;
   }
   const materialChange=item.materialChanges?.[0]||item.materialChange;
-  const reference=item.refs.length>0?<ReferenceMatrix key={item.id} record={record} item={item} embedded onSource={onSource} onMark={props.onMark} onLevel={props.onLevel} onNoteOpen={()=>onCitation({kind:'note'})} onLinkSource={props.onLinkSource} onEdit={onEdit}/>:null;
-  const otherActions=<details className="secondary review-other"><summary>其他操作</summary><div className="inline-actions">{item.refs.length>1&&<button className="link" onClick={()=>onCitation({kind:'all'})}>查看全部引用</button>}{(!item.refs.length)&&<button className="link" onClick={()=>onCitation({kind:'note'})}><Icon name="edit" size={13}/>{item.note?.trim()?'核验备注':'添加备注'}</button>}{!closed(item)&&<><button className="link" onClick={onEdit}>修改正文</button></>}</div></details>;
+  const evidence=referenceScope(item.refs,'evidence');
+  const reference=evidence.length>0?<ReferenceMatrix key={item.id} record={record} item={item} embedded onSource={onSource} onMark={props.onMark} onLevel={props.onLevel} onNoteOpen={()=>onCitation({kind:'note'})} onLinkSource={props.onLinkSource} onEdit={onEdit}/>:null;
+  const otherActions=<details className="secondary review-other"><summary>其他操作</summary><div className="inline-actions">{evidence.length>1&&<button className="link" onClick={()=>onCitation({kind:'evidence'})}>查看全部证据</button>}{(!item.refs.length)&&<button className="link" onClick={()=>onCitation({kind:'note'})}><Icon name="edit" size={13}/>{item.note?.trim()?'核验备注':'添加备注'}</button>}{!closed(item)&&<><button className="link" onClick={onEdit}>修改正文</button></>}</div></details>;
   let content;
   if(materialChange)content=<><h2>确认修改后的材料依据</h2><p className="lead">解析文本已修正，关联正文待复核，原件仍作为依据。</p><div className="evidence-box"><div className="between"><b>{materialChange.title} · 第 {materialChange.page} 页</b><button className="link" onClick={()=>onSource({material:materialChange.material,page:materialChange.page,quote:materialChange.before})}>查看原件</button></div><p><del>{materialChange.before||'原解析文本'}</del></p><p><ins>{materialChange.text}</ins></p></div><div className="impact-list">{record.items.filter(row=>(row.materialChanges||[row.materialChange].filter(Boolean)).some(change=>change.material===materialChange.material&&change.page===materialChange.page)).map(row=><div key={row.id}><span>{row.title}</span><strong className="warn">待复核</strong></div>)}</div><MainAction onClick={props.onMaterialConfirm} hint="一次确认该材料页，沿用其他独立结论。">确认按原件复核关联事项</MainAction></>;
   else if(closed(item))content=<><div className={'diagnosis-card '+(item.status==='pass'?'diagnosis-resolved':'diagnosis-warning')}><h2><Icon name={item.status==='pass'?'pass':'issue'} size={18}/>{item.status==='pass'?'已通过':'已确认保留'}</h2><p>{item.reason||'已确认当前表述及核验结论。'}</p></div>{reference||<blockquote className="whole-quote">{item.text}</blockquote>}<div className="resolved-actions">{!item.refs.length&&<button className="link" onClick={()=>onCitation({kind:'note'})}>{item.note?.trim()?'核验备注':'添加备注'}</button>}<button className="link" onClick={props.onReopen}>重新核验</button></div><MainAction onClick={onNext||onReport}>{onNext?'下一条待核':'查看核验报告'}</MainAction></>;
   else if(item.supplement?.pending)content=<><h2>材料已登记，等待解析</h2><p className="lead">原文件已保存，核验所需内容尚待提取。</p><div className="evidence-box between"><b>{item.supplement.title}</b><button className="link" onClick={()=>onSource({material:item.supplement.material,page:item.supplement.page})}>查看原文件</button></div><MainAction onClick={()=>onSupply('pending')} hint="直接补录已核实的原文，无需再次选择文件。">补录原文，继续复核</MainAction></>;
   else content=<RoutineStep {...props} reference={reference} otherActions={otherActions}/>;
   const hasClaims=(record.harnessReceipts?.[item.docId]?.claimReview?.checks||[]).some(claim=>claim.fragment_id===item.fragmentId);
-  const fragmentContent=<><SaleResults document={record.documents.find(doc=>doc.id===item.docId)} items={record.items.filter(row=>row.docId===item.docId)} receipt={record.harnessReceipts?.[item.docId]} item={item} materials={record.materials} onSource={onSource}/>{content}{(materialChange||item.supplement?.pending)&&!closed(item)&&otherActions}{reference&&!closed(item)&&(materialChange||item.supplement?.pending)&&reference}</>;
-  return <div className="workflow-body standard-review">{!props.fragmentOnly&&<ClaimReviewSection record={record} item={item} busy={busy} onDecision={props.onClaimDecision} onCitation={onCitation} onLocateClaim={props.onLocateClaim} error={error} activeClaimId={props.activeClaimId} onSource={onSource} onEdit={onEdit} onSupply={onSupply} onRelated={props.onRelatedClaim} drafts={props.claimDrafts} onDraft={props.onClaimDraft} onClaimRecheck={props.onClaimRecheck} onPrepareClaims={props.onPrepareClaims}/>} {(!hasClaims||props.fragmentOnly)&&fragmentContent}
+  const fragmentContent=<><SaleResults evidenceOnly document={record.documents.find(doc=>doc.id===item.docId)} items={record.items.filter(row=>row.docId===item.docId)} receipt={record.harnessReceipts?.[item.docId]} item={item} materials={record.materials} onSource={onSource}/>{content}{(materialChange||item.supplement?.pending)&&!closed(item)&&otherActions}{reference&&!closed(item)&&(materialChange||item.supplement?.pending)&&reference}</>;
+  return <div className="workflow-body standard-review">{!props.fragmentOnly&&<ClaimReviewSection record={record} item={item} busy={busy} onDecision={props.onClaimDecision} onCitation={onCitation} onLocateClaim={props.onLocateClaim} error={error} activeClaimId={props.activeClaimId} onSource={onSource} onEdit={onEdit} onSupply={onSupply} onRelated={props.onRelatedClaim} drafts={props.claimDrafts} onDraft={props.onClaimDraft} onClaimRecheck={props.onClaimRecheck} onPrepareClaims={props.onPrepareClaims} onContinue={props.onContinue}/>} {(!hasClaims||props.fragmentOnly)&&fragmentContent}
   </div>;
 }
 

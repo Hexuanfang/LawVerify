@@ -16,6 +16,7 @@ export function TaskCenter({tasks,cases,busy,onClose,onResume}){
     try{
       const audit=await evidenceTaskAudit(caseId,runId);
       const pending=audit.budget?.unknownAttempts||[];
+      const processing=audit.budget?.pendingRefunds||0;
       for(const attempt of pending){
         requestId=attempt.requestId;
         const result=await reconcileEvidenceTaskCharge(caseId,attempt.runId,requestId);
@@ -26,7 +27,7 @@ export function TaskCenter({tasks,cases,busy,onClose,onResume}){
       setFeedback(previous=>({...previous,[task.key]:settled
         ?'已核对 '+settled+' 笔，退款 '+refunded+' 笔，已扣费 '+charged+' 笔。'+
           (charged?'已扣费的请求如缺少核验结果，请联系平台核查。':'可继续核验已退款的批次。')
-        :'当前案卷没有待对账请求。'}));
+        :processing?processing+' 笔退款正在后台处理，可继续核验。':'当前案卷没有待对账请求。'}));
     }catch(error){
       const detail=error instanceof Error?error.message:'请稍后核对。';
       setFeedback(previous=>({...previous,[task.key]:'已核对 '+settled+' 笔。'+

@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 import json
 import sqlite3
 from time import sleep, time_ns
+from threading import Lock, Thread
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 from uuid import UUID
@@ -178,12 +179,52 @@ def finish_gateway_review(origin, token, review_id):
     return data
 
 
+_refund_lock = Lock()
+_refund_workers = {}
+
+
+def schedule_review_refunds(audit):
+    """本机队列只负责唤醒。待结算记录留在案卷账本，退出后可在下次任务继续。"""
+    try:
+        with audit.connect() as db:
+            if not db.execute("SELECT 1 FROM review_refunds WHERE settled=0 LIMIT 1").fetchone():
+                return
+    except sqlite3.Error:
+        return
+
+    def settle():
+        while True:
+            try:
+                finish_review_refunds(audit)
+            except (RequestError, OSError, ValueError, sqlite3.Error):
+                pass
+            finally:
+                with _refund_lock:
+                    again = _refund_workers.pop(audit.path, False)
+                    if again:
+                        _refund_workers[audit.path] = False
+            if not again:
+                break
+
+    with _refund_lock:
+        if audit.path in _refund_workers:
+            _refund_workers[audit.path] = True
+            return
+        _refund_workers[audit.path] = False
+        try:
+            Thread(target=settle, name="review-refunds", daemon=True).start()
+        except RuntimeError:
+            _refund_workers.pop(audit.path, None)
+
+
 def finish_review_refunds(audit):
     """统一结算已结束的任务。关闭请求可重放，供应商调用和扣费不可重放。"""
-    with audit.connect() as db:
+    # 异步返回时案卷可能已经删除，不得重新创建数据库。
+    uri = audit.path.as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db:
         batches = db.execute("""SELECT b.run_id,b.account_sha256 FROM review_refunds b
             JOIN runs r ON r.run_id=b.run_id WHERE b.settled=0 AND r.state<>'running'
-            ORDER BY r.start_ns LIMIT 4""").fetchall()
+            ORDER BY r.start_ns DESC""").fetchall()
     for run_id, owner in batches:
         try:
             if account_identity() != owner:
@@ -194,7 +235,7 @@ def finish_review_refunds(audit):
                 continue
             if account_identity() != owner:
                 continue
-            with audit.connect() as db, db:
+            with closing(sqlite3.connect(uri, uri=True, timeout=10)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 for request_id in data["refunded"]:
                     rows = db.execute("""SELECT a.attempt_id,a.task_id,a.end_event,e.action,e.dependencies,e.state
@@ -219,23 +260,24 @@ def refresh_review_charges(audit, *, current_only=False):
     from .task_audit import TaskAudit
 
     with audit.connect() as db:
-        pending = db.execute("""SELECT a.run_id,a.request_id,a.account_sha256,a.charge_kind
+        pending = db.execute("""SELECT a.run_id,a.request_id,a.account_sha256,a.charge_kind,b.run_id
             FROM attempts a JOIN events e ON e.sequence=a.end_event
             JOIN runs r ON r.run_id=a.run_id
-            WHERE e.state IN ('unknown','refund_pending') AND r.state<>'running' AND (?=0 OR a.run_id=?)
+            LEFT JOIN review_refunds b ON b.run_id=a.run_id AND b.account_sha256=a.account_sha256
+            WHERE e.state='unknown' AND r.state<>'running' AND (?=0 OR a.run_id=?)
             ORDER BY a.start_event""", (current_only, audit.run_id)).fetchall()
     if not pending:
         return 0
     # 一次断连可能同时影响多个正在执行的批次。避免在离线时连续长时间等待。
     remaining = len(pending)
-    for run_id, request_id, owner, kind in pending[:4]:
+    for run_id, request_id, owner, kind, group in pending[:4]:
         if kind not in KINDS:
             continue
         try:
             if owner != account_identity():
                 continue
             prior = TaskAudit(audit.path, run_id, audit.mode)
-            _settle(prior, request_id, automatic=True)
+            _settle(prior, request_id, automatic=True, review_id=str(UUID(group)) if group else None)
         except (RequestError, OSError, ValueError, sqlite3.Error):
             continue
         remaining -= 1
@@ -261,7 +303,7 @@ def recovery_status(audit, *, preparation=False):
         return "hold" if error.code in (401, 403, 404) else "waiting"
     except (OSError, ValueError, RecursionError):
         return "waiting"
-    finish_review_refunds(audit)
+    schedule_review_refunds(audit)
     refresh_review_charges(audit)
     with audit.connect() as db:
         if totals(db)["unknownRequests"]:
@@ -314,7 +356,8 @@ def claim_request_retryable(audit, request_id):
     # 未设预算时没有预留单价。仅同账号的统一结算和该请求的退款终态同时成立才可重试。
     return bool(rows) and all(
         owner == account and kind == "evidence_summary" and
-        (state == "not_sent" or (state == "refunded" and
+        (state == "not_sent" or (state == "refund_pending" and settled == 0 and type(points) is int and points > 0)
+         or (state == "refunded" and
          ((type(points) is int and points > 0) or (points is None and settled == 1))))
         for owner, kind, state, points, settled in rows)
 
@@ -335,8 +378,8 @@ def batch_refunded(audit, run_id, batch_id):
                 AND EXISTS (SELECT 1 FROM events d WHERE d.run_id=a.run_id AND d.task_id=?
                     AND d.action='D7' AND d.state='started')""",
             (run_id, json.dumps([batch_id]), batch_id)).fetchall()
-    return (any(state == "refunded" for _, state in rows)
-            and all(owner == account and state in {"refunded", "not_sent"} for owner, state in rows))
+    return (any(state in {"refunded", "refund_pending"} for _, state in rows)
+            and all(owner == account and state in {"refunded", "refund_pending", "not_sent"} for owner, state in rows))
 
 
 def effective_budget(db):
@@ -349,12 +392,14 @@ def effective_budget(db):
 def totals(db):
     cap = effective_budget(db)
     result = {"maxPoints": cap[0] if cap else None, "committedPoints": 0, "reservedPoints": 0,
-              "unknownRequests": [], "unknownAttempts": [], "unpricedRequests": 0}
+              "unknownRequests": [], "unknownAttempts": [], "unpricedRequests": 0, "pendingRefunds": 0}
     for request, points, state, run_id in db.execute("""SELECT a.request_id,a.points,e.state,a.run_id FROM attempts a
             LEFT JOIN events e ON e.sequence=a.end_event WHERE a.request_id IS NOT NULL ORDER BY a.start_event"""):
         if state in ("not_sent", "refunded"):
             continue
-        if state in ("unknown", "refund_pending", None):
+        if state == "refund_pending":
+            result["pendingRefunds"] += 1
+        if state in ("unknown", None):
             result["unknownRequests"].append(request)
             result["unknownAttempts"].append({"requestId": request, "runId": run_id})
         if points is None:
@@ -455,10 +500,22 @@ def reserve(audit, kind, request_id, parent, *, grouped=False):
         if cap != effective_budget(db):
             raise BudgetError("CASE_BUDGET_CHANGED")
         if db.execute("""SELECT 1 FROM attempts a LEFT JOIN events e ON e.sequence=a.end_event
-                WHERE a.request_id IS NOT NULL AND (e.state='unknown' OR (e.state='refund_pending' AND a.run_id<>?) OR
-                (a.end_event IS NULL AND a.run_id<>?) OR (a.request_id=? AND COALESCE(e.state,'started')<>'not_sent'))""",
-                      (audit.run_id, audit.run_id, request_id)).fetchone():
+                WHERE a.request_id IS NOT NULL AND ((a.end_event IS NULL AND a.run_id<>?)
+                OR (a.request_id=? AND COALESCE(e.state,'started')<>'not_sent'))""",
+                      (audit.run_id, request_id)).fetchone():
             raise BudgetError(UNCONFIRMED)
+        # 断连只隔离所属批次。仅同账号、同轮、两个不同且有审计依据的正文批次可独立推进。
+        # 原请求号、同一批次、跨轮及无法确定归属的请求仍受保护，未知扣费继续计入预算。
+        uncertain = db.execute("""SELECT a.run_id,a.account_sha256,e.dependencies FROM attempts a
+            JOIN events e ON e.sequence=a.end_event WHERE a.request_id IS NOT NULL AND e.state='unknown'""")
+        for run_id, owner, dependencies in uncertain:
+            parents = json.loads(dependencies)
+            if not (grouped and parent and run_id == audit.run_id and owner == account
+                    and isinstance(parents, list) and len(parents) == 1 and is_digest(parents[0])
+                    and db.execute("""SELECT COUNT(DISTINCT task_id) FROM events
+                        WHERE run_id=? AND action='D7' AND state='started' AND task_id IN (?,?)""",
+                                   (run_id, parent, parents[0])).fetchone()[0] == 2):
+                raise BudgetError(UNCONFIRMED)
         if cap:
             status = totals(db)
             if status["committedPoints"] + status["reservedPoints"] + price > cap[0]:

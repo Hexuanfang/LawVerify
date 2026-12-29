@@ -175,7 +175,7 @@ class DispatchGuard:
             owner = account_identity()
             if not rows:
                 return self._published_unsent(db, prior["run_id"], data["batch_id"], owner)
-        return all(account == owner and state in {"completed", "refunded", "not_sent"}
+        return all(account == owner and state in {"completed", "refunded", "refund_pending", "not_sent"}
                    for account, state in rows)
 
     @staticmethod

@@ -539,6 +539,52 @@ class TaskAuditTests(unittest.TestCase):
         self.assertFalse(list(path.parent.glob("*.pending")))
         second.finish("completed")
 
+    def test_pending_refund_is_reserved_but_does_not_block_another_run(self):
+        from desktop_backend.task_cost import claim_request_retryable, finish_review_refunds
+        from evidence_harness.core.contracts import HarnessError
+
+        first = TaskAudit(self.path, uuid4().hex, "candidate")
+        first.start("case", max_points=4, account="a" * 64)
+        request = str(uuid4())
+        with bind(first.flow()), patch("desktop_backend.task_cost._charge", return_value=("refund_pending", 2)):
+            with self.assertRaises(HarnessError), paid_request("evidence_summary", request, settle_interrupted=True):
+                raise HarnessError("NETWORK_ERROR")
+        first.finish("partial")
+        with patch("desktop_backend.task_cost.gateway_origin"), patch("desktop_backend.task_cost.gateway_token"), \
+                patch("desktop_backend.task_cost.finish_gateway_review", side_effect=OSError):
+            finish_review_refunds(first)
+        second = TaskAudit(self.path, uuid4().hex, "candidate")
+        second.start("case", max_points=4, account="a" * 64)
+        self.assertTrue(claim_request_retryable(second, request))
+        budget = first.replay()["budget"]
+        self.assertEqual((budget["unknownRequests"], budget["pendingRefunds"], budget["reservedPoints"]), ([], 1, 2))
+        with bind(second.flow()):
+            with self.assertRaisesRegex(BudgetError, "MODEL_REQUEST_UNCONFIRMED"), paid_request("evidence_summary", request):
+                self.fail("request id reused")
+            with paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
+                pass
+            with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"), paid_request("evidence_summary", str(uuid4())):
+                self.fail("unsettled refund cannot be spent twice")
+        second.finish("completed")
+
+    def test_unknown_model_request_isolated_to_original_batch(self):
+        audit = TaskAudit(self.path, uuid4().hex, "candidate")
+        audit.start("case")
+        first, second = digest("first"), digest("second")
+        for batch in (first, second):
+            audit.observe(RuntimeEvent(1, audit.run_id, batch, "D7", "started", 1), ())
+        with bind(audit.flow(), first), self.assertRaises(TimeoutError), paid_request("evidence_summary", str(uuid4())):
+            raise TimeoutError
+        with patch("desktop_backend.task_cost.sleep"):
+            for batch in (first, digest("missing"), None):
+                with bind(audit.flow(), batch), self.assertRaisesRegex(BudgetError, "MODEL_REQUEST_UNCONFIRMED"):
+                    with paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
+                        self.fail("unverified batch sent")
+            with bind(audit.flow(), second), paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
+                pass
+        audit.finish("partial")
+        self.assertEqual(len(audit.replay()["budget"]["unknownRequests"]), 1)
+
     def test_delayed_charge_response_only_retries_status_lookup(self):
         from evidence_harness.core.contracts import HarnessError
 

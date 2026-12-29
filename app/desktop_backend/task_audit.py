@@ -288,14 +288,14 @@ def _execute_locked(workspace, request, job, mode, action):
         audit.start([job["identity"], snapshot["snapshot"] if snapshot else None, mode, limit],
                     max_points=limit, account=account_identity() if limit is not None else None)
     job["audit"] = audit
-    from .task_cost import finish_review_refunds
+    from .task_cost import schedule_review_refunds
     review = request["review"]
     online_review = job["identity"]["kind"] in ("review", "preparation", "caseLookup") and review.get("allowOnline") and not review.get("auditOnly")
     try:
         if online_review:
             # 已有未决请求时，在整篇核验前提示对账，避免为每个段落重复生成阻断结果。
             from .task_cost import refresh_review_charges, totals
-            finish_review_refunds(audit)
+            schedule_review_refunds(audit)
             refresh_review_charges(audit)
             with audit.connect() as db:
                 if totals(db)["unknownRequests"]:
@@ -306,7 +306,7 @@ def _execute_locked(workspace, request, job, mode, action):
     except BaseException:
         audit.finish("cancelled" if job["cancelled"].is_set() else "failed")
         if online_review:
-            finish_review_refunds(audit)
+            schedule_review_refunds(audit)
         raise
     state = "cancelled" if job["cancelled"].is_set() else (
         "partial" if result.get("summary", {}).get("complete") is False else "completed")
@@ -314,7 +314,7 @@ def _execute_locked(workspace, request, job, mode, action):
         state = "partial"
     audit.finish(state)
     if online_review:
-        finish_review_refunds(audit)
+        schedule_review_refunds(audit)
     if state == "partial" and online_review:
         # 片段可共享一次网关请求，待核账笔数以实际发送的请求为准。
         from .task_cost import refresh_review_charges

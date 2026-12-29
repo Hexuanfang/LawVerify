@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "track": "litigation",
+  "stage": "first_instance",
+  "fragment": "被告合成乙请求抵销设备货款。\n被告合成乙另请求判令原告合成甲支付仓储费。\n被告合成乙转述原告请求判令被告支付仓储费。",
+  "initial_evidence": [
+    {
+      "evidence_id": "complaint"
+    },
+    {
+      "evidence_id": "counterclaim"
+    }
+  ],
+  "review_check_ids": [
+    "defense",
+    "counterclaim",
+    "recital"
+  ]
+}

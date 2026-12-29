@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "fragment": "甲于5月10日向乙支付50万元，并引用《测试条例》第十二条规定：“本款适用甲项，但是特定例外除外。”。合同A货款已付清，并引用（2024）京01民终123号裁判主文：“驳回甲的请求。”。",
+  "initial_evidence": [
+    {
+      "evidence_id": "receipt-1"
+    }
+  ],
+  "track": "litigation",
+  "stage": "second_instance",
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "event_date": "2019-06-01"
+}

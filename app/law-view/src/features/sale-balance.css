@@ -1,0 +1,26 @@
+.sale-balance {
+  padding: 12px;
+  border: 1px solid #d9e3ec;
+  border-radius: 8px;
+  background: #f7fafc;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.sale-balance summary { font-weight: 600; cursor: pointer; }
+.sale-balance p { margin: 6px 0; line-height: 1.6; }
+.sale-field { margin: 10px 0; }
+.sale-field label, .sale-field span { display: block; }
+.sale-field select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #cbd5df;
+  border-radius: 5px;
+  padding: 7px;
+  background: white;
+  margin: 4px 0;
+}
+.sale-balance .link { white-space: normal; text-align: left; }
+.sale-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sale-rounds { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(310px,100%),1fr)); }
+.sale-rounds > div { padding: 12px; border: 1px solid #d6e0ed; background: white; overflow-wrap: anywhere; }

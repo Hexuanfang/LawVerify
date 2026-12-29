@@ -1,0 +1,52 @@
+{
+  "harness/evidence_harness/legal/legal_mcp.py": {
+    "prior": "28d84ccfa32a4947434aade1938d1d7425f694de9be0f99bf03411939479694e",
+    "previous": "28d84ccfa32a4947434aade1938d1d7425f694de9be0f99bf03411939479694e",
+    "latest": "b02316fa0eb5cd14fa63d0ba6575a89bc0ad6ed9177608abf2d222e07d23e629",
+    "current": "b02316fa0eb5cd14fa63d0ba6575a89bc0ad6ed9177608abf2d222e07d23e629"
+  },
+  "desktop_backend/review.py": {
+    "prior": "84f85a9a57653c426084df7ee467ade510cdd22f35120e2653851c820a955d61",
+    "current": "1bd51fa9febfee92779d5e93dbec1ce7f9b20e0a0d8fbea0c083742603eb20dc"
+  },
+  "harness/evidence_harness/skills/harness-independent-audit/scripts/claim_results.py": {
+    "prior": "3d056a2caff9595e7f20b0ab09352143611b9feb4c0408523006b6fde1b76ac7",
+    "previous": "3d056a2caff9595e7f20b0ab09352143611b9feb4c0408523006b6fde1b76ac7",
+    "latest": "b95f96a6a9b29c96d540e11b2602dc5e30af4048e43ec7798b76d7c006a85ae9",
+    "current": "11125a502d474381746983c14764c2d15689c3a29483388e5423ab19ab949ed4"
+  },
+  "document_review/desktop.py": {
+    "prior": "67d05e12bbecc796592974941dff30f01df5d176bd418bd33451294c3a0bd2a0",
+    "previous": "67d05e12bbecc796592974941dff30f01df5d176bd418bd33451294c3a0bd2a0",
+    "current": "bf5480044dae8cc1959c10a6290d7553fb8f2fffc37181f17e84218e514201c2"
+  },
+  "document_review/incremental.py": {
+    "prior": "b3e77282c6b6f40c804a2e6be34a94256a288da9673a2d876950bdc7e4c9b54a",
+    "previous": "5d7f1985f44ce8f326cddb7cf52ddd48599c907afa50680fe8af1ba8db43326f",
+    "current": "79cb483e3d2f768d1007fe9fd0419505aab3a01cd4da6ae65744e53ceb9c75ff"
+  },
+  "document_review/run_local.py": {
+    "prior": "887727b152ce78df31025cd58ba2cbddc96bbd11489508fc32af3143a266117c",
+    "previous": "6e0abdab07e8f07db1c086883a88b0b428aea1324a8be475fb2016950e225bfa",
+    "latest": "10397c7444c40e956cc22a38902c1a87bf95a68a83809341810301ff0e07393a",
+    "current": "e841ea6119bb7d9ba89183601aae68aaa55500926442c9984e1f5fcd6eba4751"
+  },
+  "document_review/case_pipeline.py": {
+    "prior": "54b60f6e8ba11bc25d675e8db3572333977ddbf194b6fc3be3bc97aa6e80bae7",
+    "previous": "54b60f6e8ba11bc25d675e8db3572333977ddbf194b6fc3be3bc97aa6e80bae7",
+    "latest": "54b60f6e8ba11bc25d675e8db3572333977ddbf194b6fc3be3bc97aa6e80bae7",
+    "current": "c0eda39bd992f07a8e328b8d0d7d7891a745e249efef01aae2e26b5d09dffa44"
+  },
+  "harness/evidence_harness/verification/case_review.py": {
+    "prior": "74cd2a6c5048f6ade8cd3057856aafc0321feda87c000035e7f715f9d3153353",
+    "previous": "74cd2a6c5048f6ade8cd3057856aafc0321feda87c000035e7f715f9d3153353",
+    "latest": "74cd2a6c5048f6ade8cd3057856aafc0321feda87c000035e7f715f9d3153353",
+    "current": "44dead702adafa0587d80668bc5bef244c2a512f923805f16c15b6a68853f83c"
+  },
+  "harness/evidence_harness/skills/harness-verify-evidence/scripts/case_statements.py": {
+    "prior": "74f341f54143f587762c8c0219659914c32a52b10a8ec7535e9a1f83fec9bb5e",
+    "previous": "74f341f54143f587762c8c0219659914c32a52b10a8ec7535e9a1f83fec9bb5e",
+    "latest": "74f341f54143f587762c8c0219659914c32a52b10a8ec7535e9a1f83fec9bb5e",
+    "current": "6f36723ae8718c59804e81a1d8d956102a270cae9004affac762e5f4c0f07f08"
+  }
+}

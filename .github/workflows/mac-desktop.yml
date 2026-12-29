@@ -1,0 +1,104 @@
+name: Package Mac desktop 0.4.2
+
+on:
+  push:
+    branches:
+      - 'build/mac-desktop-0.4.2-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    name: macOS ${{ matrix.arch }}
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.work/app/macos-release/cargo-target
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source snapshot
+        run: |
+          if test -f desktop-source.sha256; then
+            shasum -a 256 -c desktop-source.sha256
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.12.0'
+          enable-cache: false
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        if: matrix.arch == 'x64'
+        with:
+          micromamba-version: '2.3.3-0'
+          generate-run-shell: false
+          init-shell: none
+      - run: npm ci
+        working-directory: app/law-view
+      - run: npm test
+        working-directory: app/law-view
+      - run: npm run build
+        working-directory: app/law-view
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked
+        working-directory: app/src-tauri
+      - name: Fetch and verify exact retrieval assets
+        run: python3 scripts/desktop/fetch-macos-models.py .work/app/macos-release/model-assets
+      - name: Verify desktop source syntax
+        run: python3 -m compileall -q app/desktop_backend app/document_review app/harness/evidence_harness
+      - name: Assemble and verify DMG
+        shell: bash
+        run: bash scripts/desktop/package-macos.sh ${{ matrix.arch }}
+      - name: Verify packaged parsing and backend regressions
+        shell: bash
+        run: |
+          bundle="$GITHUB_WORKSPACE/.work/app/macos-release/Installed Applications/LawVerify.app/Contents/Resources/local-evidence-cpu"
+          export LAWVERIFY_MODEL_CACHE_DIR="$GITHUB_WORKSPACE/.work/app/macos-release/model-cache"
+          export LAWVERIFY_EVIDENCE_HARNESS_PYTHON="$bundle/harness/runtime/bin/python3"
+          export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+          "$bundle/parsing/docling-cpu/runtime/bin/python3" -I -B -c 'import sys,unittest; from pathlib import Path; bundle=Path(sys.argv[1]); sys.path[:0]=[str(bundle),str(bundle/"parsing/docling-cpu")]; unittest.main(module=None,argv=["unittest","discover","-s","app/parsing/tests","-q"])' "$bundle"
+          "$bundle/parsing/docling-cpu/runtime/bin/python3" -I -B - "$bundle" <<'PY'
+          import sys
+          import unittest
+          from pathlib import Path
+
+          bundle = Path(sys.argv[1])
+          sys.path[:0] = [str(bundle), str(bundle / "parsing/docling-cpu"), str(bundle / "harness"),
+                          str(bundle / "harness/runtime/lib/python3.13/site-packages"),
+                          str(Path("app/desktop_backend/tests").resolve())]
+          from desktop_backend.model_assets import configure_model_root
+          configure_model_root()
+          suite = unittest.defaultTestLoader.loadTestsFromNames(["test_account", "test_backend", "test_review_history"])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(not result.wasSuccessful())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LawVerify-Mac-0.4.2-${{ matrix.arch }}
+          path: |
+            .work/app/macos-release/out/*.dmg
+            .work/app/macos-release/out/*.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-verification-${{ matrix.arch }}
+          path: .work/app/macos-release/verification/
+          if-no-files-found: ignore
+          retention-days: 14

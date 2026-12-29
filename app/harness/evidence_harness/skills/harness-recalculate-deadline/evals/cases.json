@@ -1,0 +1,16 @@
+{
+  "skill_id": "S3",
+  "assert_actions": [
+    "appeal",
+    "arbitration",
+    "objection"
+  ],
+  "tests": [
+    "test_appeal_deadline.AppealDeadlineTests.test_signed_receipt_recalculates_trial_judgment_and_holiday_roll_forward",
+    "test_appeal_deadline.AppealDeadlineTests.test_missing_or_wrong_recipient_only_reports_receipt_gap",
+    "test_civil_v1_arbitration.ArbitrationReviewTests.test_ar_04_notice_rule_version_and_independent_period",
+    "test_civil_v1_arbitration.ArbitrationReviewTests.test_ar_05_competing_terms_and_objection_order"
+  ],
+  "sample_test": "test_appeal_deadline.AppealDeadlineTests.test_signed_receipt_recalculates_trial_judgment_and_holiday_roll_forward",
+  "sample_asset": "assets/request.json"
+}

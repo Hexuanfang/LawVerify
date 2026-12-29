@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "track": "litigation",
+  "stage": "first_instance",
+  "fragment": "交付日期：2020-12-30\n标的：合成设备\n履行主体：合成甲",
+  "review_check_ids": [
+    "c1",
+    "c2",
+    "c3"
+  ],
+  "initial_evidence": [
+    {
+      "evidence_id": "e1"
+    },
+    {
+      "evidence_id": "e2"
+    },
+    {
+      "evidence_id": "e3"
+    }
+  ]
+}

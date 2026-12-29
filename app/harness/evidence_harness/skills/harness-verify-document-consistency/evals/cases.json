@@ -1,0 +1,15 @@
+{
+  "skill_id": "S2",
+  "assert_actions": [
+    "first_instance",
+    "appeal",
+    "arbitration"
+  ],
+  "tests": [
+    "test_civil_v1_first_instance.FirstInstanceTests.test_fi_02_independent_relief_is_separate_from_defense_and_recital",
+    "test_civil_v1_appeal.AppealComparisonTests.test_ap_02_misstatement_and_requested_change",
+    "test_civil_v1_arbitration.ArbitrationReviewTests.test_ar_02_agreement_missing_or_requested_institution_conflicts"
+  ],
+  "sample_test": "test_civil_v1_first_instance.FirstInstanceTests.test_fi_02_independent_relief_is_separate_from_defense_and_recital",
+  "sample_asset": "assets/request.json"
+}

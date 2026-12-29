@@ -2,7 +2,7 @@
 from contextlib import closing, contextmanager
 import json
 import sqlite3
-from time import time_ns
+from time import sleep, time_ns
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 from uuid import UUID
@@ -305,15 +305,18 @@ def claim_request_retryable(audit, request_id):
         return False
     account = account_identity()
     with audit.connect() as db:
-        rows = db.execute("""SELECT a.account_sha256, a.charge_kind, e.state, a.points
+        rows = db.execute("""SELECT a.account_sha256, a.charge_kind, e.state, a.points, b.settled
             FROM attempts a JOIN runs r ON r.run_id=a.run_id
+            LEFT JOIN review_refunds b ON b.run_id=a.run_id AND b.account_sha256=a.account_sha256
             LEFT JOIN events e ON e.sequence=a.end_event AND e.run_id=a.run_id AND e.task_id=a.task_id
                 AND e.action='gateway.evidence_summary' AND r.state<>'running' AND r.end_ns IS NOT NULL
             WHERE a.request_id=?""", (request_id,)).fetchall()
+    # 未设预算时没有预留单价。仅同账号的统一结算和该请求的退款终态同时成立才可重试。
     return bool(rows) and all(
         owner == account and kind == "evidence_summary" and
-        (state == "not_sent" or (state == "refunded" and type(points) is int and points > 0))
-        for owner, kind, state, points in rows)
+        (state == "not_sent" or (state == "refunded" and
+         ((type(points) is int and points > 0) or (points is None and settled == 1))))
+        for owner, kind, state, points, settled in rows)
 
 
 def batch_refunded(audit, run_id, batch_id):
@@ -415,6 +418,20 @@ def configure(db, cap, account):
         db.execute("INSERT INTO budget VALUES(1,?,?)", (cap, account))
 
 
+def _wait_for_settlement(audit, account):
+    """并发批次让刚断开的同轮请求先查询终态，不占用写锁，不重发业务请求。"""
+    with audit.connect() as db:
+        for delay in (0.1, 0.25, 0.5, 1.0, 1.0):
+            if not db.execute("""SELECT 1 FROM attempts a JOIN events e ON e.sequence=a.end_event
+                WHERE a.run_id=? AND a.account_sha256=? AND a.request_id IS NOT NULL
+                AND e.state='unknown' AND e.at_ns>? LIMIT 1""",
+                              (audit.run_id, account, time_ns() - 3_000_000_000)).fetchone():
+                break
+            if audit.cancelled is not None and audit.cancelled.is_set():
+                break
+            sleep(delay)
+
+
 def reserve(audit, kind, request_id, parent, *, grouped=False):
     if kind not in KINDS or str(UUID(request_id)) != request_id:
         raise BudgetError("INVALID_GATEWAY_ATTEMPT")
@@ -425,6 +442,8 @@ def reserve(audit, kind, request_id, parent, *, grouped=False):
         raise BudgetError("CASE_BUDGET_ACCOUNT_MISMATCH")
     if cap and not cap[0]:
         raise BudgetError("CASE_BUDGET_EXCEEDED")
+    if grouped:
+        _wait_for_settlement(audit, account)
     if cap:
         # 中途撤权后，后续批次连询价也应停止。
         audit.check_dispatch()
@@ -505,11 +524,21 @@ def paid_request(kind, request_id, *, before_send=None, settle_interrupted=False
                 audit._append(db, audit.run_id, task, "gateway." + kind, state, parents)
         if interrupted is not None:
             # 先持久化未知状态，查询失败或未结算时保留原预留和阻断条件。
-            try:
-                settlement = _settle(audit, request_id, interrupted_task=task, automatic=True, review_id=review_id)
-            except (RequestError, OSError, ValueError, sqlite3.Error):
-                pass
-            else:
+            for delay in ((0, 0.4, 1.2) if review_id else (0,)):
+                try:
+                    if delay:
+                        sleep(delay)
+                        audit.check_dispatch()
+                    settlement = _settle(audit, request_id, interrupted_task=task, automatic=True, review_id=review_id)
+                except RequestError as issue:
+                    if isinstance(issue.__cause__, HTTPError) and issue.__cause__.code in (401, 403):
+                        break
+                    if audit.cancelled is not None and audit.cancelled.is_set():
+                        break
+                    continue
+                except (OSError, ValueError, sqlite3.Error):
+                    break
                 interrupted.charge_state = settlement["state"]
                 interrupted.retryable = (interrupted.charge_state == "refunded" and kind == "evidence_summary"
                                          and code in {"NETWORK_ERROR", "TIMEOUT", "MODEL_OUTPUT_INCOMPLETE"})
+                break

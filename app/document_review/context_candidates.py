@@ -22,6 +22,9 @@ def labelled(text, labels):
 
 
 def add_candidate(target, key, value, quote, source):
+    if key in NUMBER_LABELS:
+        # 并排表头的下一栏常与案号落在同一段。保留整段出处，值只取案号。
+        value = re.split(r"(?<=号)\s*(?=(?:案由|承办法官|审判长|法院|原告|被告)\s*[:：])", value, maxsplit=1)[0]
     rows = target.setdefault(key, [])
     candidate = {"value": value, "quote": quote, **source}
     if candidate not in rows and len(rows) < 30:

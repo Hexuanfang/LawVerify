@@ -10,6 +10,18 @@ from test_case_rules import RuleFixture
 
 
 class DynamicSpecialtyTests(unittest.TestCase):
+    def test_evidence_documents_and_inline_case_number(self):
+        from document_review.upstream import document_candidates
+
+        for title in ("证据清单", "质证意见"):
+            text = "案号：（2026）京0101民初42号    案由：买卖合同纠纷"
+            report = {"blocks": [{"id": "b", "text": text, "kind": "metadata", "limitations": []}]}
+            result = document_candidates(report, {}, decomposition={"regions": [{"name": title}]})
+            self.assertEqual(result["documentType"], title)
+            row = result["caseDetailsCandidates"]["caseNumber"][0]
+            self.assertEqual(row["value"], "（2026）京0101民初42号")
+            self.assertIn(row["value"], row["quote"])
+
     def compile_calculations(self, fixture, lines, sources, assignments, *, case, stage, template, inputs, configurations):
         folder = fixture.work / "associated"
         plan, catalog = get_json(folder / "review-plan.json"), get_json(folder / "case.catalog.json")

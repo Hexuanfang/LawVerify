@@ -496,6 +496,89 @@ class TaskAuditTests(unittest.TestCase):
                             pass
                 second.finish("completed")
 
+    def test_published_unsent_batch_requires_proof_and_matching_owner(self):
+        from document_review.run_local import DispatchGuard
+
+        first = TaskAudit(self.path, "first", "candidate")
+        first.start("case")
+        identity = {"runId": first.run_id, "revision": 3, "allowOnline": True}
+        dependencies = {"runtime_sha256": digest("runtime"), "snapshot": {}, "scope": {}}
+        path = self.path.parent / "first.json"
+        guard = DispatchGuard(path, identity, dependencies, {}, audit=first)
+        batch = digest("batch")
+        guard.begin(1, ["b1"], batch)
+        first.observe(RuntimeEvent(1, first.run_id, batch, "D7", "started", 1), ())
+        for action, state in [("F7.evaluate", "not_sent"), ("F8.resolve", "completed")]:
+            for step in ["started", state]:
+                first.observe(RuntimeEvent(2, first.run_id, digest(action), action, step, 2), (batch,))
+        first.observe(RuntimeEvent(3, first.run_id, batch, "D7", "completed", 3), ())
+        with bind(first.flow(), digest("another")), paid_request("evidence_summary", str(uuid4())):
+            pass
+        first.finish("partial")
+        prior = {"run_id": first.run_id, "revision": 3, "dependencies": dependencies,
+                 "receipt": {"batches": [{"fragment_ids": ["b1"]}]}}
+        second = TaskAudit(self.path, "second", "candidate")
+        second.start("case")
+        retry = {**identity, "revision": 4, "runId": second.run_id}
+        def resume():
+            DispatchGuard(path, retry, dependencies, {}, audit=second, prior=prior)
+
+        with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
+            with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+                resume()
+        for state in ("failed", "started", "completed", "unknown"):
+            with first.connect() as db, db:
+                db.execute("UPDATE events SET state=? WHERE action='F7.evaluate' AND sequence IN "
+                           "(SELECT end_event FROM attempts)", (state,))
+            with self.assertRaisesRegex(ValueError, "MODEL_REQUEST_UNCONFIRMED"):
+                resume()
+        with first.connect() as db, db:
+            db.execute("UPDATE events SET state='not_sent' WHERE action='F7.evaluate' AND sequence IN "
+                       "(SELECT end_event FROM attempts)")
+        resume()
+        self.assertFalse(list(path.parent.glob("*.pending")))
+        second.finish("completed")
+
+    def test_delayed_charge_response_only_retries_status_lookup(self):
+        from evidence_harness.core.contracts import HarnessError
+
+        audit = TaskAudit(self.path, uuid4().hex, "candidate")
+        audit.start("case")
+        request, sends = str(uuid4()), []
+        with bind(audit.flow()), patch("desktop_backend.task_cost.sleep"), patch(
+                "desktop_backend.task_cost._charge", side_effect=[RequestError("未结算"), ("completed", 2)]) as lookup:
+            with self.assertRaises(HarnessError), paid_request("evidence_summary", request, settle_interrupted=True):
+                sends.append(request)
+                raise HarnessError("MODEL_OUTPUT_INCOMPLETE")
+            self.assertEqual([call.args[0] for call in lookup.call_args_list], [request, request])
+            self.assertEqual(sends, [request])
+            with paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
+                pass
+        audit.finish("partial")
+        self.assertEqual(audit.replay()["budget"]["unknownRequests"], [])
+
+    def test_settled_group_refund_without_quote_allows_only_original_account(self):
+        from desktop_backend.task_cost import claim_request_retryable, finish_review_refunds
+
+        first = TaskAudit(self.path, uuid4().hex, "candidate")
+        first.start("case")
+        request = str(uuid4())
+        with bind(first.flow()), patch("desktop_backend.task_cost._charge", return_value=("refund_pending", None)):
+            with self.assertRaises(TimeoutError), paid_request("evidence_summary", request, settle_interrupted=True):
+                raise TimeoutError
+        first.finish("partial")
+        self.assertFalse(claim_request_retryable(first, request))
+        with patch("desktop_backend.task_cost.finish_gateway_review",
+                   return_value={"running": 0, "refunded": [request]}), \
+                patch("desktop_backend.task_cost.gateway_origin"), patch("desktop_backend.task_cost.gateway_token"):
+            finish_review_refunds(first)
+        with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
+            self.assertFalse(claim_request_retryable(first, request))
+        self.assertTrue(claim_request_retryable(first, request))
+        with first.connect() as db, db:
+            db.execute("UPDATE review_refunds SET settled=0")
+        self.assertFalse(claim_request_retryable(first, request))
+
     def test_retry_incomplete_uses_original_full_batch_identity(self):
         from document_review.run_local import DispatchGuard
 

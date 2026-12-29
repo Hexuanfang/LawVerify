@@ -291,6 +291,25 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(self.workspace.handle(request))
         self.assertIsNone(self.workspace.latest("active"))
 
+    def test_cache_cleanup_with_noncanonical_workspace_parent(self):
+        alias = self.workspace.root / "cases" / ".."
+        workspace = Workspace(alias, self.staging)
+        folder = self.workspace.root / "ocr-v3-cache" / "aa" / ("a" * 64)
+        requests = folder / "requests"
+        requests.mkdir(parents=True)
+        (requests / "request.json").write_text(json.dumps({"source_sha256": "b" * 64}))
+        workspace.remove_ocr_cache({"b" * 64})
+        self.assertFalse(folder.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink fixture")
+    def test_cache_cleanup_rejects_linked_cache(self):
+        outside = self.staging / "unrelated"
+        outside.mkdir()
+        (self.workspace.root / "ocr-v3-cache").symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.workspace.remove_ocr_cache({"b" * 64})
+        self.assertTrue(outside.is_dir())
+
     def test_reads_old_go_snapshot_and_supports_retry_and_shared_blob_deletion(self):
         folder = self.workspace.root / "cases" / "old"
         folder.mkdir()

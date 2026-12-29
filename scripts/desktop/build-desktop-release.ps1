@@ -43,6 +43,7 @@ if ($EvidenceSource) {
     & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'compile-python-release.py') `
         $app $destination.FullName --harness-python (Join-Path $runtime 'harness/runtime/python.exe')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Copy-Item -LiteralPath (Join-Path $app 'review-upgrade.json') -Destination $destination.FullName
     New-Item -ItemType Directory -Path (Join-Path $destination.FullName 'parsing/docling-cpu') | Out-Null
     $resources = @('parsing/docling-cpu/LICENSE')
     & (Join-Path $app 'parsing/docling-cpu/runtime/python.exe') -I -B (Join-Path $PSScriptRoot 'stage-python-runtime.py') `

@@ -51,8 +51,9 @@ def translate_claim_ids(value, aliases, field=None):
     return translate(value) if field in IDENTITY_FIELDS else value
 
 
-def runtime_fingerprint(settings, legal, *, prior_patch=False, previous_patch=False, latest_patch=False):
-    patch = "prior" if prior_patch else "previous" if previous_patch else "latest" if latest_patch else None
+def runtime_fingerprint(settings, legal, *, prior_patch=False, previous_patch=False, latest_patch=False,
+                        compatible_patch=None):
+    patch = "prior" if prior_patch else "previous" if previous_patch else "latest" if latest_patch else compatible_patch
     if patch:
         from desktop_backend.preparation import compatible_files
 

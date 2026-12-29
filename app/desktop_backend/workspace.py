@@ -311,7 +311,9 @@ class Workspace:
 
     def remove_ocr_cache(self, unused):
         """只清理当前工作区已无引用的原件，包括中断时仅写入的请求回执。"""
-        root = self.root / "ocr-v3-cache"
+        # macOS 的临时目录可经 /var 指向 /private/var。先验证工作区自身，
+        # 仅规范化这一级，缓存目录及其子目录仍须逐层拒绝链接和联接点。
+        root = directory(self.root).resolve(strict=True) / "ocr-v3-cache"
         if not unused or not os.path.lexists(root):
             return
         for prefix in directory(root).iterdir():

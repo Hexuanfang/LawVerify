@@ -98,12 +98,13 @@ class DispatchGuard:
         self.audit = audit
         self.scope = fingerprint([{key: value for key, value in identity.items() if key != "runId"}, dependencies])
         self.document = fingerprint([identity.get(key) for key in ("caseId", "documentId", "hash")])
+        resolved = []
         for marker in self.path.glob("*.pending"):
             data = json.loads(read_file(marker, MAX_MESSAGE))
             if data.get("scope") != self.scope and data.get("document") != self.document:
                 continue
             if prior and data.get("run_id") == prior["run_id"] and self.published_batch(data, prior, identity, dependencies):
-                marker.unlink()
+                resolved.append(marker)
                 continue
             if data.get("scope") != self.scope or not data.get("fragments"):
                 raise PriorBatchUnresolved("MODEL_REQUEST_UNCONFIRMED")
@@ -113,6 +114,9 @@ class DispatchGuard:
                 if not audit or not batch_refunded(audit, data.get("run_id"), data.get("batch_id")):
                     raise PriorBatchUnresolved("MODEL_REQUEST_UNCONFIRMED")
             # 已验证回执落盘或该批次已全部退款后，才允许清理原标记。
+            resolved.append(marker)
+        # 任一批次仍需确认时，保留整轮标记，防止下次重试丢失核对依据。
+        for marker in resolved:
             marker.unlink()
 
     def published_batch(self, data, prior, identity, dependencies):
@@ -168,9 +172,37 @@ class DispatchGuard:
                   AND EXISTS (SELECT 1 FROM events d WHERE d.run_id=a.run_id AND d.task_id=?
                               AND d.action='D7' AND d.state='completed')""",
                 (prior["run_id"], json.dumps([data["batch_id"]]), data["batch_id"])).fetchall()
-        owner = account_identity()
-        return bool(rows) and all(account == owner and state in {"completed", "refunded", "not_sent"}
-                                  for account, state in rows)
+            owner = account_identity()
+            if not rows:
+                return self._published_unsent(db, prior["run_id"], data["batch_id"], owner)
+        return all(account == owner and state in {"completed", "refunded", "not_sent"}
+                   for account, state in rows)
+
+    @staticmethod
+    def _published_unsent(db, run_id, batch_id, owner):
+        """法源本地解析可完成，但同批模型评估均在网关预留前被拦截。"""
+        # 无请求记录本身不代表未发送。核对原运行账号、批次发布和全部模型尝试终态。
+        owners = {row[0] for row in db.execute(
+            "SELECT DISTINCT account_sha256 FROM attempts WHERE run_id=? AND request_id IS NOT NULL",
+            (run_id,))}
+        if not owner or owners != {owner}:
+            return False
+        if not db.execute("""SELECT 1 FROM attempts a JOIN runs r ON r.run_id=a.run_id
+            JOIN events s ON s.sequence=a.start_event AND s.run_id=a.run_id AND s.task_id=a.task_id
+            JOIN events e ON e.sequence=a.end_event AND e.run_id=a.run_id AND e.task_id=a.task_id
+            WHERE a.run_id=? AND r.state='partial' AND r.end_ns IS NOT NULL AND a.task_id=?
+            AND s.action='D7' AND s.state='started' AND e.action='D7' AND e.state='completed'""",
+                          (run_id, batch_id)).fetchone():
+            return False
+        rows = db.execute("""SELECT s.action, e.state, a.request_id FROM events s
+            LEFT JOIN attempts a ON a.start_event=s.sequence AND a.run_id=s.run_id AND a.task_id=s.task_id
+            LEFT JOIN events e ON e.sequence=a.end_event AND e.run_id=s.run_id AND e.task_id=s.task_id
+                AND e.action=s.action AND e.dependencies=s.dependencies
+            WHERE s.run_id=? AND s.dependencies=? AND s.state='started'
+                AND (s.action LIKE 'F7.%' OR s.action LIKE 'gateway.%' OR a.request_id IS NOT NULL)""",
+                          (run_id, json.dumps([batch_id]))).fetchall()
+        return bool(rows) and all(action == "F7.evaluate" and state == "not_sent" and request is None
+                                  for action, state, request in rows)
 
     def matches_previous_dispatch(self, data, prior, identity, original):
         """旧版连续重试用来源轮次的配置和运行摘要登记发送身份。"""
@@ -431,12 +463,12 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 }
                 compatible = {**compatible, "profile_sha256": fingerprint(prior_profile)}
             if old["runtime_sha256"] != dependencies["runtime_sha256"]:
-                runtime = runtime_fingerprint(settings, legal, prior_patch=True)
-                if runtime != old["runtime_sha256"]:
-                    runtime = runtime_fingerprint(settings, legal, previous_patch=True)
-                if runtime != old["runtime_sha256"]:
-                    runtime = runtime_fingerprint(settings, legal, latest_patch=True)
-                if runtime != old["runtime_sha256"]:
+                # 每次只回代一整套已验收版本，不混用不同版本的模块指纹。
+                for patch in ("portable_042", "release_042", "prior", "previous", "latest"):
+                    runtime = runtime_fingerprint(settings, legal, compatible_patch=patch)
+                    if runtime == old["runtime_sha256"]:
+                        break
+                else:
                     raise RetryValidationError("RETRY_RUNTIME_CHANGED", "当前版本与原核验运行环境不匹配。")
                 compatible = {**compatible, "runtime_sha256": runtime}
             reused, reuse_report = plan_resume(work, authority, settings, compatible, connections, previous,

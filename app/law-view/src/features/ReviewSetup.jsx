@@ -4,6 +4,7 @@ import {DateInput} from '../components/DateInput.jsx';
 import {displayDate} from '../lib/date-input.js';
 import {reviewDisplayMessage} from '../lib/harness.js';
 import {defaultServicePermissions} from '../lib/service-permissions.js';
+import {evidenceDocumentType,planCaseNumber,planDocumentType} from '../lib/document-plan.js';
 import {sourcePosition,approvalIdentity,approvalStorageKey,readApprovalDraft,restoreApprovalDraft,approvalEntry,boundCheckChoice,currentCheckChoice,approvalIssue,approvalDecisionEntry,selectedBatchEntries,approvePendingGroups,effectiveApprovalDraft,finalizeClaimChoices,canApproveClaim,claimApprovalBindings,originalApprovalBindings,editedApprovalChoice,groupClaimRows,approvalGroupMembers,approvalGroupTotals,subjectRegistration} from '../lib/claim-approval.js';
 import {nativeAvailable,workspace} from '../lib/native.js';
 import {ClaimPreparation} from './ClaimPreparation.jsx';
@@ -14,7 +15,8 @@ import {bindLegal,draftCitation,legalLabels} from '../lib/legal-specialties.js';
 import {PlanMetadata} from './PlanMetadata.jsx';
 import './review-setup-summary.css';
 
-const documentTypes=[['民事起诉状','民事起诉状'],['答辩状','民事答辩状'],['代理词','代理意见'],['上诉状','上诉状'],['仲裁申请书','仲裁申请书'],['仲裁答辩书','仲裁答辩书'],['仲裁反请求申请书','仲裁反请求申请书'],['其他文书','其他文书']];
+const documentTypes=[['民事起诉状','民事起诉状'],['答辩状','民事答辩状'],['代理词','代理意见'],['上诉状','上诉状'],
+  ['证据清单','证据清单'],['质证意见','质证意见'],['仲裁申请书','仲裁申请书'],['仲裁答辩书','仲裁答辩书'],['仲裁反请求申请书','仲裁反请求申请书'],['其他文书','其他文书']];
 const caseTypes=['买卖合同纠纷','民间借贷纠纷','服务合同纠纷'];
 const reviewScopes=[['full','全部事实、证据及法律依据'],['facts_evidence','事实与证据'],['facts_amounts','事实、金额及期限']];
 const legacyScopes={facts:'事实、证据及法律依据',requests:'诉讼请求或答辩请求'};
@@ -41,9 +43,9 @@ function initialContext(record,document,upstream){
     parties:setOf(details.parties).filter(row=>row.blockId).filter((row,index,all)=>all.findIndex(value=>value.role===row.role&&value.name===row.name)===index).map(({role,name,aliases})=>({role,name,aliases:setOf(aliases)}))};
   return defaultServicePermissions({sourceKey:upstream.sourceKey,...(upstream.sourceInputsKey?{sourceInputsKey:upstream.sourceInputsKey}:{}),confirmed:false,
     case:{...caseInfo,side:[prior.case?.side,record.side,previous.case?.side,upstream.case?.side,upstream.suggestedCase?.side].find(value=>value&&value!=='待确认')||'待确认'},
-    template:prior.template||templateFor(caseInfo.type),caseDetails,
+    template:prior.template||templateFor(caseInfo.type),caseDetails:{...caseDetails,caseNumber:planCaseNumber(caseDetails.caseNumber)},
     checkCategories:planCategories.map(([id])=>id).filter(id=>!Array.isArray(previous.checkCategories)||previous.checkCategories.includes(id)),
-    documentType:prior.documentType||(document.documentType&&document.documentType!=='待识别'?document.documentType:upstream.documentType)||previous.documentType||'',
+    documentType:planDocumentType(document,upstream,prior),
     stage:prior.stage||stages.find(([,label])=>record.stage===label)?.[0]||upstream.suggestedStage||upstream.stage||'first_instance',scope:prior.scope||previous.scope||'full',eventDate:prior.eventDate||'',
     ...(prior.eventDateSource?{eventDateSource:prior.eventDateSource}:{}),
     materials:Object.fromEntries(upstream.materials.map(row=>[row.id,prior.materials?.[row.id]||{kind:row.kind,...row.fields,...Object.fromEntries(sourceFields.map(([key])=>[key,uniqueValue(row.metadataCandidates?.[key])||(!setOf(row.metadataCandidates?.[key]).length?row.fields?.[key]||'':'')])),
@@ -330,7 +332,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
         throw new Error('请核对材料覆盖起止日期。');
       const prior=document.reviewContext;
       const permissionsCurrent=defaultServicePermissions(prior)===prior;
-      if(!force&&!budget&&confirmed&&permissionsCurrent){onStage(3);return;}
+      if(!force&&!budget&&confirmed&&permissionsCurrent&&!correctedNumber){onStage(3);return;}
       const configured=defaultServicePermissions(state);
       const selected=referenceOnly?{...configured,checks:Object.fromEntries(Object.entries(state.checks).map(([key,value])=>[key,{...value,approved:false}])),
       specialties:Object.fromEntries(Object.entries(state.specialties).map(([key,value])=>[key,{...value,requested:false,approved:false}]))}:configured;
@@ -364,6 +366,9 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
   const researchConfirmed=researchEnabled&&state.legal.automaticResearch==='public-topics-v1';
   const showServiceDate=Boolean(state.stage==='second_instance'||state.stage==='final_award'||document.reviewContext?.eventDate||setOf(upstream.dates).some(row=>row.purpose==='service'));
   const serviceDate=<label className="field">签收日候选<DateInput aria-label="签收日候选" value={state.eventDate} onChange={eventDate=>patch({eventDate,eventDateSource:null})}/><span className="muted">请对照文书和送达凭证核实</span></label>;
+  const savedNumber=document.reviewContext?.caseDetails?.caseNumber;
+  const correctedNumber=savedNumber!==planCaseNumber(savedNumber);
+  const suggestedEvidenceType=evidenceDocumentType(document);
   const confirmed=document.reviewContext?.confirmed===true&&document.reviewContext.sourceKey===upstream.sourceKey
     &&!settingsDirty&&(!researchEnabled||researchConfirmed);
   const settings=stage===2?<aside className="claim-preparation-inspector plan-settings inline-plan">
@@ -379,6 +384,9 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
         {sale&&state.template==='loan'&&setOf(upstream.specialtyCandidates).filter(row=>['loan_balance','loan_interest'].includes(row.kind)).map(row=>
           <p className="notice" key={row.id}>{calculationLabels[row.kind]} · {row.quote}。确认方案后，在对应主张中核对合同、流水及规则。</p>)}
         {setOf(upstream.specialtyStatus).filter(row=>['sale_balance','loan_balance','loan_interest'].includes(row.kind)&&row.reason).map(row=><p className="warn" key={row.id}>{calculationLabels[row.kind]} · {row.reason}</p>)}
+        {state.stage!=='final_award'&&state.documentType?.startsWith('仲裁')&&
+          <p className="warn" role="status">当前为民事诉讼，已选仲裁文书。{suggestedEvidenceType?'请核对是否为《'+suggestedEvidenceType+'》。':'请核对文书类型和程序阶段。'}</p>}
+        {correctedNumber&&<p className="notice">案号已去除相邻字段，确认方案后保存。请核对{state.caseDetails.caseNumber}。</p>}
         <div className="field-grid plan-fields form-grid dense">
           {select('案由',state.case.type,options([...new Set([state.case.type,...caseTypes,...(upstream.suggestedCase?.type?[upstream.suggestedCase.type]:[])])]),value=>{patchCase('type',value);changeTemplate(templateFor(value));})}
           {select('文书类型',state.documentType,[...(documentTypes.some(([id])=>id===state.documentType)?[]:[[state.documentType,state.documentType||'请选择']]),...documentTypes],documentType=>patch({documentType}))}

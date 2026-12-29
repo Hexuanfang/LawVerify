@@ -1,0 +1,13 @@
+{
+  "skill_id": "S5",
+  "assert_actions": [
+    "citation",
+    "applicability"
+  ],
+  "tests": [
+    "test_verify_direction_applicability.DirectionApplicabilityTests.test_d04_2_expiry_transition_and_unverified_window",
+    "test_boundary_rules.BoundaryTests.test_br02_model_and_mcp_permissions_are_independent"
+  ],
+  "sample_test": "test_verify_direction_applicability.DirectionApplicabilityTests.test_d04_2_expiry_transition_and_unverified_window",
+  "sample_asset": "assets/request.json"
+}

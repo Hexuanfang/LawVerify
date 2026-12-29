@@ -1,0 +1,6 @@
+.date-input { position: relative; display: block; min-width: 0; }
+.field .date-input>input { width: 100%; padding-right: 36px; font-variant-numeric: tabular-nums; }
+.date-input-picker { position: absolute; inset: 0 0 0 auto; display: grid; place-items: center; width: 34px; color: var(--muted); }
+.date-input-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.date-input-picker:focus-within { outline: 2px solid var(--brand); outline-offset: -3px; border-radius: 5px; }
+.date-input-picker input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; cursor: pointer; }

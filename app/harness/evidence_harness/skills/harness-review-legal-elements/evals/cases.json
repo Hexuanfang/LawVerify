@@ -1,0 +1,12 @@
+{
+  "skill_id": "S6",
+  "assert_actions": [
+    "reasoning"
+  ],
+  "tests": [
+    "test_civil_v1_contracts.ContractRulesTests.test_s6_01_sale_elements_and_mismatched_source_leave_separate_gaps",
+    "test_civil_v1_contracts.ContractRulesTests.test_s6_02_loan_roles_disbursement_interest_and_scope_remain_independent"
+  ],
+  "sample_test": "test_civil_v1_contracts.ContractRulesTests.test_s6_01_sale_elements_and_mismatched_source_leave_separate_gaps",
+  "sample_asset": "assets/request.json"
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "snapshot": {
+    "case_id": "synthetic-payment",
+    "snapshot_id": "payment-demo",
+    "document_version": "draft-v1",
+    "parse_version": "parse-v1",
+    "rule_version": "requirements-v1"
+  },
+  "track": "litigation",
+  "stage": "second_instance",
+  "fragment": "上诉期限：待核验",
+  "initial_evidence": [
+    {
+      "evidence_id": "judgment-p1"
+    },
+    {
+      "evidence_id": "service-p1"
+    }
+  ]
+}

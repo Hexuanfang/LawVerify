@@ -1,0 +1,27 @@
+
+
+
+
+
+
+
+
+.report-finding button:focus-visible {outline:2px solid #24529e;outline-offset:2px}
+
+.report-findings-list {border-top:1px solid #dbe4ef;max-height:60vh;overflow:auto;scrollbar-gutter:stable}
+.report-finding {display:flex;align-items:flex-start;gap:12px;justify-content:space-between;padding:13px 3px;border-bottom:1px solid #e1e7f0;min-width:0}
+.report-finding-content {min-width:0;flex:1;display:grid;gap:5px;overflow-wrap:anywhere;color:#172945}
+.report-finding-content>b {font-size:14px;line-height:1.55}
+.report-finding-content p {color:#485c75;font-size:13px;line-height:1.55;margin:0}
+.report-finding-content small {font-size:12px;color:#52657e}
+.report-finding-meta {display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:#465b76}
+
+
+
+
+.report-finding>.link {white-space:nowrap;flex:none;font-size:13px;padding:5px 0}
+.report-findings-empty {color:#52657e;font-size:13px;padding:24px 0;text-align:center}
+
+
+
+@media(max-width:650px){.report-findings-list{max-height:none;overflow:visible}.report-finding{gap:8px}.report-finding-content>b{font-size:13px}}

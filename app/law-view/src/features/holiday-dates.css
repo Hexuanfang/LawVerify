@@ -1,0 +1,17 @@
+.holiday-dates { display: grid; gap: 8px; margin: 12px 0; min-width: 0; }
+.holiday-label, .holiday-month { display: flex; align-items: center; gap: 8px; }
+.holiday-label { flex-wrap: wrap; font-size: 13px; }
+.holiday-label label { font-weight: 600; }
+.holiday-label span { color: var(--muted); font-size: 12px; }
+.holiday-label .btn { margin-left: auto; }
+.holiday-dates .btn { min-height: 32px; padding: 4px 9px; font-size: 12px; }
+.holiday-dates textarea { min-width: 0; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: 5px; }
+.holiday-calendar { max-width: 360px; border: 1px solid var(--line); border-radius: 8px; background: white; padding: 10px; }
+.holiday-month { justify-content: space-between; font-size: 14px; }
+.holiday-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; margin-top: 8px; text-align: center; }
+.holiday-days span { font-size: 12px; padding: 5px 0; color: var(--muted); }
+.holiday-days button { min-height: 32px; padding: 0; border: 0; border-radius: 5px; background: transparent; font-size: 13px; font-weight: 500; }
+.holiday-days button:hover:enabled { background: var(--brand-soft); }
+.holiday-days button[aria-pressed=true]:enabled { background: var(--brand); color: white; }
+.holiday-days button:disabled { color: #a6b0bd; cursor: default; }
+.holiday-days button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }

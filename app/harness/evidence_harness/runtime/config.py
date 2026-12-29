@@ -6,7 +6,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from evidence_harness.core.contracts import Catalog, HarnessError, get_object, get_text, require
+from ..core.contracts import Catalog, HarnessError, get_object, get_text, require
+
+
+MODEL_CALL_MAX_SECONDS = 30
+DESKTOP_MODEL_MAX_SECONDS = 75
+
+
+def model_call_limit(endpoint):
+    # 桌面网关可能在上游已完成计费后才送达完整响应。保留整批截止时间和更短的显式配置。
+    if os.environ.get("LAWVERIFY_DESKTOP_GATEWAY") == "1" and getattr(endpoint, "key_env", None) == "LAWVERIFY_CLOUD_TOKEN":
+        return DESKTOP_MODEL_MAX_SECONDS
+    return MODEL_CALL_MAX_SECONDS
 
 
 @dataclass(frozen=True)

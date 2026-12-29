@@ -18,6 +18,14 @@ WORD_FIXTURE = (Path(__file__).resolve().parents[2] / "law-view/public/fixtures/
 
 
 class HistoryTests(unittest.TestCase):
+    def test_gateway_policy_allows_slow_model_responses_only(self):
+        import tomllib
+        from desktop_backend.review import online_review_policy
+
+        policy = tomllib.loads(online_review_policy(self.root, profile={}).read_text(encoding="utf-8"))
+        self.assertEqual(policy["model"]["timeout_seconds"], 75)
+        self.assertEqual(policy["retrieval"]["timeout_seconds"], 5)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         staging = self.root / "staging"

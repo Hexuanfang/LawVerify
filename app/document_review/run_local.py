@@ -35,7 +35,9 @@ from evidence_harness.adapters.retrieval import IndexBinding, LocalSearch
 from evidence_harness.core.contracts import HarnessError, get_text, read_json, require
 from evidence_harness.core.service_contracts import bounded_int, fields, load_authority
 from evidence_harness.legal.legal_mcp import LegalMCP
-from evidence_harness.runtime.config import Endpoint, Settings, read_config
+from evidence_harness.runtime.config import (
+    DESKTOP_MODEL_MAX_SECONDS, MODEL_CALL_MAX_SECONDS, Endpoint, Settings, model_call_limit, read_config,
+)
 from evidence_harness.verify import Verification
 from evidence_harness.verification.case_legal import CaseLegalResults
 from .case_pipeline import review_case, unavailable_case_review
@@ -303,7 +305,8 @@ def prepare(work, config, *, bind_desktop_policy=False):
         case["catalog"] = str(catalog)
         case["allow_model_transfer"] = False
     settings = Settings._from_config(data, directory)
-    settings = replace(settings, model=replace(settings.model, timeout=min(settings.model.timeout, 30)))
+    limit = model_call_limit(settings.model) if bind_desktop_policy else MODEL_CALL_MAX_SECONDS
+    settings = replace(settings, model=replace(settings.model, timeout=min(settings.model.timeout, limit)))
     if settings.allow_model_transfer:
         settings.model.key()
     authority = load_authority(snapshot, settings.catalog)
@@ -464,8 +467,12 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                 compatible = {**compatible, "profile_sha256": fingerprint(prior_profile)}
             if old["runtime_sha256"] != dependencies["runtime_sha256"]:
                 # 每次只回代一整套已验收版本，不混用不同版本的模块指纹。
-                for patch in ("portable_042", "release_042", "prior", "previous", "latest"):
-                    runtime = runtime_fingerprint(settings, legal, compatible_patch=patch)
+                prior_settings = settings
+                if bind_desktop_policy and settings.model.timeout == DESKTOP_MODEL_MAX_SECONDS:
+                    # 旧策略的 TOML 时限按浮点数参与指纹。仅回代已知旧策略，不忽略其他配置差异。
+                    prior_settings = replace(settings, model=replace(settings.model, timeout=30.0))
+                for patch in ("desktop_30s", "portable_042", "release_042", "prior", "previous", "latest"):
+                    runtime = runtime_fingerprint(prior_settings, legal, compatible_patch=patch)
                     if runtime == old["runtime_sha256"]:
                         break
                 else:

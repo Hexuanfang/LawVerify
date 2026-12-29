@@ -15,6 +15,34 @@ law = import_module("evidence_harness.legal.legal_mcp")
 
 
 class RealCaseRegressionTests(unittest.TestCase):
+    def test_gateway_waits_for_slow_reply_without_extending_batch_deadline(self):
+        from unittest.mock import patch
+        from evidence_harness.runtime.model_execution import RunContext
+
+        for gateway, key, configured, expected in (
+            ("1", "LAWVERIFY_CLOUD_TOKEN", 75, 75), ("1", "LAWVERIFY_CLOUD_TOKEN", 10, 10),
+            ("0", "LAWVERIFY_CLOUD_TOKEN", 75, 30), ("1", "OTHER_KEY", 75, 30),
+        ):
+            with self.subTest(gateway=gateway, key=key, configured=configured), patch.dict(
+                "os.environ", LAWVERIFY_DESKTOP_GATEWAY=gateway
+            ):
+                now = [0]
+                calls = []
+
+                def respond(stage, payload, timeout):
+                    calls.append(timeout)
+                    now[0] += min(timeout - 1, 42)
+                    return {"ok": True}
+
+                endpoint = SimpleNamespace(timeout=configured, key_env=key)
+                settings = SimpleNamespace(timeout=90, allow_model_transfer=True, model=endpoint)
+                run = RunContext(SimpleNamespace(settings=settings, model=SimpleNamespace(call=respond),
+                                                 retrieval=None, clock=lambda: now[0]), None)
+                self.assertEqual(run.model_call("batch_initial", {}), {"ok": True})
+                now[0] = 83
+                run.model_call("batch_reassess", {})
+                self.assertEqual(calls, [expected, 7])
+
     def test_local_search_handles_adjacent_quotes_and_clipped_phrases(self):
         from evidence_harness.adapters.retrieval import LocalSearch
 

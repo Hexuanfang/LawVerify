@@ -3,9 +3,9 @@ from threading import Lock
 from uuid import uuid4
 
 from ....core.contracts import require
+from ....runtime.config import MODEL_CALL_MAX_SECONDS, model_call_limit
 
 
-MODEL_CALL_MAX_SECONDS = 30
 SEMANTIC_ACTIONS = frozenset({"split", "assess", "assess_requirements", "batch_initial", "batch_reassess", "single_reassess"})
 
 
@@ -17,7 +17,7 @@ def evaluate(self, stage, payload, phase, fragment_id, retry):
     if self.case_context:
         payload = {**payload, "case_context": self.case_context}
     operation = lambda budget: self.model.call(stage, payload, budget)
-    timeout = min(self.settings.model.timeout, MODEL_CALL_MAX_SECONDS)
+    timeout = min(self.settings.model.timeout, model_call_limit(self.settings.model))
     if self.progress is None:
         return self.call(operation, timeout, model=True, retry=retry)
     phase = phase or {"split": "model_split", "batch_reassess": "model_reassess"}.get(stage, "model_initial")

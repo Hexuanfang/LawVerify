@@ -189,7 +189,7 @@ def online_review_policy(folder, *, profile=None, allow_model=True):
     (folder / "review-profile.json").write_bytes(encode(profile))
     policy = folder / "review-policy.toml"
     policy.write_text(
-        '[model]\nbase_url = ""\nname = "qwen3.8-flash"\napi_key_env = "LAWVERIFY_CLOUD_TOKEN"\ntimeout_seconds = 30\n'
+        '[model]\nbase_url = ""\nname = "qwen3.8-flash"\napi_key_env = "LAWVERIFY_CLOUD_TOKEN"\ntimeout_seconds = 75\n'
         '[retrieval]\nurl = "http://127.0.0.1:8765/search"\napi_key_env = "LOCAL_SEARCH_TOKEN"\ntimeout_seconds = 5\n'
         '[case]\ncatalog = "review/associated/case.catalog.json"\n'
         f'allow_model_transfer = {str(allow_model).lower()}\n'

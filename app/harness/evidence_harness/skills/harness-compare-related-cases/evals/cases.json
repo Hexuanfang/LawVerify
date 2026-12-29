@@ -1,0 +1,13 @@
+{
+  "skill_id": "S8",
+  "assert_actions": [
+    "comparison"
+  ],
+  "tests": [
+    "test_verify_direction_case_comparison.DirectionCaseComparisonTests.test_d07_2_multiple_adverse_and_supporting_with_separate_geography",
+    "test_verify_direction_case_search.DirectionCaseSearchTests.test_d06_1_distinct_egress_and_only_reviewed_public_words_leave",
+    "test_verify_direction_case_search.DirectionCaseSearchTests.test_d06_2_provider_fallback_empty_and_fault_are_distinct"
+  ],
+  "sample_test": "test_verify_direction_case_comparison.DirectionCaseComparisonTests.test_d07_2_multiple_adverse_and_supporting_with_separate_geography",
+  "sample_asset": "assets/request.json"
+}

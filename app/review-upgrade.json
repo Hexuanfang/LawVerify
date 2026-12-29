@@ -1,0 +1,236 @@
+{
+  "harness/evidence_harness/legal/legal_mcp.py": {
+    "prior": "28d84ccfa32a4947434aade1938d1d7425f694de9be0f99bf03411939479694e",
+    "previous": "28d84ccfa32a4947434aade1938d1d7425f694de9be0f99bf03411939479694e",
+    "latest": "b02316fa0eb5cd14fa63d0ba6575a89bc0ad6ed9177608abf2d222e07d23e629",
+    "current": "b02316fa0eb5cd14fa63d0ba6575a89bc0ad6ed9177608abf2d222e07d23e629"
+  },
+  "desktop_backend/review.py": {
+    "prior": "84f85a9a57653c426084df7ee467ade510cdd22f35120e2653851c820a955d61",
+    "current": "1bd51fa9febfee92779d5e93dbec1ce7f9b20e0a0d8fbea0c083742603eb20dc"
+  },
+  "harness/evidence_harness/skills/harness-independent-audit/scripts/claim_results.py": {
+    "prior": "3d056a2caff9595e7f20b0ab09352143611b9feb4c0408523006b6fde1b76ac7",
+    "previous": "3d056a2caff9595e7f20b0ab09352143611b9feb4c0408523006b6fde1b76ac7",
+    "latest": "b95f96a6a9b29c96d540e11b2602dc5e30af4048e43ec7798b76d7c006a85ae9",
+    "current": "11125a502d474381746983c14764c2d15689c3a29483388e5423ab19ab949ed4"
+  },
+  "document_review/desktop.py": {
+    "prior": "67d05e12bbecc796592974941dff30f01df5d176bd418bd33451294c3a0bd2a0",
+    "previous": "67d05e12bbecc796592974941dff30f01df5d176bd418bd33451294c3a0bd2a0",
+    "current": "bf5480044dae8cc1959c10a6290d7553fb8f2fffc37181f17e84218e514201c2"
+  },
+  "document_review/incremental.py": {
+    "prior": "b3e77282c6b6f40c804a2e6be34a94256a288da9673a2d876950bdc7e4c9b54a",
+    "previous": "5d7f1985f44ce8f326cddb7cf52ddd48599c907afa50680fe8af1ba8db43326f",
+    "current": "79cb483e3d2f768d1007fe9fd0419505aab3a01cd4da6ae65744e53ceb9c75ff"
+  },
+  "document_review/run_local.py": {
+    "prior": "887727b152ce78df31025cd58ba2cbddc96bbd11489508fc32af3143a266117c",
+    "previous": "6e0abdab07e8f07db1c086883a88b0b428aea1324a8be475fb2016950e225bfa",
+    "latest": "10397c7444c40e956cc22a38902c1a87bf95a68a83809341810301ff0e07393a",
+    "current": "e841ea6119bb7d9ba89183601aae68aaa55500926442c9984e1f5fcd6eba4751"
+  },
+  "document_review/case_pipeline.py": {
+    "prior": "54b60f6e8ba11bc25d675e8db3572333977ddbf194b6fc3be3bc97aa6e80bae7",
+    "previous": "54b60f6e8ba11bc25d675e8db3572333977ddbf194b6fc3be3bc97aa6e80bae7",
+    "latest": "54b60f6e8ba11bc25d675e8db3572333977ddbf194b6fc3be3bc97aa6e80bae7",
+    "current": "c0eda39bd992f07a8e328b8d0d7d7891a745e249efef01aae2e26b5d09dffa44"
+  },
+  "harness/evidence_harness/verification/case_review.py": {
+    "prior": "74cd2a6c5048f6ade8cd3057856aafc0321feda87c000035e7f715f9d3153353",
+    "previous": "74cd2a6c5048f6ade8cd3057856aafc0321feda87c000035e7f715f9d3153353",
+    "latest": "74cd2a6c5048f6ade8cd3057856aafc0321feda87c000035e7f715f9d3153353",
+    "current": "44dead702adafa0587d80668bc5bef244c2a512f923805f16c15b6a68853f83c"
+  },
+  "harness/evidence_harness/skills/harness-verify-evidence/scripts/case_statements.py": {
+    "prior": "74f341f54143f587762c8c0219659914c32a52b10a8ec7535e9a1f83fec9bb5e",
+    "previous": "74f341f54143f587762c8c0219659914c32a52b10a8ec7535e9a1f83fec9bb5e",
+    "latest": "74f341f54143f587762c8c0219659914c32a52b10a8ec7535e9a1f83fec9bb5e",
+    "current": "6f36723ae8718c59804e81a1d8d956102a270cae9004affac762e5f4c0f07f08"
+  },
+  "document_review/run_local.pyc": {
+    "current": "8007028603793b6ed8bb461d6045abb393bfc24d58d4cb53886f5d66cc77f012",
+    "latest": "dd43eb691d8393c6412637d027619957df173490c9978789fbbcc572ead81930",
+    "previous": "dd43eb691d8393c6412637d027619957df173490c9978789fbbcc572ead81930",
+    "prior": "f34118b6d64dbec5f58e546648196a5895eda0ecc0f12e85d29f5818a4603b6b",
+    "portable_042": "dd43eb691d8393c6412637d027619957df173490c9978789fbbcc572ead81930",
+    "release_042": "dd43eb691d8393c6412637d027619957df173490c9978789fbbcc572ead81930"
+  },
+  "document_review/upstream.pyc": {
+    "current": "0b058bd6ee483f73965461bb4f98f2a6300e4fef5ec1629d6803ee6b160d7530",
+    "latest": "3699fcca9fee4963dc1ccb18f6acd437a355b375590bb3e9ce76c00cb30dafc2",
+    "previous": "3699fcca9fee4963dc1ccb18f6acd437a355b375590bb3e9ce76c00cb30dafc2",
+    "prior": "8538e510489c7b74cc747c9c330068366ea6299b25b5286a46d3ba760fa4dbb4",
+    "portable_042": "3699fcca9fee4963dc1ccb18f6acd437a355b375590bb3e9ce76c00cb30dafc2",
+    "release_042": "3699fcca9fee4963dc1ccb18f6acd437a355b375590bb3e9ce76c00cb30dafc2"
+  },
+  "document_review/context_candidates.pyc": {
+    "prior": "810f7f1b8fa8f2cef9bcc45818122b336df3eb70a7d6297f679b6e15432b9867",
+    "previous": "810f7f1b8fa8f2cef9bcc45818122b336df3eb70a7d6297f679b6e15432b9867",
+    "latest": "810f7f1b8fa8f2cef9bcc45818122b336df3eb70a7d6297f679b6e15432b9867",
+    "portable_042": "810f7f1b8fa8f2cef9bcc45818122b336df3eb70a7d6297f679b6e15432b9867",
+    "release_042": "810f7f1b8fa8f2cef9bcc45818122b336df3eb70a7d6297f679b6e15432b9867",
+    "current": "d0b939a16184e77d997e0953dd00528c00a2b1764659cd4e85ed1c31c5fab827"
+  },
+  "document_review/claim_completion.pyc": {
+    "current": "fe70703e25b3fb2a4ecfa0b2978f692eafec71c6ac2a31601d8ef089b28ce01b",
+    "latest": "71e80a8fbdb2ca849c2d54bbd52593739a9ad41dd8fe0c99244e56ab6e863e12",
+    "previous": "aaff8c558b0fbe38b30956996ed9545584c54f3a80b97cbb04b88791f5b15042",
+    "prior": "a2f294115021fed445baa2b3c0dc45af520dced53e95fdf56f737a424e4726ab",
+    "portable_042": "4b7d06aacf8ee28f45d403d19e95ee88e79463b881d8e712ec770cab17e8fe79",
+    "release_042": "9b6057254ae7dd94236ba46bd415fb976ad59db5ed85d424554b0046b7de0f64"
+  },
+  "harness/evidence_harness/legal/legal_references.pyc": {
+    "current": "37ba3f34974282d455cef36ef4015daa8bc57f30eef9229f2e29cd75e83b8f40",
+    "latest": "01fd1573b9c38e1b0fc229fcb7268c033fed0e18b6565b6fbc1010cd40127b4e",
+    "previous": "01fd1573b9c38e1b0fc229fcb7268c033fed0e18b6565b6fbc1010cd40127b4e",
+    "prior": "7620b7836a227cb93b36b13f17555c669c2f4ab2502210189554649a4f65a379",
+    "portable_042": "01fd1573b9c38e1b0fc229fcb7268c033fed0e18b6565b6fbc1010cd40127b4e",
+    "release_042": "a505128ce063519b2071fcd923d168cd2a049ac173fc3760b0b7317008ca25c3"
+  },
+  "harness/evidence_harness/skills/harness-independent-audit/scripts/recheck.pyc": {
+    "current": "828c9060d2b06b4bf0d161cab8a46bdd64486bd46ff1fb845679ae35097c441e",
+    "latest": "0f162bfba606a1079a4abd0d5bec55273449b7de5e5b2fc7f9ef993412362e36",
+    "previous": "d81c2408886210115d815372f73742dc6d20733e1370d289cc81dabc0daddd1d",
+    "prior": "d81c2408886210115d815372f73742dc6d20733e1370d289cc81dabc0daddd1d",
+    "portable_042": "0f162bfba606a1079a4abd0d5bec55273449b7de5e5b2fc7f9ef993412362e36",
+    "release_042": "828c9060d2b06b4bf0d161cab8a46bdd64486bd46ff1fb845679ae35097c441e"
+  },
+  "desktop_backend/preparation.pyc": {
+    "current": "f21c9e2fd4115c97e30aeeb47d8d577733ab3a8f58a4c8b57106132633e049c6",
+    "latest": "37bcc3d6eab33c913010dbac175a78587e872a04834b992c5e0fd1a248d6dc86",
+    "previous": "f2e7107b4ead6798292588a8f1249dd2b875a29b5195b1ea37cf25f39b48d473",
+    "prior": "f2e7107b4ead6798292588a8f1249dd2b875a29b5195b1ea37cf25f39b48d473",
+    "portable_042": "f21c9e2fd4115c97e30aeeb47d8d577733ab3a8f58a4c8b57106132633e049c6",
+    "release_042": "f21c9e2fd4115c97e30aeeb47d8d577733ab3a8f58a4c8b57106132633e049c6"
+  },
+  "document_review/association.pyc": {
+    "current": "0046578cba6d96ab3255bfbac0289722f9f8447db5e1c4928322c649c08adb65",
+    "latest": "0046578cba6d96ab3255bfbac0289722f9f8447db5e1c4928322c649c08adb65",
+    "previous": "b90f6ccba8fcf071d71cd394748d9dc1aefaf01842b238404ad9a1db911f3ada",
+    "prior": "b90f6ccba8fcf071d71cd394748d9dc1aefaf01842b238404ad9a1db911f3ada",
+    "portable_042": "0046578cba6d96ab3255bfbac0289722f9f8447db5e1c4928322c649c08adb65",
+    "release_042": "0046578cba6d96ab3255bfbac0289722f9f8447db5e1c4928322c649c08adb65"
+  },
+  "document_review/decomposition_reuse.pyc": {
+    "current": "632bf35cfd363e85783a30fe3b43abe7cf8cfb6abfb65fe96b23c489440c2a64",
+    "latest": "632bf35cfd363e85783a30fe3b43abe7cf8cfb6abfb65fe96b23c489440c2a64",
+    "previous": "5cddd831f0a014468d602da635930fe1377d22fd8d36b792631bbfec4d6056a1",
+    "prior": "5cddd831f0a014468d602da635930fe1377d22fd8d36b792631bbfec4d6056a1",
+    "portable_042": "632bf35cfd363e85783a30fe3b43abe7cf8cfb6abfb65fe96b23c489440c2a64",
+    "release_042": "632bf35cfd363e85783a30fe3b43abe7cf8cfb6abfb65fe96b23c489440c2a64"
+  },
+  "document_review/decomposition_review.pyc": {
+    "current": "f96b95b80fb891599627e6b7d4ce70b270ec76c50648faebe9cadc720ad50a62",
+    "latest": "f96b95b80fb891599627e6b7d4ce70b270ec76c50648faebe9cadc720ad50a62",
+    "previous": "832ce28d12a384683ce667c911d5c469c5f5315425d1ce06e9bfb4cf1bd345e9",
+    "prior": "832ce28d12a384683ce667c911d5c469c5f5315425d1ce06e9bfb4cf1bd345e9",
+    "portable_042": "f96b95b80fb891599627e6b7d4ce70b270ec76c50648faebe9cadc720ad50a62",
+    "release_042": "f96b95b80fb891599627e6b7d4ce70b270ec76c50648faebe9cadc720ad50a62"
+  },
+  "document_review/desktop.pyc": {
+    "current": "0d7252b4a807a20248dd7685165d71fb27591fdfdeaa1c3782db851e80a227ba",
+    "latest": "0d7252b4a807a20248dd7685165d71fb27591fdfdeaa1c3782db851e80a227ba",
+    "previous": "9a29531ac23e63c7a4538809879f1d518178ea3c9d9fdd839843e11e35bdc2f5",
+    "prior": "9a29531ac23e63c7a4538809879f1d518178ea3c9d9fdd839843e11e35bdc2f5",
+    "portable_042": "0d7252b4a807a20248dd7685165d71fb27591fdfdeaa1c3782db851e80a227ba",
+    "release_042": "0d7252b4a807a20248dd7685165d71fb27591fdfdeaa1c3782db851e80a227ba"
+  },
+  "document_review/incremental.pyc": {
+    "current": "0afbe8f3e37672f0bacc13f5754a6cc5a4699b1eb75ce47a44d2c45db4ace451",
+    "latest": "f52fb385668da494e41d0bea93f47b38e2af70cdfdde7a7ae8a925f90efb281f",
+    "previous": "6318eb8c5b4d2628005be4805d2918b9b33edd6992e808803f4438e3eebb7fc5",
+    "prior": "bdc5a0acc8bfbe0882022499928e6aa72f2cdceb0645277ef4ff73fa73e3de20",
+    "portable_042": "f52fb385668da494e41d0bea93f47b38e2af70cdfdde7a7ae8a925f90efb281f",
+    "release_042": "f52fb385668da494e41d0bea93f47b38e2af70cdfdde7a7ae8a925f90efb281f"
+  },
+  "document_review/review.pyc": {
+    "current": "736d3e7db04828ae83cad3f472759454a4e17ba9496d00289da5aa9c1d40cda6",
+    "latest": "736d3e7db04828ae83cad3f472759454a4e17ba9496d00289da5aa9c1d40cda6",
+    "previous": "736d3e7db04828ae83cad3f472759454a4e17ba9496d00289da5aa9c1d40cda6",
+    "prior": "3cebbf3800a3cde88428f0dd53a1170e7de1936e415bdf3d47e396068fd45ac6",
+    "portable_042": "736d3e7db04828ae83cad3f472759454a4e17ba9496d00289da5aa9c1d40cda6",
+    "release_042": "736d3e7db04828ae83cad3f472759454a4e17ba9496d00289da5aa9c1d40cda6"
+  },
+  "harness/evidence_harness/skills/harness-independent-audit/scripts/claim_results.pyc": {
+    "current": "dd12ff6efe21562233b1337a2660818e5c8b1dd90607dbbad6869019710871b4",
+    "latest": "dd12ff6efe21562233b1337a2660818e5c8b1dd90607dbbad6869019710871b4",
+    "previous": "a9ad18e39b1fa9c85665836cd2f1dd5cbbcebf720e5c2a9fb8a38c623aea7862",
+    "prior": "9e974daeef30423bbf4d9a35c3f06ed9c0417085c6be853c0333679bf62403d4",
+    "portable_042": "dd12ff6efe21562233b1337a2660818e5c8b1dd90607dbbad6869019710871b4",
+    "release_042": "dd12ff6efe21562233b1337a2660818e5c8b1dd90607dbbad6869019710871b4"
+  },
+  "desktop_backend/review.pyc": {
+    "prior": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "previous": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "latest": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "portable_042": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "release_042": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "current": "d755a5a4f92a02dd6fd1a3f88121022a451c863347cb00c9c6fa0ff4f43dd1ef"
+  },
+  "parsing/adapter/cache.pyc": {
+    "prior": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "previous": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "latest": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "portable_042": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "release_042": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "current": "fbf3fcf898393fe32846651371a8926f376ceb3a422e4d8349b54a240181beea"
+  },
+  "harness/evidence_harness/adapters/http.pyc": {
+    "prior": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "previous": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "latest": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "portable_042": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "release_042": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "current": "946fd30140cab932df3b9901b3a661ac3dbdb59c45647690462bf47ac1f03441"
+  },
+  "harness/evidence_harness/legal/legal_mcp.pyc": {
+    "prior": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "previous": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "latest": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "portable_042": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "release_042": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "current": "20b531ebc081c5412ccae78e15e70a99e61cb87f18fab7bbe8bb370adeb36f0b"
+  },
+  "harness/evidence_harness/skills/harness-verify-evidence/scripts/batch_evidence.pyc": {
+    "prior": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "previous": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "latest": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "portable_042": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "release_042": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "current": "7080ff59de35c34db32a108cd591ce5d828fd9a3d3cb9e82b6e89ef0c54e1fd0"
+  },
+  "parsing/adapter/document_ocr.pyc": {
+    "prior": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "previous": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "latest": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "portable_042": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "release_042": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "current": "1007d4c84f91b72154806fe1839cf308f396b3135d1e4dbeb76f74e08568ffc1"
+  },
+  "parsing/adapter/glm_ocr.pyc": {
+    "prior": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "previous": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "latest": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "portable_042": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "release_042": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "current": "ad85eb77f558c3f1de11c7951797c8e04c2985451479cb83692ae04a1a673e61"
+  },
+  "harness/evidence_harness/adapters/retrieval.pyc": {
+    "prior": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "previous": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "latest": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "portable_042": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "release_042": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "current": "7678df87bbd4b2ba53cd8b53a03c2cf6fef13353ec098d9c967e382c6e427bfe"
+  },
+  "harness/evidence_harness/skills/harness-verify-evidence/scripts/facts.pyc": {
+    "prior": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "previous": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "latest": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "portable_042": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "release_042": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "current": "bac336ac4d5e816f194d9174e035e3e52ba31b5cf905277e902d6453eb9e0689"
+  }
+}

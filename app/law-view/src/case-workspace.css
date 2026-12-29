@@ -616,7 +616,7 @@ body:has(.prototype-shell) .batch-drop-picker>.icon { color: #315ec4; }
 .prototype-shell .inline-plan .plan-metadata .field-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,155px),1fr)); }
 .prototype-shell .inline-plan .plan-metadata :is(input,select,textarea) { max-width: 100%; min-width: 0; }
 .prototype-shell .inline-plan .plan-scope { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--desk-line); }
-.prototype-shell .inline-plan .plan-scope>.field,.prototype-shell .inline-plan .case-budget {
+.prototype-shell .inline-plan .plan-scope>.field {
   display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 8px 14px; font-size: 14px; font-weight: 600; color: #1b3350;
 }
 .prototype-shell .inline-plan .plan-scope select { width: 100%; min-width: 0; max-width: 265px; justify-self: end; }
@@ -637,12 +637,9 @@ body:has(.prototype-shell) .batch-drop-picker>.icon { color: #315ec4; }
 .prototype-shell .inline-plan .plan-permissions .checkline { min-height: 33px; border: 0; font-size: 13px; gap: 7px; }
 .prototype-shell .inline-plan .plan-permissions .checkline:hover { color: var(--brand); }
 .prototype-shell .inline-plan .checkline input { flex: none; }
-.prototype-shell .inline-plan .research-hint,.prototype-shell .inline-plan .case-budget small {
+.prototype-shell .inline-plan .research-hint {
   line-height: 1.6; font-size: 12px; font-weight: 400; color: #526981; margin: 5px 0 0;
 }
-.prototype-shell .inline-plan .case-budget { grid-template-columns: 1fr minmax(110px,40%); margin-top: 11px; padding-top: 11px; border-top: 1px solid #dce5f0; }
-.prototype-shell .inline-plan .case-budget :is(input,output) { text-align: right; }
-.prototype-shell .inline-plan .case-budget small { grid-column: 1/-1; margin: 0; }
 @container (max-width: 385px) {
   .prototype-shell .inline-plan .plan-permissions .checkline,.prototype-shell .inline-plan .plan-categories .checkline { font-size: 12px; gap: 4px; }
   .prototype-shell .inline-plan .plan-categories { gap: 5px; }
@@ -668,8 +665,7 @@ body:has(.prototype-shell) .batch-drop-picker>.icon { color: #315ec4; }
   .prototype-shell .inline-plan .settings-aside .panel .panel-head { padding: 9px 11px 0; }
   .prototype-shell .inline-plan .settings-aside .panel .pad { padding: 4px 11px 9px; }
   .prototype-shell .inline-plan .plan-permissions .checkline { min-height: 29px; }
-  .prototype-shell .inline-plan .case-budget { gap: 4px; margin-top: 7px; padding-top: 7px; }
-  .prototype-shell .inline-plan .research-hint,.prototype-shell .inline-plan .case-budget small { margin-top: 2px; line-height: 1.45; }
+  .prototype-shell .inline-plan .research-hint { margin-top: 2px; line-height: 1.45; }
 }
 .prototype-shell .approval-workspace .claim-approval-heading { padding: 14px 17px; gap: 7px; border-color: var(--desk-line); }
 .prototype-shell .approval-workspace .claim-approval-heading h2 { font-size: 17px; }

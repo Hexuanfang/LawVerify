@@ -215,7 +215,7 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(RequestError, "任务中心核对扣费"):
                 execute(self.workspace, request, job, "candidate", lambda *_: self.fail("review started"))
             self.assertEqual(job["audit"].replay()["state"], "failed")
-            self.assertEqual(len(job["audit"].replay()["budget"]["unknownRequests"]), 1)
+            self.assertEqual(len(job["audit"].replay()["charges"]["unknownRequests"]), 1)
             charge.assert_called_once()
             job["run_id"] = "local"
             request["review"]["allowOnline"] = False
@@ -226,32 +226,9 @@ class HistoryTests(unittest.TestCase):
             charge.side_effect = None
             charge.return_value = ("refunded", 2)
             self.assertEqual(execute(self.workspace, request, job, "candidate", lambda *_: {}), {"pending_charge_count": 0})
-            self.assertEqual(job["audit"].replay()["budget"]["unknownRequests"], [])
+            self.assertEqual(job["audit"].replay()["charges"]["unknownRequests"], [])
 
-    def test_saved_case_budget_applies_to_online_jobs_and_rejects_unsafe_changes(self):
-        from desktop_backend.task_audit import execute
-        from desktop_backend.task_cost import BudgetError, paid_request
-        from uuid import uuid4
-
-        request = {"caseId": "case-1", "review": {"allowOnline": True}}
-        job = {"run_id": "budget", "identity": {"kind": "preparation"}, "cancelled": Event()}
-        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
-            self.assertEqual(self.save(1, {**self.case, "maxPoints": 0}), 2)
-            with self.assertRaises(RequestError):
-                self.save(2, self.case)
-            with self.assertRaises(RequestError):
-                self.save(2, {**self.case, "maxPoints": 1})
-
-            def send(request, job):
-                with paid_request("evidence_summary", str(uuid4())):
-                    self.fail("Zero points must block dispatch")
-
-            with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
-                execute(self.workspace, request, job, "compatibility", send)
-            self.assertEqual(job["audit"].replay()["budget"]["maxPoints"], 0)
-            self.assertEqual(job["audit"].replay()["budget"]["reservedPoints"], 0)
-
-    def test_reject_budget_before_saving_if_history_has_unpriced_requests(self):
+    def test_legacy_limit_does_not_block_dispatch_or_saving(self):
         from desktop_backend.task_audit import execute
         from desktop_backend.task_cost import paid_request
         from uuid import uuid4
@@ -264,10 +241,10 @@ class HistoryTests(unittest.TestCase):
                 return {}
 
         with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
+            self.assertEqual(self.save(1, {**self.case, "maxPoints": 0}), 2)
             execute(self.workspace, request, job, "candidate", send)
-            with self.assertRaisesRegex(RequestError, "未核价"):
-                self.save(1, {**self.case, "maxPoints": 10})
-            self.assertEqual(self.workspace.latest("case-1")["revision"], 1)
+            self.assertNotIn("budget", job["audit"].replay())
+            self.assertEqual(self.save(2, self.case), 3)
 
     def receipt(self, revision=1):
         scope = {"case_id": "case-1", "snapshot_id": f"app-{revision}", "index_generation": "generation"}
@@ -673,7 +650,7 @@ class HistoryTests(unittest.TestCase):
         self.addCleanup(release.set)
         request = {"op": "startEvidenceReview", "caseId": "case-1", "revision": 1,
                    "review": {"documentId": "doc-1", "hash": self.sha, "stage": "first_instance",
-                              "forceFull": True, "maxPoints": 4}}
+                              "forceFull": True}}
 
         def run(request, job):
             entered.set()
@@ -694,7 +671,7 @@ class HistoryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RequestError, "同一案卷"):
                     other.jobs[separate["jobId"]]["future"].result(timeout=5)
                 competing.assert_not_called()
-            for change in ({"forceFull": False}, {"allowOnline": True}, {"maxPoints": 6}):
+            for change in ({"forceFull": False}, {"allowOnline": True}):
                 with self.assertRaisesRegex(RequestError, "同一案卷"):
                     reviews.handle(request | {"review": request["review"] | change})
             with self.assertRaisesRegex(RequestError, "同一案卷"):
@@ -809,10 +786,9 @@ class HistoryTests(unittest.TestCase):
         from uuid import uuid4
 
         audit = TaskAudit(self.workspace.root / "cases" / "case-1" / "task-audit-v1.sqlite", "old", "candidate")
-        audit.start("case", max_points=4, account="a" * 64)
+        audit.start("case")
         request_id = str(uuid4())
-        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64), \
-                patch("desktop_backend.task_cost.quote", return_value=2):
+        with patch("desktop_backend.task_cost.account_identity", return_value="a" * 64):
             with bind(audit.flow()):
                 dispatch = paid_request("document_parse", request_id)
                 dispatch.__enter__()
@@ -830,8 +806,7 @@ class HistoryTests(unittest.TestCase):
             dispatch.__exit__(None, None, None)
             record = audit.replay()
             self.assertEqual(record["state"], "interrupted")
-            self.assertEqual(record["budget"]["unknownRequests"], [request_id])
-            self.assertEqual(record["budget"]["reservedPoints"], 2)
+            self.assertEqual(record["charges"]["unknownRequests"], [request_id])
 
     def test_interrupted_history_publication_can_be_retried_without_duplicate_record(self):
         args = ("case-1", "doc-1", 1, "first", self.receipt(), self.dependency(), {})

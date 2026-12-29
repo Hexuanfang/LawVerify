@@ -45,7 +45,7 @@ FAILURES = {"MCP_ACCESS_DENIED": "ACCESS_DENIED", "MCP_TIMEOUT": "TIMEOUT", "MCP
             "MODEL_REQUEST_UNCONFIRMED": "MODEL_REQUEST_UNCONFIRMED",
             "MCP_GATEWAY_STATUS_UNKNOWN": "MCP_GATEWAY_STATUS_UNKNOWN",
             "CASE_BALANCE_INSUFFICIENT": "CASE_BALANCE_INSUFFICIENT",
-            "CASE_BUDGET_EXCEEDED": "CASE_BUDGET_EXCEEDED"}
+            "CASE_ACCOUNT_MISMATCH": "CASE_ACCOUNT_MISMATCH"}
 ART_NUM = "零〇一二三四五六七八九十百千万两0123456789"
 SUBPART_ADDRESS = re.compile(rf"第([{ART_NUM}０１２３４５６７８９]+)(款|项)")
 LAW_REVISION_SUFFIX = re.compile(r"\((?:19|20)\d{2}年?(?:修正|修订)\)$")
@@ -561,7 +561,7 @@ class LegalMCP:
                     try:
                         return gateway_admission(send, limit)
                     except ValueError as error:
-                        failure = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
+                        failure = HarnessError(getattr(error, "reason", "MODEL_REQUEST_UNCONFIRMED"))
                         failure.before_send = getattr(error, "before_send", False)
                         raise failure from error
                     except HarnessError as error:
@@ -1360,7 +1360,7 @@ def _fetch_case(conn, provider, source_id, row, part, identity):
 def unresolved(attempts):
     statuses = {item["status"] for item in attempts}
     for candidate in ("MODEL_REQUEST_UNCONFIRMED", "MCP_GATEWAY_STATUS_UNKNOWN",
-                      "CASE_BALANCE_INSUFFICIENT", "CASE_BUDGET_EXCEEDED", "AI_CONCURRENCY_LIMIT",
+                      "CASE_BALANCE_INSUFFICIENT", "CASE_ACCOUNT_MISMATCH", "AI_CONCURRENCY_LIMIT",
                       "ACCESS_DENIED", "TIMEOUT", "RATE_LIMITED", "SOURCE_UNAVAILABLE",
                       "IDENTITY_MISMATCH", "VERSION_NOT_AVAILABLE", "AUTHORITATIVE_DETAIL_REQUIRED",
                       "AUTHORITY_NO_RECORD", "NOT_FOUND", "NOT_CONFIGURED"):

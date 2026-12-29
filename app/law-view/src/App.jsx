@@ -401,7 +401,7 @@ export function App(){
           setPreparation(value=>({...value,current:name,currentDocumentId:doc?.id||null,progress:null}));
           const savedTask=taskFor(target.id,doc?.id,'preparation');
           const resumeJob=reusableJob(savedTask,revision,doc,online);
-          result=await runPreparation(target.id,revision,doc,reviewStage(target,doc),{allowOnline:online,maxPoints:online?target.maxPoints:undefined,retryDecomposition:resumeJob?.identity.retryDecomposition??doc?.id===retryDocumentId,active:()=>prepActive.current,resumeJob,
+          result=await runPreparation(target.id,revision,doc,reviewStage(target,doc),{allowOnline:online,retryDecomposition:resumeJob?.identity.retryDecomposition??doc?.id===retryDocumentId,active:()=>prepActive.current,resumeJob,
             onWaiting:()=>{
               const message='已保存完成的批次，正在等待云端服务恢复。';
               setPreparation(value=>({...value,waitingForService:true}));
@@ -585,12 +585,12 @@ export function App(){
       await prepareCase(next,{show:true,resumeStage:3,approvalBinding:true,documentId:id});
     }finally{setBusy(false);}
   }
-  async function applyReviewSettings(id,reviewContext,maxPoints){
+  async function applyReviewSettings(id,reviewContext){
     if(busy)throw new Error('当前任务正在执行，请稍后提交。');
     if([...prepDrafts.current].some(docId=>docId!==id)&&!window.confirm('其他文书还有未保存的核验设置。本次保存后将重新载入这些设置，是否继续？'))throw new Error('已保留当前设置，请先保存其他文书的修改。');
     caseFlow.current=null;autoReview.current=null;approvedDocumentRun.current=null;
     const confirmed={...defaultServicePermissions(reviewContext),confirmed:true,claimConfirmationPending:true,claimApproval:{},originalApproval:{},claimEditApprovalRevision:record.documents.find(doc=>doc.id===id)?.claimEdits?.revision||0,confirmedAt:new Date().toISOString(),confirmedBy:online?profile.name||'当前登录账户':'本机操作人'};
-    const next={...record,...(maxPoints===undefined?{}:{maxPoints}),documents:record.documents.map(row=>row.id===id?{...row,reviewContext:confirmed,phase:'awaiting'}:row)};
+    const next={...record,documents:record.documents.map(row=>row.id===id?{...row,reviewContext:confirmed,phase:'awaiting'}:row)};
     setBusy(true);
     try{
       await saveCase(next);prepDrafts.current.delete(id);
@@ -875,7 +875,7 @@ export function App(){
       }
       if(online&&!canUseCloud())throw new Error('登录已失效，请重新登录后继续核验。');
       const receipt=await runReview(record.id,revision,document,stage,{resumeJob,resumeRunId:!resumeJob?savedResume?.identity.runId:null,onJob:job=>{activeJob=job;putTask(job.identity,{jobId:job.jobId,state:'running',message:'',recovery:null,progress:savedResume?.progress||null});},update:progress=>{setReviewRun(value=>({...value,progress:mergeHarnessProgress(value.progress,progress)}));if(activeJob){const phase=progress.phase||progress;const done=progress.fragments?.filter(row=>row.status).length||0;putTask(activeJob.identity,{progress:{stage:phase.stage,done:progress.total?done:phase.done,total:progress.total||phase.total}});}},
-        active:()=>reviewActive.current,allowOnline:online,maxPoints:online?record.maxPoints:undefined,forceFull,claimSelection,retryIncomplete,auditOnly});
+        active:()=>reviewActive.current,allowOnline:online,forceFull,claimSelection,retryIncomplete,auditOnly});
       if(!reviewActive.current)throw new Error('当前任务已取消。');
       if(!receipt.items?.length){
         caseFlow.current=null;
@@ -1312,7 +1312,7 @@ export function App(){
     ?reviewRun.state:savedVerificationRun(record,workflowDocument)?.state);
   const workflow={record:displayRecord,document:workflowDocument,reviewProgress,schemeProgress,runState,taskCount:activeTaskCount,stage:flowStage,schemeTarget:flowStage===2||flowStage===3?flowStage:settingsCurrent(workflowDocument,preparation?.results)?3:2,overview:view==='case',states:[record.documents.length||record.materials.length?(!record.materials.some(materialBlocksPlan)?'done':'warning'):'pending',configured?'done':prepared?'warning':'pending',claimsConfigured?'done':contexts.length?'warning':'pending',hasResults?(currentRow?.partial?'warning':'done'):reviewRun?.state==='running'?'warning':'pending',currentRechecked?'done':hasResults?'warning':'pending'],mode:workflowMode,onStage:goWorkflowStage,onLibrary:showLibrary,onCase:()=>goWorkflowStage(1),onMaterials:showMaterials,onReview:()=>goWorkflowStage(5),onReport:showReport,onDocumentPick:pickWorkflowDocument,onRequests:showRequests,requestCount,onAccount:openAccountSettings,onTasks:()=>setTaskCenterOpen(true),onRetrySave:failedSaveId===record.id?()=>saveCase(record).catch(()=>{}):null,accountOpen,online,canUseCloud,busy,saved};
   const wrap=child=>workSurface(<WorkflowShell {...workflow}>{child}</WorkflowShell>);
-  if(view==='case')return wrap(<CaseOverview budgetRevision={native&&online&&!record.demo&&saved&&record.maxPoints!==undefined?revisions.current.get(record.id):null} key={record.id} record={displayRecord} native={native} busy={busy} notice={notice} preparation={preparation?.key===prepKey?preparation:null} onPrepareMaterials={()=>prepareCase(record,{localOnly:true})} run={reviewRun} restoredRun={document=>savedVerificationRun(record,document)} requestCount={requestCount} preferredDocumentId={workflowDocument?.id} onDocument={resumeDocument} onMaterials={showMaterials} onReport={showReport} onRequests={showRequests} onImport={importBatch}/>);
+  if(view==='case')return wrap(<CaseOverview key={record.id} record={displayRecord} native={native} busy={busy} notice={notice} preparation={preparation?.key===prepKey?preparation:null} onPrepareMaterials={()=>prepareCase(record,{localOnly:true})} run={reviewRun} restoredRun={document=>savedVerificationRun(record,document)} requestCount={requestCount} preferredDocumentId={workflowDocument?.id} onDocument={resumeDocument} onMaterials={showMaterials} onReport={showReport} onRequests={showRequests} onImport={importBatch}/>);
   const materialScope=(preparation?.caseId===record.id?preparation.results?.[0]?.result?.materialScope:null)||materialScopeCache.current.get(record.id)||[];
   if(view==='preparation'||view==='harness'){
     const verifying=view==='harness'&&reviewRun?.documentId===workflowDocument?.id&&reviewRun;

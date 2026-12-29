@@ -26,9 +26,9 @@ class DocumentOCRTests(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
-    def test_ocr_pending_reasons_keep_only_known_gateway_and_budget_details(self):
+    def test_ocr_pending_reasons_keep_only_known_gateway_and_dispatch_details(self):
         import os
-        from desktop_backend.task_cost import BudgetError
+        from desktop_backend.task_cost import DispatchError
         from parsing.adapter.glm_ocr import GlmOcr
         source = self.root / "test.png"
         Image.new("RGB", (100, 200), "white").save(source)
@@ -41,7 +41,7 @@ class DocumentOCRTests(TestCase):
             payload = b'{"error":{"code":"POINTS_INSUFFICIENT","message":"private"}}'
             raise HTTPError("https://gateway.invalid", 403, "private", {}, BytesIO(payload))
 
-        for failure, expected in [(rejected, "积分不足"), (BudgetError("CASE_BUDGET_EXCEEDED"), "超出案卷积分预算"),
+        for failure, expected in [(rejected, "积分不足"), (DispatchError("CASE_ACCOUNT_MISMATCH"), "账号不一致"),
                                   (ValueError("private"), "识别请求未发出")]:
             with patch.object(client, "_gateway_request", side_effect=failure):
                 _, pending, _, _ = parse_document(source, digest, client)

@@ -243,7 +243,7 @@ def _recognition_failure(receipt):
         code = receipt.get("http_status")
         return "云端拒绝了识别请求" + (f"（HTTP {code}）" if isinstance(code, int) else "")
     return {
-        "not_sent": "识别请求未发出，请检查账号权限和积分预算",
+        "not_sent": "识别请求未发出，请检查账号权限和网络连接",
         "unknown": "未收到完整回执，云端识别结果尚无法确认",
         "missing_api_key": "缺少云端识别凭据，请重新登录",
         "success": "云端解析结果的页数或页面信息与原件不符",
@@ -468,7 +468,7 @@ def _request_chunks(chunks, client, digest, *, workers):
                 if item is None:
                     return
                 chunk, items = item
-                # 每个线程独立继承本次作业的授权、预算和审计上下文。
+                # 每个线程独立继承本次作业的授权和审计上下文。
                 pending.append((chunk, items, executor.submit(copy_context().run, request, chunk, items)))
 
         fill()

@@ -48,21 +48,12 @@ class TaskAudit:
         db.execute("CREATE INDEX IF NOT EXISTS attempt_requests ON attempts(request_id)")
         db.execute("""CREATE TABLE IF NOT EXISTS review_refunds(
             run_id TEXT PRIMARY KEY, account_sha256 TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS budget(
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1), cap INTEGER NOT NULL, account_sha256 TEXT NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS budget_extensions(
-            extension_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, account_sha256 TEXT NOT NULL,
-            previous_cap INTEGER NOT NULL, new_cap INTEGER NOT NULL UNIQUE, committed INTEGER NOT NULL,
-            reason TEXT NOT NULL, at_ns INTEGER NOT NULL, CHECK(new_cap > previous_cap))""")
         db.execute("CREATE INDEX IF NOT EXISTS event_tasks ON events(run_id,task_id,sequence)")
 
-    def start(self, identity, *, max_points=None, account=None):
+    def start(self, identity):
         with self.connect() as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.initialize(db)
-            if max_points is not None:
-                from .task_cost import configure
-                configure(db, max_points, account)
             db.execute("INSERT INTO runs VALUES(?,?,?,?,?,NULL)",
                        (self.run_id, digest(identity), self.mode, "running", time_ns()))
             db.execute("INSERT INTO run_events(run_id,state,at_ns) VALUES(?,?,?)", (self.run_id, "running", time_ns()))
@@ -73,7 +64,7 @@ class TaskAudit:
         if not changed.rowcount:
             return
         db.execute("INSERT INTO run_events(run_id,state,at_ns) VALUES(?,?,?)", (run_id, state, time_ns()))
-        # 中断时未收口的外部请求保留预留额，绝不自动重放。
+        # 中断时未收口的外部请求保留请求号，绝不自动重放。
         for task, action, parents, request in db.execute("""SELECT a.task_id,e.action,e.dependencies,a.request_id
                 FROM attempts a JOIN events e ON e.sequence=a.start_event WHERE a.run_id=? AND a.end_event IS NULL""",
                 (run_id,)).fetchall():
@@ -102,7 +93,7 @@ class TaskAudit:
             return False
         if db.execute("""SELECT 1 FROM attempts a LEFT JOIN events e ON e.sequence=a.end_event
                 WHERE a.run_id=? AND (e.sequence IS NULL OR e.run_id<>a.run_id OR e.task_id<>a.task_id
-                OR e.state NOT IN ('completed','refunded')) LIMIT 1""", (run_id,)).fetchone():
+                OR e.state NOT IN ('completed','refunded','refund_pending')) LIMIT 1""", (run_id,)).fetchone():
             return False
         case_id = self.path.parent.name
         try:
@@ -115,7 +106,7 @@ class TaskAudit:
             return False
 
     def recover_abandoned(self, history=None):
-        """仅在持有案卷作业锁时调用。未完成发送保留原请求号和预算。"""
+        """仅在持有案卷作业锁时调用。未完成发送保留原请求号及账号归属。"""
         with self.connect() as db, db:
             db.execute("BEGIN IMMEDIATE")
             self.initialize(db)
@@ -193,7 +184,7 @@ class TaskAudit:
                     "requestId": request, "kind": kind, "points": points, "state": state or "started"})
             from .task_cost import totals
             return {"runId": self.run_id, "mode": run[0], "state": run[1], "inputDigest": run[2],
-                    "runEvents": states, "tasks": list(tasks.values()), "budget": totals(db)}
+                    "runEvents": states, "tasks": list(tasks.values()), "charges": totals(db)}
 
     def check_dispatch(self):
         """报价期间允许修改案卷，发送前按作业启动时的版本重新核对。"""
@@ -278,15 +269,7 @@ def _execute_locked(workspace, request, job, mode, action):
         from .review_history import ReviewHistory
         audit.recover_abandoned(ReviewHistory(workspace))
         snapshot = workspace.latest(case_id)
-        from .task_cost import account_identity
-        limit = request["review"].get("maxPoints")
-        saved_limit = snapshot["snapshot"].get("maxPoints") if snapshot else None
-        if saved_limit is not None and request["review"].get("allowOnline"):
-            if limit is not None and limit != saved_limit:
-                raise RequestError("任务积分上限与案卷设定不一致。")
-            limit = saved_limit
-        audit.start([job["identity"], snapshot["snapshot"] if snapshot else None, mode, limit],
-                    max_points=limit, account=account_identity() if limit is not None else None)
+        audit.start([job["identity"], snapshot["snapshot"] if snapshot else None, mode])
     job["audit"] = audit
     from .task_cost import schedule_review_refunds
     review = request["review"]

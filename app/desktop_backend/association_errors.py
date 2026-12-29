@@ -11,10 +11,8 @@ UNCONFIRMED_REQUEST = "上次模型请求状态待确认。请核对网关请求
 VISUAL_CACHE_MISS = "本机缺少可复用的视觉材料解析结果。请在材料整理中核对原件及解析状态，确认授权后再进行在线解析。"
 _MESSAGES = {
     "VISUAL_CACHE_MISS": VISUAL_CACHE_MISS,
-    "CASE_BUDGET_EXCEEDED": "本次请求将超过案卷积分预算，已停止发送。",
-    "CASE_BUDGET_ACCOUNT_MISMATCH": "案卷预算绑定的账号与当前账号不同，已停止发送。",
+    "CASE_ACCOUNT_MISMATCH": "本轮核验的账号与当前账号不同，已停止发送。",
     "CASE_BALANCE_INSUFFICIENT": "当前积分余额不足，已停止发送。",
-    "CASE_QUOTE_UNAVAILABLE": "无法取得有效积分报价，已停止发送。",
     "MODEL_REQUEST_UNCONFIRMED": UNCONFIRMED_REQUEST,
     "RETRY_RECEIPT_MISSING": "原核验回执不可用，请在历次核验中核对当前文书与轮次。",
     "RETRY_RUNTIME_CHANGED": "本机核验版本与原回执不匹配，请核对桌面版本及配套后端后重试。",

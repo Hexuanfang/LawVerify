@@ -20,11 +20,8 @@ MODEL = "glm-ocr"
 PRICE_PER_TOKEN = .03 / 1_000_000
 MAX_IMAGE_PIXELS = 24_000_000
 _BEFORE_SEND_REASONS = {
-    "CASE_QUOTE_UNAVAILABLE": "无法获取本次识别的积分报价",
     "CASE_BALANCE_INSUFFICIENT": "账户积分不足",
-    "CASE_BUDGET_EXCEEDED": "本次识别将超出案卷积分预算",
-    "CASE_BUDGET_ACCOUNT_MISMATCH": "当前账号与案卷预算绑定的账号不一致",
-    "CASE_BUDGET_CHANGED": "案卷积分预算已变更",
+    "CASE_ACCOUNT_MISMATCH": "当前账号与核验任务的账号不一致",
     "CASE_RUN_CLOSED": "当前案卷任务已结束",
     "MODEL_REQUEST_UNCONFIRMED": "先前请求的扣费状态尚未确认",
 }
@@ -183,7 +180,7 @@ class GlmOcr:
                 record.update(status="success", http_status=200, response=response)
             except Exception as exc:
                 if not submitted:
-                    # 预算、权限或报价检查失败时，尚未进入 OCR 传输层。
+                    # 派发前检查失败时，尚未进入 OCR 传输层。
                     reason = getattr(exc, "reason", None)
                     detail = _BEFORE_SEND_REASONS.get(reason) if isinstance(reason, str) else None
                     return {"request_id": None, "status": "not_sent", "error": type(exc).__name__,

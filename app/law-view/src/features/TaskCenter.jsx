@@ -15,8 +15,8 @@ export function TaskCenter({tasks,cases,busy,onClose,onResume}){
     let charged=0;
     try{
       const audit=await evidenceTaskAudit(caseId,runId);
-      const pending=audit.budget?.unknownAttempts||[];
-      const processing=audit.budget?.pendingRefunds||0;
+      const pending=audit.charges?.unknownAttempts||[];
+      const processing=audit.charges?.pendingRefunds||0;
       for(const attempt of pending){
         requestId=attempt.requestId;
         const result=await reconcileEvidenceTaskCharge(caseId,attempt.runId,requestId);

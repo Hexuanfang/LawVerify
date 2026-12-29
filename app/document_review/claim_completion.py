@@ -137,7 +137,7 @@ def pending_on_resume(tasks, receipt, reused):
 
 
 def align(tasks, previous, *, timeout, model, allowed_fragments=None, allowed_checks=()):
-    from desktop_backend.task_cost import BudgetError
+    from desktop_backend.task_cost import DispatchError
     from .automatic_research import ERRORS
 
     deadline = monotonic() + min(timeout, MAX_ALIGNMENT_SECONDS)
@@ -194,7 +194,7 @@ def align(tasks, previous, *, timeout, model, allowed_fragments=None, allowed_ch
         try:
             answer = model(EVIDENCE_PROMPT if evidence else PROMPT, {"rows": data}, min(remaining, MAX_REQUEST_SECONDS))
             decisions = compare(data, answer)
-        except BudgetError as error:
+        except DispatchError as error:
             for cid, _, _ in (*batch, *pending, *isolated):
                 results.setdefault(cid, {})["blocked"] = error.reason
             break

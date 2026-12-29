@@ -301,9 +301,6 @@ body:has(.prototype-shell) .prototype-task-modal>.body { overflow: auto; min-hei
 .prototype-shell .plan-settings .plan-summary .list-row .status { flex: none; }
 .prototype-shell .plan-settings .plan-usage { font-size: 13px; }
 .prototype-shell .plan-settings .plan-usage h3 { font-size: 17px; }
-.prototype-shell .plan-settings .case-budget { display: grid; gap: 6px; margin-top: 14px; }
-.prototype-shell .plan-settings .case-budget input { width: 100%; min-width: 0; }
-.prototype-shell .plan-settings .case-budget small { line-height: 1.5; }
 .prototype-shell .plan-settings .plan-advanced { margin: 17px 0 0; }
 .prototype-shell .plan-settings .plan-advanced>summary { padding: 10px 13px; }
 .prototype-shell .plan-settings .plan-advanced>div { padding: 0 13px; }

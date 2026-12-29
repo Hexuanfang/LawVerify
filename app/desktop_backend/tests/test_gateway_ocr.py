@@ -13,11 +13,11 @@ from parsing.adapter.glm_ocr import Crop, GlmOcr
 
 class GatewayOCRTests(unittest.TestCase):
     def test_preflight_rejection_does_not_create_an_unknown_ocr_receipt(self):
-        from desktop_backend.task_cost import BudgetError
+        from desktop_backend.task_cost import DispatchError
 
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
                 "LAWVERIFY_DESKTOP_GATEWAY": "1", "LAWVERIFY_CLOUD_URL": "https://gateway.invalid"}), \
-                patch("desktop_backend.task_cost.paid_request", side_effect=BudgetError("CASE_BUDGET_EXCEEDED")), \
+                patch("desktop_backend.task_cost.paid_request", side_effect=DispatchError("MODEL_REQUEST_UNCONFIRMED")), \
                 patch("parsing.adapter.glm_ocr.build_opener") as opener:
             result = GlmOcr("account-token", Path(folder)).request_document(
                 Crop(1, (0., 0., 1., 1.), b"%PDF-synthetic", "application/pdf", 100, 200),

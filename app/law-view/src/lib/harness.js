@@ -13,7 +13,7 @@ const executionLabels={TIMEOUT:'模型调用超时',DOCUMENT_REVIEW_DEADLINE:'�
   MODEL_REQUEST_UNCONFIRMED:'有请求待确认扣费，请在任务中心核对扣费',
   MCP_GATEWAY_STATUS_UNKNOWN:'法源请求状态待确认，请在任务中心核对扣费',
   AI_CONCURRENCY_LIMIT:'云端并发已满，请稍后继续核验',
-  CASE_BALANCE_INSUFFICIENT:'账户积分不足',CASE_BUDGET_EXCEEDED:'已达到案卷预算上限',
+  CASE_BALANCE_INSUFFICIENT:'账户积分不足',
   UNPROCESSED_FRAGMENT:'本段尚未执行核验',MODEL_OUTPUT_INCOMPLETE:'模型输出中断',
   INVALID_MODEL_RESPONSE:'模型返回格式不符合要求',NETWORK_ERROR:'云端响应未完整返回'};
 
@@ -79,7 +79,7 @@ export function providerProblems(verification){
   const reasons={RATE_LIMITED:'限流或额度受限',SOURCE_UNAVAILABLE:'暂不可用',NOT_FOUND:'未找到对应法源',
     TIMEOUT:'查询超时',ACCESS_DENIED:'访问受限',NOT_CONFIGURED:'未配置',
     MODEL_REQUEST_UNCONFIRMED:'有请求待对账',MCP_GATEWAY_STATUS_UNKNOWN:'请求状态待确认',
-    AI_CONCURRENCY_LIMIT:'网关并发已满',CASE_BALANCE_INSUFFICIENT:'积分不足',CASE_BUDGET_EXCEEDED:'超过案卷预算'};
+    AI_CONCURRENCY_LIMIT:'网关并发已满',CASE_BALANCE_INSUFFICIENT:'积分不足'};
   return array(verification?.providers).flatMap(({provider,status})=>
     Object.hasOwn(names,provider)&&Object.hasOwn(reasons,status)?[names[provider]+reasons[status]]:[]);
 }
@@ -106,14 +106,14 @@ export function executionProblems(result){
   return [...new Set(executionCodes(result).map(code=>businessLabel(code,'本段核验未完成，请查看任务详情')))];
 }
 
-// 只自动恢复明确的传输故障及其后续阻断。权限、预算、输入和材料缺失须单独处理。
+// 只自动恢复明确的传输故障及其后续阻断。权限、输入和材料缺失须单独处理。
 export function needsConnectionRecovery(receipt){
   if(receipt?.summary?.complete!==false||!receipt.history_run_id||receipt.reuse?.claimSelection)return false;
   const missing=array(receipt.items).filter(row=>incompleteResult(row.result));
   const transient=new Set(['NETWORK_ERROR','TIMEOUT','MCP_GATEWAY_STATUS_UNKNOWN','MODEL_OUTPUT_INCOMPLETE',
     'HTTP_502','HTTP_503','HTTP_504','MODEL_REQUEST_UNCONFIRMED']);
   const codes=missing.map(row=>executionCodes(row.result,true));
-  // 仅对模型漏拆且有明确漏段的任务做有限续跑，保留配置、预算和无效拆分错误。
+  // 仅对模型漏拆且有明确漏段的任务做有限续跑，保留配置和无效拆分错误。
   if(missing.length===1&&codes[0].length===1&&codes[0][0]==='UNPROCESSED_FRAGMENT'){
     const evidence=missing[0].result.evidence;
     return evidence?.issues?.[0]?.stage==='split'&&array(evidence.unprocessed_spans).length>0;

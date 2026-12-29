@@ -584,7 +584,6 @@ class Reviews:
                                                       or review.get("resumeRunId") or review.get("claimSelection"))
                     or ("retryIncomplete" in review and (op not in {"startEvidenceReview", "getEvidencePreparation"}
                         or not is_id(review["retryIncomplete"]) or not review.get("allowOnline") or index_only))
-                    or ("maxPoints" in review and (type(review["maxPoints"]) is not int or not 0 <= review["maxPoints"] <= 2**31))
                     or (review.get("resumeRunId") is not None and (op != "startEvidenceReview" or not is_id(review["resumeRunId"])))
                     or type(review.get("retryDecomposition", False)) is not bool
                     or review.get("retryDecomposition") and (op != "startEvidencePreparation" or index_only or not review.get("allowOnline"))):
@@ -635,8 +634,6 @@ class Reviews:
                                'stage': review['stage'], 'allowOnline': review.get('allowOnline', False), 'runId': job['run_id'],
                                'forceFull': review.get('forceFull', False), 'claimSelection': review.get('claimSelection'),
                                'retryDecomposition': review.get('retryDecomposition', False)}
-            if "maxPoints" in review:
-                job["identity"]["maxPoints"] = review["maxPoints"]
             action = self.prepare if op == "startEvidencePreparation" else self.run
             if lookup is not None:
                 from .case_research import lookup as lookup_case

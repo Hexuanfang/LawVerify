@@ -264,7 +264,7 @@ test('native task uses current snapshot, exposes progress, and rejects mismatche
   try{
     const result=await runReview('case-1',1,{id:'doc-1',file:{hash}},'first_instance',
       {allowOnline:true,maxPoints:12,update:value=>progress.push(value)});
-    assert.equal(requests[0].review.maxPoints,12);
+    assert.equal(requests[0].review.maxPoints,undefined);
     assert.equal(result.scope.snapshot_id,'app-1');
     assert.equal(requests[0].review.allowOnline,true);
     assert.equal(requests[0].review.forceFull,true);
@@ -298,7 +298,7 @@ test('preparation tasks use separate entry point and reject stale document or re
   try{
     assert.equal((await preparationStatus('case-1',3,doc,'first_instance',true)).ready,false);
     const ready=await runPreparation('case-1',3,doc,'first_instance',{allowOnline:true,maxPoints:0,update:value=>progress.push(value)});
-    assert.equal(requests[1].review.maxPoints,0);
+    assert.equal(requests[1].review.maxPoints,undefined);
     assert.equal(ready.ready,true);
     assert.equal(requests[1].review.allowOnline,true);
     assert.equal(requests[1].review.hash,hash);

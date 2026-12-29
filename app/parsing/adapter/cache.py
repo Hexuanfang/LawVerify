@@ -278,7 +278,7 @@ def _gateway_charges():
 
 def _refunded_regions(records, charges):
     return {row["request_id"] for row in records
-            if row["status"] != "success" and charges.get(row.get("gateway_request_id")) == "refunded"
+            if row["status"] != "success" and charges.get(row.get("gateway_request_id")) in {"refunded", "refund_pending"}
             and row["request_id"] == "hybrid-" + row["gateway_request_id"].replace("-", "")}
 
 
@@ -287,7 +287,7 @@ def _recover_receipts(root, requests, digest, records, charges):
     from uuid import UUID
     from desktop_backend.files import directory, is_digest
 
-    missing = {"hybrid-" + UUID(rid).hex: rid for rid, state in charges.items() if state != "refunded"}
+    missing = {"hybrid-" + UUID(rid).hex: rid for rid, state in charges.items() if state not in {"refunded", "refund_pending"}}
     for row in records:
         missing.pop(row["request_id"], None)
     if not missing:

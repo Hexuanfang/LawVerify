@@ -241,22 +241,6 @@ class Workspace:
             raise RequestError("VERSION_CONFLICT")
         existing = set(references(current["snapshot"])) if current else set()
         self.validate_snapshot(case_id, snapshot, existing=existing)
-        cap = snapshot.get("maxPoints")
-        prior_cap = current["snapshot"].get("maxPoints") if current else None
-        if cap is not None and (type(cap) is not int or not 0 <= cap <= 2**31):
-            raise RequestError("案卷积分上限无效。")
-        if prior_cap is not None and prior_cap != cap:
-            raise RequestError("案卷积分上限已设定，不能修改或删除。")
-        if cap is not None and prior_cap is None:
-            # 仅在首次设置时检查历史。调用方已持有工作区锁，非阻塞获取同案锁。
-            from .task_audit import TaskAudit, _DB
-            from .task_cost import account_identity, validate_budget
-            with self.task_lock(case_id):
-                path = self.root / "cases" / case_id / _DB
-                if path.is_file():
-                    audit = TaskAudit(path, "budget-check", "candidate")
-                    with audit.connect() as db:
-                        validate_budget(db, cap, account_identity())
         previous_docs = {row["id"]: row for row in (current or {}).get("snapshot", {}).get("documents", [])}
         if not claim_edit and any(row.get("claimEdits") and key not in {doc["id"] for doc in snapshot["documents"]}
                                   for key, row in previous_docs.items()):
@@ -414,22 +398,6 @@ class Workspace:
 
     def handle(self, request):
         op, case_id = request["op"], request.get("caseId", "")
-        if op in {"getCaseBudget", "extendCaseBudget"}:
-            from .task_audit import TaskAudit, _DB
-            from .task_cost import case_budget
-
-            with self.task_lock(case_id), self.lock():
-                current = self.latest(case_id)
-                if not current or type(request.get("revision")) is not int or current["revision"] != request["revision"]:
-                    raise RequestError("VERSION_CONFLICT")
-                path = self.root / "cases" / case_id / _DB
-                if not path.is_file():
-                    raise RequestError("案卷尚无积分审计记录。")
-                audit = TaskAudit(path, "budget", "candidate")
-                with audit.connect() as db, db:
-                    db.execute("BEGIN IMMEDIATE")
-                    audit.initialize(db)
-                    return case_budget(db, current["snapshot"].get("maxPoints"), current["revision"], request)
         if op == "loadWorkspaceCase":
             return self.latest(case_id)
         if op in ("storeWorkspaceBlob", "stageWorkspaceBlob"):

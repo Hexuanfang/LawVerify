@@ -266,7 +266,7 @@ def post_json(endpoint, payload, timeout, *, local=False, on_output=None, reconn
                     request.add_header("X-Ai-Review-Run-Id", review_id)
                 return send(remaining)
         except ValueError as error:
-            blocked = HarnessError(getattr(error, "reason", "CASE_BUDGET_UNAVAILABLE"))
+            blocked = HarnessError(getattr(error, "reason", "MODEL_REQUEST_UNCONFIRMED"))
             blocked.before_send = getattr(error, "before_send", False)
             raise blocked from error
 

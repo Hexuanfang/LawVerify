@@ -31,7 +31,7 @@ def lookup(workspace, history, request, job):
         record = history.read(case_id, lookup["runId"])
         document, receipt = history.current_review(record, snapshot, require_projection=True)
         if (document["id"] != review["documentId"] or record["status"] != "COMPLETE"
-                or policy["mode"] != "online" or snapshot.get("maxPoints") is None):
+                or policy["mode"] != "online"):
             raise RequestError("当前文书没有可补查的授权回执。")
         index = cached(workspace, case_id, "indexes", index_key)
         prepared = cached(workspace, case_id, "documents", document_key)

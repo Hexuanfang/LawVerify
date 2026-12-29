@@ -165,6 +165,9 @@ class CacheTests(TestCase):
             with bind(audit.flow()):
                 charges = cache._gateway_charges()
                 self.assertEqual(cache._refunded_regions([receipt], charges), {receipt["request_id"]})
+                for state in ("refund_pending", "completed", "unknown"):
+                    expected = {receipt["request_id"]} if state == "refund_pending" else set()
+                    self.assertEqual(cache._refunded_regions([receipt], {str(nonce): state}), expected)
                 for change in ({"status": "success"}, {"gateway_request_id": str(uuid4())},
                                {"request_id": "hybrid-" + uuid4().hex}):
                     self.assertEqual(cache._refunded_regions([{**receipt, **change}], charges), set())

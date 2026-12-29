@@ -211,12 +211,11 @@ export function preparationStatus(caseId,revision,document,stage,allowOnline,ret
 }
 
 export function sameTaskIdentity(actual,expected){
-  return actual&&expected&&['caseId','revision','documentId','hash','kind','stage','allowOnline','runId','forceFull','retryDecomposition','maxPoints'].every(key=>actual[key]===expected[key])&&JSON.stringify(actual.claimSelection??null)===JSON.stringify(expected.claimSelection??null)&&JSON.stringify(actual.caseLookup??null)===JSON.stringify(expected.caseLookup??null);
+  return actual&&expected&&['caseId','revision','documentId','hash','kind','stage','allowOnline','runId','forceFull','retryDecomposition'].every(key=>actual[key]===expected[key])&&JSON.stringify(actual.claimSelection??null)===JSON.stringify(expected.claimSelection??null)&&JSON.stringify(actual.caseLookup??null)===JSON.stringify(expected.caseLookup??null);
 }
 
 async function runEvidenceTask(op,caseId,revision,review,{update=()=>{},active=()=>true,onJob=()=>{},resumeJob=null}={}){
   const expected={caseId,revision,documentId:review.documentId,hash:review.hash,kind:review.caseLookup?'caseLookup':op==='startEvidenceReview'?'review':'preparation',stage:review.stage,allowOnline:review.allowOnline,forceFull:review.forceFull,claimSelection:review.claimSelection??null,retryDecomposition:review.retryDecomposition??false};
-  if(review.maxPoints!==undefined)expected.maxPoints=review.maxPoints;
   if(review.caseLookup)expected.caseLookup=review.caseLookup;
   let started;
   if(resumeJob&&sameTaskIdentity(resumeJob.identity,{...expected,runId:resumeJob.identity?.runId})){
@@ -259,9 +258,8 @@ async function runEvidenceTask(op,caseId,revision,review,{update=()=>{},active=(
   }
 }
 
-export async function runPreparation(caseId,revision,document,stage,{allowOnline=false,retryDecomposition=false,maxPoints,...options}={}){
+export async function runPreparation(caseId,revision,document,stage,{allowOnline=false,retryDecomposition=false,...options}={}){
   const review={...reviewInput(document,stage,allowOnline),...(retryDecomposition?{retryDecomposition:true}:{})};
-  if(maxPoints!==undefined)review.maxPoints=maxPoints;
   let prepared;
   for(let attempt=0;attempt<3;attempt++){
     try{
@@ -288,16 +286,15 @@ export async function runPreparation(caseId,revision,document,stage,{allowOnline
   return prepared;
 }
 
-export async function lookupCase(caseId,revision,document,caseLookup,maxPoints){
-  const review={...reviewInput(document,document.reviewContext.stage,true),forceFull:false,caseLookup,maxPoints};
+export async function lookupCase(caseId,revision,document,caseLookup){
+  const review={...reviewInput(document,document.reviewContext.stage,true),forceFull:false,caseLookup};
   return runEvidenceTask('startEvidenceReview',caseId,revision,review);
 }
 
-export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,resumeRunId,maxPoints,retryIncomplete,auditOnly=false,...options}={}){
+export async function runReview(caseId,revision,document,stage,{allowOnline=false,forceFull=true,claimSelection,resumeRunId,retryIncomplete,auditOnly=false,...options}={}){
   const review={...reviewInput(document,stage,allowOnline),forceFull,...(claimSelection?{claimSelection}:{}),...(resumeRunId?{resumeRunId}:{})};
   if(retryIncomplete)review.retryIncomplete=retryIncomplete;
   if(auditOnly)review.auditOnly=true;
-  if(maxPoints!==undefined)review.maxPoints=maxPoints;
   const receipt=await runEvidenceTask('startEvidenceReview',caseId,revision,review,options);
   if(receipt?.scope?.case_id!==caseId||receipt.scope.snapshot_id!==`app-${revision}`||receipt.document?.sha256!==review.hash)
     throw new Error('核验回执已过期或与当前案卷不符。');

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from desktop_backend.task_audit import ENV, TaskAudit, worker_flow
 from document_review.task_flow import bind, current, digest
-from desktop_backend.task_cost import BudgetError, paid_request, reconcile, refunded_ocr_requests
+from desktop_backend.task_cost import DispatchError, paid_request, reconcile, refunded_ocr_requests
 from desktop_backend.files import RequestError
 from harness.evidence_harness.runtime.tasks import RuntimeEvent
 
@@ -18,56 +18,22 @@ class TaskAuditTests(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(TemporaryDirectory())) / "task-audit-v1.sqlite"
         self.enterContext(patch("desktop_backend.task_cost.account_identity", return_value="a" * 64))
-        self.enterContext(patch("desktop_backend.task_cost.quote", return_value=2))
 
-    def test_budget_extension_is_bound_to_case_revision_account_and_spending(self):
-        from desktop_backend.workspace import Workspace
-
-        workspace = Workspace(self.path.parent / "workspace", self.path.parent)
-        case_id = "case-1"
-        snapshot = {"schemaVersion": 1, "id": case_id, "name": "合成案卷", "materials": [],
-                    "documents": [], "maxPoints": 2}
-        rev = workspace.handle({"op": "saveDocumentProjection", "caseId": case_id, "snapshot": snapshot})
-        path = workspace.root / "cases" / case_id / self.path.name
-        first = TaskAudit(path, "first", "candidate")
-        first.start("case", max_points=2, account="a" * 64)
-        change = {"op": "extendCaseBudget", "caseId": case_id, "revision": rev, "extensionId": str(uuid4()),
-                  "previousCap": 2, "newCap": 4, "committedPoints": 2, "reason": "补证重核"}
-        with bind(first.flow()), paid_request("evidence_summary", str(uuid4())):
-            with self.assertRaises(RequestError):
-                workspace.handle(change)
-        with self.assertRaises(RequestError):
-            workspace.handle(change)
-        first.finish("completed")
-        for incorrect in ({"revision": 0}, {"previousCap": 1}, {"newCap": 2}, {"committedPoints": 0}):
-            with self.assertRaises(RequestError):
-                workspace.handle({**change, **incorrect})
-        with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
-            with self.assertRaises(RequestError):
-                workspace.handle(change)
-        result = workspace.handle(change)
-        self.assertEqual(result["maxPoints"], 4)
-        self.assertEqual(len(result["extensions"]), 1)
-        self.assertEqual(workspace.handle(change), result)
-        self.assertEqual(workspace.latest(case_id)["snapshot"], snapshot)
-        with self.assertRaises(RequestError):
-            workspace.handle({**change, "newCap": 6})
-        with self.assertRaises(RequestError):
-            workspace.handle({"op": "saveDocumentProjection", "caseId": case_id, "revision": rev,
-                              "snapshot": {**snapshot, "maxPoints": 4}})
-        second = TaskAudit(path, "second", "candidate")
-        second.start("case", max_points=2, account="a" * 64)
-        with bind(second.flow()):
+    def test_legacy_budget_cannot_block_dispatch_or_trigger_quote(self):
+        audit = TaskAudit(self.path, "first", "candidate")
+        audit.start("case")
+        with audit.connect() as db, db:
+            db.execute("CREATE TABLE budget(singleton INTEGER PRIMARY KEY, cap INTEGER, account_sha256 TEXT)")
+            db.execute("INSERT INTO budget VALUES(1,0,?)", ("b" * 64,))
+        with patch("desktop_backend.task_cost.build_opener") as gateway, bind(audit.flow()):
             with paid_request("evidence_summary", str(uuid4())):
                 pass
-            with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
-                with paid_request("evidence_summary", str(uuid4())):
-                    self.fail("exceeded budget")
-        second.finish("completed")
-        self.assertEqual(second.replay()["budget"]["committedPoints"], 4)
-        self.assertEqual(second.replay()["budget"]["extensions"], result["extensions"])
+            gateway.assert_not_called()
+        self.assertEqual(audit.replay()["charges"], {"unknownRequests": [], "unknownAttempts": [], "pendingRefunds": 0})
+        with audit.connect() as db:
+            self.assertIsNone(db.execute("SELECT points FROM attempts").fetchone()[0])
 
-    def test_worker_rechecks_revision_after_quote_before_marking_dispatch(self):
+    def test_worker_rechecks_revision_before_marking_dispatch(self):
         from desktop_backend.workspace import Workspace
 
         workspace = Workspace(self.path.parent / "workspace", self.path.parent)
@@ -76,49 +42,38 @@ class TaskAuditTests(unittest.TestCase):
         (case / "1.json").write_text("{}", "utf8")
         audit = TaskAudit(case / self.path.name, "review", "candidate")
         audit.revision = 1
-        audit.start("case", max_points=8, account="a" * 64)
-
-        def revoke(_kind):
+        audit.start("case")
+        with patch.dict(os.environ, {ENV: audit.env(digest("prepared"))}), worker_flow():
             with workspace.lock():
                 (case / "2.json").write_text("{}", "utf8")
-            return 2
-
-        with patch.dict(os.environ, {ENV: audit.env(digest("prepared"))}), worker_flow(), \
-                patch("desktop_backend.task_cost.quote", side_effect=revoke):
             with self.assertRaisesRegex(RequestError, "案卷已更新"):
                 with paid_request("evidence_summary", str(uuid4()), before_send=lambda: self.fail("marked")):
                     self.fail("sent")
-        budget = audit.replay()["budget"]
-        self.assertEqual(budget["reservedPoints"], 0)
-        self.assertEqual(budget["unknownRequests"], [])
+        charges = audit.replay()["charges"]
+        self.assertEqual(charges["unknownRequests"], [])
 
-    def test_case_limit_is_atomic_and_persists_across_jobs(self):
+    def test_parallel_requests_are_registered_across_jobs(self):
         audit = TaskAudit(self.path, "prepare", "candidate")
-        audit.start("case", max_points=6, account="a" * 64)
+        audit.start("case")
 
         def send(_):
-            with bind(audit.flow()):
-                try:
-                    with paid_request("document_parse", str(uuid4())):
-                        return True
-                except BudgetError as error:
-                    self.assertEqual(error.reason, "CASE_BUDGET_EXCEEDED")
-                    return False
+            with bind(audit.flow()), paid_request("document_parse", str(uuid4())):
+                return True
 
         with ThreadPoolExecutor(max_workers=6) as pool:
-            self.assertEqual(sum(pool.map(send, range(12))), 3)
+            self.assertEqual(sum(pool.map(send, range(12))), 12)
         audit.finish("completed")
         review = TaskAudit(self.path, "review", "candidate")
         review.start("case")
-        with bind(review.flow()), self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
-            with paid_request("evidence_summary", str(uuid4())):
-                self.fail("sent beyond cap")
+        with bind(review.flow()), paid_request("evidence_summary", str(uuid4())):
+            pass
         review.finish("partial")
-        self.assertEqual(review.replay()["budget"]["committedPoints"], 6)
+        with review.connect() as db:
+            self.assertEqual(db.execute("SELECT count(DISTINCT request_id) FROM attempts").fetchone()[0], 13)
 
     def test_verification_worker_commits_events_before_return_and_preserves_unknown_charge(self):
         audit = TaskAudit(self.path, "review", "candidate")
-        audit.start("case", max_points=8, account="a" * 64)
+        audit.start("case")
         request = str(uuid4())
 
         def record(i):
@@ -133,13 +88,13 @@ class TaskAuditTests(unittest.TestCase):
             with audit.connect() as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM attempts WHERE end_event IS NOT NULL").fetchone()[0], 24)
             with self.assertRaises(TimeoutError), paid_request("evidence_summary", request):
-                self.assertEqual(audit.replay()["budget"]["reservedPoints"], 2)
+                self.assertEqual(audit.replay()["charges"]["unknownRequests"], [request])
                 raise TimeoutError
-            self.assertEqual(audit.replay()["budget"]["unknownRequests"], [request])
+            self.assertEqual(audit.replay()["charges"]["unknownRequests"], [request])
 
         audit.recover_abandoned()
         self.assertEqual(audit.replay()["state"], "interrupted")
-        self.assertEqual(audit.replay()["budget"]["unknownRequests"], [request])
+        self.assertEqual(audit.replay()["charges"]["unknownRequests"], [request])
         self.assertEqual(len(audit.replay()["tasks"]), 25)
 
     def test_interrupted_gateway_checks_charge_before_admitting_more_requests(self):
@@ -150,7 +105,7 @@ class TaskAuditTests(unittest.TestCase):
                 folder = self.path.parent / status
                 folder.mkdir()
                 audit = TaskAudit(folder / self.path.name, "review", "candidate")
-                audit.start("case", max_points=10, account="a" * 64)
+                audit.start("case")
                 request = str(uuid4())
                 error = HarnessError("NETWORK_ERROR")
                 with bind(audit.flow()), patch("desktop_backend.task_cost._charge") as lookup:
@@ -163,16 +118,14 @@ class TaskAuditTests(unittest.TestCase):
                     lookup.assert_called_once_with(request, "evidence_summary", timeout=2, allow_legacy=False)
                     self.assertEqual(error.retryable, status == "refunded")
                     if status == "unknown":
-                        with self.assertRaises(BudgetError), paid_request("evidence_summary", str(uuid4())):
+                        with self.assertRaises(DispatchError), paid_request("evidence_summary", str(uuid4())):
                             self.fail("未知请求阻断后续发送")
                     else:
                         with paid_request("evidence_summary", str(uuid4())):
                             pass
                 audit.finish("partial")
-                budget = audit.replay()["budget"]
-                self.assertEqual(budget["unknownRequests"], [request] if status == "unknown" else [])
-                self.assertEqual(budget["reservedPoints"], 2 if status == "unknown" else 0)
-                self.assertEqual(budget["committedPoints"], {"refunded": 2, "completed": 4, "unknown": 0}[status])
+                charges = audit.replay()["charges"]
+                self.assertEqual(charges["unknownRequests"], [request] if status == "unknown" else [])
 
     def test_recovery_waits_for_service_and_authoritative_refund(self):
         from io import BytesIO
@@ -206,38 +159,44 @@ class TaskAuditTests(unittest.TestCase):
                         self.assertEqual(recovery_status(audit), "hold")
 
     def test_review_defers_refunds_until_finished_and_replays_only_settlement(self):
+        from io import BytesIO
         from desktop_backend.task_cost import finish_review_refunds
         from evidence_harness.core.contracts import HarnessError
 
         run = uuid4()
         audit = TaskAudit(self.path, run.hex, "candidate")
-        audit.start("case", max_points=10, account="a" * 64)
+        audit.start("case")
         failed = [str(uuid4()), str(uuid4())]
-        with bind(audit.flow()), patch("desktop_backend.task_cost._charge", return_value=("refund_pending", 2)), \
+        with bind(audit.flow()), patch("desktop_backend.task_cost.build_opener") as gateway, \
                 patch("desktop_backend.task_cost.gateway_origin", return_value="https://gateway.invalid"), \
                 patch("desktop_backend.task_cost.gateway_token", return_value="synthetic"), \
                 patch("desktop_backend.task_cost.finish_gateway_review") as finish:
             for kind, request in zip(("evidence_summary", "document_parse"), failed, strict=True):
-                with self.assertRaises(HarnessError), paid_request(kind, request, settle_interrupted=True) as group:
+                receipt = {"requestId": request, "reviewId": str(run), "status": "refund_pending",
+                           "actionType": kind, "points": 2}
+                gateway.return_value.open.return_value = BytesIO(json.dumps(receipt).encode())
+                with self.assertRaises(HarnessError) as caught, paid_request(kind, request, settle_interrupted=True) as group:
                     self.assertEqual(group, str(run))
                     raise HarnessError("NETWORK_ERROR")
+                self.assertEqual(caught.exception.charge_state, "refund_pending")
+                self.assertEqual(caught.exception.retryable, kind == "evidence_summary")
             with paid_request("case_reference", str(uuid4()), settle_interrupted=True):
                 pass
             finish_review_refunds(audit)
             finish.assert_not_called()
-            self.assertEqual(audit.replay()["budget"]["reservedPoints"], 4)
+            self.assertEqual(audit.replay()["charges"]["pendingRefunds"], 2)
             audit.finish("partial")
+            self.assertEqual(refunded_ocr_requests(self.path), {failed[1]})
             finish.side_effect = [OSError(), {"running": 1, "refunded": []}, {"running": 0, "refunded": failed}]
             finish_review_refunds(audit)
             finish_review_refunds(audit)
-            self.assertEqual(audit.replay()["budget"]["reservedPoints"], 4)
+            self.assertEqual(audit.replay()["charges"]["pendingRefunds"], 2)
             finish_review_refunds(audit)
             finish_review_refunds(audit)
             self.assertEqual(finish.call_count, 3)
-            budget = audit.replay()["budget"]
-            self.assertEqual(budget["unknownRequests"], [])
-            self.assertEqual(budget["reservedPoints"], 0)
-            self.assertEqual(budget["committedPoints"], 2)
+            charges = audit.replay()["charges"]
+            self.assertEqual(charges["unknownRequests"], [])
+            self.assertEqual(charges["pendingRefunds"], 0)
 
     def test_verification_worker_skips_busy_mode_change_and_restores_write_timeout(self):
         audit = TaskAudit(self.path, "review", "candidate")
@@ -269,7 +228,7 @@ class TaskAuditTests(unittest.TestCase):
 
     def test_cancelled_dispatch_preserves_reservation_and_blocks_retry(self):
         first = TaskAudit(self.path, "first", "candidate")
-        first.start("case", max_points=10, account="a" * 64)
+        first.start("case")
         request_id = str(uuid4())
         with bind(first.flow()), self.assertRaises(TimeoutError):
             with paid_request("case_reference", request_id):
@@ -277,22 +236,21 @@ class TaskAuditTests(unittest.TestCase):
         first.finish("cancelled")
         second = TaskAudit(self.path, "second", "compatibility")
         second.start("case")
-        with bind(second.flow()), self.assertRaisesRegex(BudgetError, "MODEL_REQUEST_UNCONFIRMED"):
+        with bind(second.flow()), self.assertRaisesRegex(DispatchError, "MODEL_REQUEST_UNCONFIRMED"):
             with paid_request("evidence_summary", str(uuid4())):
                 self.fail("unknown charge was retried")
         second.finish("failed")
         replay = first.replay()
-        self.assertEqual(replay["budget"]["reservedPoints"], 2)
-        self.assertEqual(replay["budget"]["unknownRequests"], [request_id])
-        self.assertEqual(replay["budget"]["unknownAttempts"], [{"requestId": request_id, "runId": "first"}])
+        self.assertEqual(replay["charges"]["unknownRequests"], [request_id])
+        self.assertEqual(replay["charges"]["unknownAttempts"], [{"requestId": request_id, "runId": "first"}])
         self.assertEqual(replay["tasks"][0]["attempts"][0]["state"], "unknown")
         self.assertEqual(replay["state"], "cancelled")
 
-    def test_only_reserved_batches_mark_dispatch_and_refund_unblocks_resume(self):
+    def test_only_registered_batches_mark_dispatch_and_refund_unblocks_resume(self):
         from document_review.run_local import DispatchGuard
 
         audit = TaskAudit(self.path, "first", "candidate")
-        audit.start("case", max_points=2, account="a" * 64)
+        audit.start("case")
         identity = {"runId": audit.run_id, "allowOnline": True}
         path = self.path.parent / "first.json"
         guard = DispatchGuard(path, identity, {}, {}, audit=audit, defer_until_send=True)
@@ -304,10 +262,10 @@ class TaskAuditTests(unittest.TestCase):
         with bind(audit.flow(), batches[0]), self.assertRaises(TimeoutError):
             with paid_request("evidence_summary", request,
                               before_send=lambda: guard.before_send({"items": [{"fragment_id": "b1"}]})):
-                with bind(audit.flow(), batches[1]), self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
-                    with paid_request("evidence_summary", str(uuid4()),
+                with bind(audit.flow(), batches[1]), self.assertRaisesRegex(DispatchError, "MODEL_REQUEST_UNCONFIRMED"):
+                    with paid_request("evidence_summary", request,
                                       before_send=lambda: guard.before_send({"items": [{"fragment_id": "b2"}]})):
-                        self.fail("sent beyond cap")
+                        self.fail("duplicate sent")
                 raise TimeoutError
         audit.finish("cancelled")
         marker, = self.path.parent.glob("*.pending")
@@ -382,10 +340,10 @@ class TaskAuditTests(unittest.TestCase):
 
     def test_failed_dispatch_marker_releases_reservation_without_sending(self):
         audit = TaskAudit(self.path, "first", "candidate")
-        audit.start("case", max_points=2, account="a" * 64)
+        audit.start("case")
 
         def failed_marker():
-            self.assertEqual(audit.replay()["budget"]["reservedPoints"], 2)
+            self.assertEqual(len(audit.replay()["charges"]["unknownRequests"]), 1)
             raise OSError("cannot save marker")
 
         with bind(audit.flow()), self.assertRaisesRegex(OSError, "cannot save marker"):
@@ -394,8 +352,7 @@ class TaskAuditTests(unittest.TestCase):
         audit.finish("failed")
         replay = audit.replay()
         self.assertEqual(replay["tasks"][0]["attempts"][0]["state"], "not_sent")
-        self.assertEqual(replay["budget"]["reservedPoints"], 0)
-        self.assertEqual(replay["budget"]["unknownRequests"], [])
+        self.assertEqual(replay["charges"]["unknownRequests"], [])
 
     def test_legacy_gateway_requires_exact_refund_pair_and_missing_route(self):
         from io import BytesIO
@@ -439,12 +396,12 @@ class TaskAuditTests(unittest.TestCase):
 
     def test_unknown_charge_requires_matching_authoritative_settlement_after_restart(self):
         from io import BytesIO
-        for status, committed in (("refunded", 0), ("succeeded", 3)):
+        for status in ("refunded", "succeeded"):
             with self.subTest(status=status):
                 path = self.path.parent / status / self.path.name
                 path.parent.mkdir()
                 first = TaskAudit(path, "first", "candidate")
-                first.start("case", max_points=4, account="a" * 64)
+                first.start("case")
                 request_id = str(uuid4())
                 with bind(first.flow()), self.assertRaises(TimeoutError):
                     with paid_request("document_parse", request_id):
@@ -466,16 +423,15 @@ class TaskAuditTests(unittest.TestCase):
                         send.return_value = BytesIO(json.dumps(reply | invalid).encode())
                         with self.assertRaises(RequestError):
                             reconcile(restarted, request_id)
-                        self.assertEqual(restarted.replay()["budget"]["reservedPoints"], 2)
+                        self.assertEqual(restarted.replay()["charges"]["unknownRequests"], [request_id])
                     send.side_effect = lambda *args, **kwargs: BytesIO(json.dumps(reply).encode())
                     with ThreadPoolExecutor(2) as pool:
                         results = list(pool.map(lambda _: reconcile(restarted, request_id), range(2)))
                     self.assertEqual(results[0], results[1])
                     self.assertEqual(send.call_args.args[0].get_method(), "GET")
                 replay = restarted.replay()
-                self.assertEqual(replay["budget"]["unknownRequests"], [])
-                self.assertEqual(replay["budget"]["reservedPoints"], 0)
-                self.assertEqual(replay["budget"]["committedPoints"], committed)
+                self.assertEqual(replay["charges"]["unknownRequests"], [])
+                self.assertEqual(results[0]["state"], "completed" if status == "succeeded" else "refunded")
                 self.assertEqual(refunded_ocr_requests(path), {request_id} if status == "refunded" else set())
                 with patch("desktop_backend.task_cost.account_identity", return_value="b" * 64):
                     self.assertEqual(refunded_ocr_requests(path), set())
@@ -484,16 +440,11 @@ class TaskAuditTests(unittest.TestCase):
                 second = TaskAudit(path, "second", "compatibility")
                 second.start("case")
                 with bind(second.flow()):
-                    with self.assertRaisesRegex(BudgetError, "MODEL_REQUEST_UNCONFIRMED"):
+                    with self.assertRaisesRegex(DispatchError, "MODEL_REQUEST_UNCONFIRMED"):
                         with paid_request("document_parse", request_id):
                             self.fail("original request reissued")
-                    if committed:
-                        with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"):
-                            with paid_request("document_parse", str(uuid4())):
-                                self.fail("exceeded budget")
-                    else:
-                        with paid_request("document_parse", str(uuid4())):
-                            pass
+                    with paid_request("document_parse", str(uuid4())):
+                        pass
                 second.finish("completed")
 
     def test_published_unsent_batch_requires_proof_and_matching_owner(self):
@@ -544,7 +495,7 @@ class TaskAuditTests(unittest.TestCase):
         from evidence_harness.core.contracts import HarnessError
 
         first = TaskAudit(self.path, uuid4().hex, "candidate")
-        first.start("case", max_points=4, account="a" * 64)
+        first.start("case")
         request = str(uuid4())
         with bind(first.flow()), patch("desktop_backend.task_cost._charge", return_value=("refund_pending", 2)):
             with self.assertRaises(HarnessError), paid_request("evidence_summary", request, settle_interrupted=True):
@@ -554,17 +505,17 @@ class TaskAuditTests(unittest.TestCase):
                 patch("desktop_backend.task_cost.finish_gateway_review", side_effect=OSError):
             finish_review_refunds(first)
         second = TaskAudit(self.path, uuid4().hex, "candidate")
-        second.start("case", max_points=4, account="a" * 64)
+        second.start("case")
         self.assertTrue(claim_request_retryable(second, request))
-        budget = first.replay()["budget"]
-        self.assertEqual((budget["unknownRequests"], budget["pendingRefunds"], budget["reservedPoints"]), ([], 1, 2))
+        charges = first.replay()["charges"]
+        self.assertEqual((charges["unknownRequests"], charges["pendingRefunds"]), ([], 1))
         with bind(second.flow()):
-            with self.assertRaisesRegex(BudgetError, "MODEL_REQUEST_UNCONFIRMED"), paid_request("evidence_summary", request):
+            with self.assertRaisesRegex(DispatchError, "MODEL_REQUEST_UNCONFIRMED"), paid_request("evidence_summary", request):
                 self.fail("request id reused")
             with paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
                 pass
-            with self.assertRaisesRegex(BudgetError, "CASE_BUDGET_EXCEEDED"), paid_request("evidence_summary", str(uuid4())):
-                self.fail("unsettled refund cannot be spent twice")
+            with paid_request("evidence_summary", str(uuid4())):
+                pass
         second.finish("completed")
 
     def test_unknown_model_request_isolated_to_original_batch(self):
@@ -577,13 +528,13 @@ class TaskAuditTests(unittest.TestCase):
             raise TimeoutError
         with patch("desktop_backend.task_cost.sleep"):
             for batch in (first, digest("missing"), None):
-                with bind(audit.flow(), batch), self.assertRaisesRegex(BudgetError, "MODEL_REQUEST_UNCONFIRMED"):
+                with bind(audit.flow(), batch), self.assertRaisesRegex(DispatchError, "MODEL_REQUEST_UNCONFIRMED"):
                     with paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
                         self.fail("unverified batch sent")
             with bind(audit.flow(), second), paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
                 pass
         audit.finish("partial")
-        self.assertEqual(len(audit.replay()["budget"]["unknownRequests"]), 1)
+        self.assertEqual(len(audit.replay()["charges"]["unknownRequests"]), 1)
 
     def test_delayed_charge_response_only_retries_status_lookup(self):
         from evidence_harness.core.contracts import HarnessError
@@ -601,7 +552,7 @@ class TaskAuditTests(unittest.TestCase):
             with paid_request("evidence_summary", str(uuid4()), settle_interrupted=True):
                 pass
         audit.finish("partial")
-        self.assertEqual(audit.replay()["budget"]["unknownRequests"], [])
+        self.assertEqual(audit.replay()["charges"]["unknownRequests"], [])
 
     def test_settled_group_refund_without_quote_allows_only_original_account(self):
         from desktop_backend.task_cost import claim_request_retryable, finish_review_refunds
@@ -697,7 +648,7 @@ class TaskAuditTests(unittest.TestCase):
         from document_review.run_local import DispatchGuard
 
         first = TaskAudit(self.path, "first", "candidate")
-        first.start("case", max_points=8, account="a" * 64)
+        first.start("case")
         identity = {"runId": first.run_id, "allowOnline": True}
         marker = self.path.parent / "first.json"
         guard = DispatchGuard(marker, identity, {}, {}, audit=first)

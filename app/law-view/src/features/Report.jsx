@@ -40,11 +40,11 @@ function CandidateLookup({record,document,items,revision,canQuery}){
       .map(row=>({runId:receipt.historyRunId,issueId:issue.issue_id,number:row.case_number}));
   });
   const savedLinks=new Set(items.flatMap(item=>sourceUrls(item.note)));
-  const canLookup=Boolean(canQuery&&candidates.length&&record.maxPoints&&revision);
+  const canLookup=Boolean(canQuery&&candidates.length&&revision);
   if(!canLookup&&!savedLinks.size)return null;
   async function fetchCandidate(candidate){
     setBusy(true);
-    try{setResult(await lookupCase(record.id,revision,document,candidate,record.maxPoints));}
+    try{setResult(await lookupCase(record.id,revision,document,candidate));}
     catch(error){setResult({error:error.message});}
     finally{setBusy(false);}
   }
@@ -52,7 +52,7 @@ function CandidateLookup({record,document,items,revision,canQuery}){
     {Array.from(savedLinks,url=><p key={url}>复核备注中的原文链接 · <LegalSourceLink url={url}/></p>)}
     {canLookup&&<>
       {candidates.map(row=><Button key={row.number} disabled={busy||!!result} onClick={()=>fetchCandidate(row)}>补查裁判全文 · {row.number}</Button>)}
-      <p>仅发送候选案号，按法源查询计费，受案卷积分上限约束。</p>
+      <p>仅发送所选案号查询公开案例。</p>
     </>}
     {busy&&<p>正在查询…</p>}
     {result?.error&&<p role="alert">{result.error}</p>}
@@ -199,7 +199,7 @@ export function ReportPage({embedded=false,onBusyChange,workflow,record:sourceRe
           if(item)onGo(item.id,null,target.check_id);
         }}/>)}
       {currentRows.map(({document,items})=><SaleComparison key={document.id} caseId={record.id} document={document} items={items} receipt={record.harnessReceipts?.[document.id]}/>)}
-      <ReviewFindings findings={findings} title={allowed?'核验发现及处置结果':'风险与待办'} onGo={onGo} onDocument={onDocument}/></div><aside className="stack"><section className="export-conditions panel sticky-gates"><header className="panel-head"><h2>正式导出条件</h2><p>{checks.filter(([,passed])=>passed).length} / {checks.length} 项满足</p></header><div className="pad">{checks.map(([title,passed],index)=><div className={'gate '+(passed?'':'blocked')} key={title}><Icon name={passed?'check':'warning'} className={passed?'ok':'warn'} size={17}/><div><b>{title}</b><small className="muted">{passed?'已满足':gateCounts[index]?`${gateCounts[index]} 项待处理`:'待当前版本有效回执'}</small></div>{!passed&&!checking&&<button className="link" onClick={()=>handleGate(index)}>处理</button>}</div>)}</div></section><section className="panel"><header className="panel-head"><h2>用量与记录</h2></header><div className="pad"><div className="between"><span>案卷索引</span><b>{indexLabel}</b></div><div className="between"><span>实际费用</span><b>{record.demo?'0（演示）':'以云端实际用量为准'}</b></div></div></section></aside></div>
+      <ReviewFindings findings={findings} title={allowed?'核验发现及处置结果':'风险与待办'} onGo={onGo} onDocument={onDocument}/></div><aside className="stack"><section className="export-conditions panel sticky-gates"><header className="panel-head"><h2>正式导出条件</h2><p>{checks.filter(([,passed])=>passed).length} / {checks.length} 项满足</p></header><div className="pad">{checks.map(([title,passed],index)=><div className={'gate '+(passed?'':'blocked')} key={title}><Icon name={passed?'check':'warning'} className={passed?'ok':'warn'} size={17}/><div><b>{title}</b><small className="muted">{passed?'已满足':gateCounts[index]?`${gateCounts[index]} 项待处理`:'待当前版本有效回执'}</small></div>{!passed&&!checking&&<button className="link" onClick={()=>handleGate(index)}>处理</button>}</div>)}</div></section><section className="panel"><header className="panel-head"><h2>核验记录</h2></header><div className="pad"><div className="between"><span>案卷索引</span><b>{indexLabel}</b></div></div></section></aside></div>
       </main>
     </div>;
   return embedded?content:<WorkflowShell {...workflow} busy={busy}>{content}</WorkflowShell>;

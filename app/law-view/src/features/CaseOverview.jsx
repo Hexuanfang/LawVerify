@@ -1,9 +1,7 @@
-import {displayDateTime} from '../lib/date-input.js';
 import { materialProgress, materialStatus } from '../lib/material-scope.js';
 import { taskOverview } from '../lib/audit-tasks.js';
 import { useState } from 'react';
-import { Button, FileBadge, Icon, Modal } from '../components/ui.jsx';
-import { workspace } from '../lib/native.js';
+import { Button, FileBadge, Icon } from '../components/ui.jsx';
 import { BatchIntakeDialog } from './BatchIntake.jsx';
 import { caseDocuments, documentWorkAction, workingDocumentLabel } from '../lib/case-documents.js';
 import { claimDirectory } from '../lib/claim-directory.js';
@@ -12,47 +10,7 @@ import { pendingEditReview } from '../lib/claim-adjustment.js';
 import { pendingSupplementTasks, supplementStates, supplementTaskState } from '../lib/supplement-tasks.js';
 import './review-findings.css';
 
-function CaseBudget({record,revision,busy}) {
-  const [status,setStatus]=useState(null),[saving,setSaving]=useState(false),[error,setError]=useState('');
-  const [limit,setLimit]=useState(''),[reason,setReason]=useState(''),[id,setId]=useState('');
-  const valid=!!status&&/^[0-9]+$/.test(limit)&&Number(limit)>status.maxPoints&&Number(limit)<=2147483648&&reason.trim();
-  async function load(){
-    setSaving(true);setError('');setLimit('');setReason('');
-    try{
-      setStatus(await workspace('getCaseBudget',{caseId:record.id,revision}));
-      setId(crypto.randomUUID());
-    }catch(issue){setError(issue.message);}
-    finally{setSaving(false);}
-  }
-  async function extend(){
-    if(!valid||busy||saving)return;
-    setSaving(true);setError('');
-    try{
-      const current=await workspace('extendCaseBudget',{caseId:record.id,revision,extensionId:id,
-        previousCap:status.maxPoints,newCap:Number(limit),committedPoints:status.committedPoints,reason:reason.trim()});
-      setStatus(current);setLimit('');setReason('');setId(crypto.randomUUID());
-    }catch(issue){setError(issue.message);}
-    finally{setSaving(false);}
-  }
-  return <>
-    <Button className="light" disabled={busy||saving} onClick={load}>案卷积分</Button>
-    {!status&&error&&<span role="alert" className="warn">{error}</span>}
-    {status&&<Modal open title="案卷积分" onClose={()=>{if(!saving)setStatus(null);}}>
-      <div className="body">
-        <p>{record.title}</p>
-        <p>累计上限 {status.maxPoints} 积分 · 已用 {status.committedPoints} · 预留 {status.reservedPoints}</p>
-        {status.extensions.map(row=><p key={row.id}>已追加 {row.newCap-row.previousCap} 积分，累计上限 {row.newCap} · {row.reason} · {displayDateTime(row.timeMs)}</p>)}
-        <label className="field">追加后累计上限<input inputMode="numeric" maxLength={10} value={limit} disabled={saving} onChange={event=>setLimit(event.target.value)}/></label>
-        <label className="field">追加原因<input maxLength={300} value={reason} disabled={saving} onChange={event=>setReason(event.target.value)}/></label>
-        {valid&&<p>本次追加 {Number(limit)-status.maxPoints} 积分。确认后记入审计，核验需另行启动。</p>}
-        {error&&<p role="alert" className="warn">{error}</p>}
-      </div>
-      <footer><Button disabled={saving} onClick={()=>setStatus(null)}>关闭</Button><Button primary disabled={!valid||busy||saving} onClick={extend}>确认追加</Button></footer>
-    </Modal>}
-  </>;
-}
-
-export function CaseOverview({record,native,busy,notice,preparation,run,restoredRun,requestCount=0,preferredDocumentId,onDocument,onMaterials,onReport,onRequests,onImport,onPrepareMaterials,budgetRevision}) {
+export function CaseOverview({record,native,busy,notice,preparation,run,restoredRun,requestCount=0,preferredDocumentId,onDocument,onMaterials,onReport,onRequests,onImport,onPrepareMaterials}) {
   const [intake,setIntake]=useState(false),[message,setMessage]=useState('');
   const rows=caseDocuments(record,native),targets=rows.filter(row=>row.state!=='reference');
   const manual=record.materials.filter(row=>materialStatus(row).tone==='warn').length;
@@ -86,7 +44,6 @@ export function CaseOverview({record,native,busy,notice,preparation,run,restored
       <header className="scene-title">
         <h1>案件工作台</h1>
         <div className="actions">
-          {budgetRevision&&<CaseBudget record={record} revision={budgetRevision} busy={busy}/>}
           {targets.length>0&&<Button className={next?'light':''} primary={!next} icon="book" disabled={busy} onClick={onReport}>查看核验报告</Button>}
           <Button className={rows.length||record.materials.length?'light':''} primary={!rows.length&&!record.materials.length} icon="upload" disabled={busy} onClick={()=>setIntake(true)}>批量入卷</Button>
         </div>

@@ -74,7 +74,7 @@
     "current": "d0b939a16184e77d997e0953dd00528c00a2b1764659cd4e85ed1c31c5fab827"
   },
   "document_review/claim_completion.pyc": {
-    "current": "9b6057254ae7dd94236ba46bd415fb976ad59db5ed85d424554b0046b7de0f64",
+    "current": "fe70703e25b3fb2a4ecfa0b2978f692eafec71c6ac2a31601d8ef089b28ce01b",
     "latest": "71e80a8fbdb2ca849c2d54bbd52593739a9ad41dd8fe0c99244e56ab6e863e12",
     "previous": "aaff8c558b0fbe38b30956996ed9545584c54f3a80b97cbb04b88791f5b15042",
     "prior": "a2f294115021fed445baa2b3c0dc45af520dced53e95fdf56f737a424e4726ab",
@@ -82,7 +82,7 @@
     "release_042": "9b6057254ae7dd94236ba46bd415fb976ad59db5ed85d424554b0046b7de0f64"
   },
   "harness/evidence_harness/legal/legal_references.pyc": {
-    "current": "a505128ce063519b2071fcd923d168cd2a049ac173fc3760b0b7317008ca25c3",
+    "current": "37ba3f34974282d455cef36ef4015daa8bc57f30eef9229f2e29cd75e83b8f40",
     "latest": "01fd1573b9c38e1b0fc229fcb7268c033fed0e18b6565b6fbc1010cd40127b4e",
     "previous": "01fd1573b9c38e1b0fc229fcb7268c033fed0e18b6565b6fbc1010cd40127b4e",
     "prior": "7620b7836a227cb93b36b13f17555c669c2f4ab2502210189554649a4f65a379",
@@ -160,5 +160,61 @@
     "prior": "9e974daeef30423bbf4d9a35c3f06ed9c0417085c6be853c0333679bf62403d4",
     "portable_042": "dd12ff6efe21562233b1337a2660818e5c8b1dd90607dbbad6869019710871b4",
     "release_042": "dd12ff6efe21562233b1337a2660818e5c8b1dd90607dbbad6869019710871b4"
+  },
+  "desktop_backend/review.pyc": {
+    "prior": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "previous": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "latest": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "portable_042": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "release_042": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
+    "current": "4a0bec73728c3f1df281cf6d526bf757251c5e28fc0d81323e0774674f3522b0"
+  },
+  "parsing/adapter/cache.pyc": {
+    "prior": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "previous": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "latest": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "portable_042": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "release_042": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
+    "current": "fbf3fcf898393fe32846651371a8926f376ceb3a422e4d8349b54a240181beea"
+  },
+  "harness/evidence_harness/adapters/http.pyc": {
+    "prior": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "previous": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "latest": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "portable_042": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "release_042": "44b8af8869d1422e1a4962ac8690f38fcd4c1611862ff42e3a0bd633654aebfd",
+    "current": "946fd30140cab932df3b9901b3a661ac3dbdb59c45647690462bf47ac1f03441"
+  },
+  "harness/evidence_harness/legal/legal_mcp.pyc": {
+    "prior": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "previous": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "latest": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "portable_042": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "release_042": "0b56213e26a8bb8e1c7e8870f610e1d153a91d19d441a8cb671e7e36e5ed2e53",
+    "current": "20b531ebc081c5412ccae78e15e70a99e61cb87f18fab7bbe8bb370adeb36f0b"
+  },
+  "harness/evidence_harness/skills/harness-verify-evidence/scripts/batch_evidence.pyc": {
+    "prior": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "previous": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "latest": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "portable_042": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "release_042": "49b3107dd9b7e17ba9edff0751fe0e273ceb8fd6d7c9a18c6bbc473ff7b28749",
+    "current": "7080ff59de35c34db32a108cd591ce5d828fd9a3d3cb9e82b6e89ef0c54e1fd0"
+  },
+  "parsing/adapter/document_ocr.pyc": {
+    "prior": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "previous": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "latest": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "portable_042": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "release_042": "414986ef3dc0d9961c9193829cce005333ace716cc9e9a2ea09a49276ae6787b",
+    "current": "1007d4c84f91b72154806fe1839cf308f396b3135d1e4dbeb76f74e08568ffc1"
+  },
+  "parsing/adapter/glm_ocr.pyc": {
+    "prior": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "previous": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "latest": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "portable_042": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "release_042": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
+    "current": "ad85eb77f558c3f1de11c7951797c8e04c2985451479cb83692ae04a1a673e61"
   }
 }

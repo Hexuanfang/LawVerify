@@ -12,7 +12,7 @@ class ClosureTests(unittest.TestCase):
         rows = [{"check_id": cid, "binding": task["binding"], "fragment_id": task["fragment"],
                  "dispatch_state": "NOT_EXECUTED", "reason": "CLAIM_RESULT_MISSING"} for cid, task in tasks.items()]
         receipt = {"summary": {"complete": False}, "claim_review": {"checks": rows}}
-        rows[1]["alignment"] = {"blocked": "CASE_BUDGET_EXCEEDED"}
+        rows[1]["alignment"] = {"blocked": "CASE_RUN_CLOSED"}
         rows[2]["reason"] = "D5_CHECK_NOT_RELEASED"
         rows[3]["fragment_id"] = "f1"
         rows[5]["binding"] = "old"
@@ -94,13 +94,13 @@ class ClosureTests(unittest.TestCase):
         self.assertTrue(cached["1"]["reused"])
         model.assert_called_once()
 
-    def test_budget_stop_preserves_finished_batch(self):
-        from desktop_backend.task_cost import BudgetError
+    def test_dispatch_stop_preserves_finished_batch(self):
+        from desktop_backend.task_cost import DispatchError
         model = Mock(side_effect=[{"rows": [{"row": i, "candidate": None, "relation": "NONE"} for i in range(10)]},
-                                  BudgetError("CASE_BUDGET_EXCEEDED")])
+                                  DispatchError("CASE_RUN_CLOSED")])
         result = align(self.tasks(), {}, timeout=90, model=model)
         self.assertEqual(model.call_count, 2)
-        self.assertEqual(sum(r.get("blocked") == "CASE_BUDGET_EXCEEDED" for r in result.values()), 25)
+        self.assertEqual(sum(r.get("blocked") == "CASE_RUN_CLOSED" for r in result.values()), 25)
         self.assertEqual(sum(r.get("relation") == "NONE" for r in result.values()), 10)
 
     def test_scope_difference_uses_only_approved_fallback_and_revalidates_both_caches(self):
@@ -141,15 +141,15 @@ class ClosureTests(unittest.TestCase):
         self.assertEqual(model.call_count, 4)
         self.assertTrue(all("SAME" not in call.args[0] for call in model.call_args_list))
 
-    def test_new_mismatch_and_follow_up_share_budget_and_timeout(self):
-        from desktop_backend.task_cost import BudgetError
+    def test_new_mismatch_and_follow_up_share_dispatch_guard_and_timeout(self):
+        from desktop_backend.task_cost import DispatchError
         tasks = self.tasks(1)
         tasks["0"]["fallback"] = {**tasks["0"], "mode": "evidence"}
         model = Mock(side_effect=[{"rows": [{"row": 0, "candidate": None, "relation": "NONE"}]},
-                                  BudgetError("CASE_BUDGET_EXCEEDED")])
+                                  DispatchError("CASE_RUN_CLOSED")])
         result = align(tasks, {}, timeout=90, model=model)
         self.assertEqual([call.args[1]["rows"][0]["mode"] for call in model.call_args_list], ["align", "evidence"])
-        self.assertEqual(result["0"]["blocked"], "CASE_BUDGET_EXCEEDED")
+        self.assertEqual(result["0"]["blocked"], "CASE_RUN_CLOSED")
         self.assertEqual(result["0"]["relation"], "NONE")
         self.assertNotIn("assessment", result["0"])
 

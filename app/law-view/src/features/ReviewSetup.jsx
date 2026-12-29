@@ -178,7 +178,6 @@ function SourcePreference({row,value,materials,materialRows,caseInfo,filings,rec
 
 export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onApplySettings,online,busy,stage=2,onStage,onContinue,onDraftChange,onClaimPage,onClaimEdit,reviewer}){
   const [state,setState]=useState(()=>initialContext(record,document,upstream));
-  const [budget,setBudget]=useState('');
   const baseline=useRef(JSON.stringify(state));
   const draftIdentity=approvalIdentity(record,document,upstream),draftKey=approvalStorageKey(record.id,document.id);
   const pending=document.reviewContext?.claimConfirmationPending===true&&document.reviewContext.sourceKey===upstream.sourceKey;
@@ -186,7 +185,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
   const nativeDraft=nativeAvailable()&&!record.demo;
   const draftRef=useRef(draft),draftWrite=useRef(Promise.resolve());
   const [draftLoading,setDraftLoading]=useState(pending&&nativeDraft),[draftSaving,setDraftSaving]=useState(false);
-  useEffect(()=>{onDraftChange?.(document.id,JSON.stringify(state)!==baseline.current||budget!=='');},[state,budget,document.id,onDraftChange]);
+  useEffect(()=>{onDraftChange?.(document.id,JSON.stringify(state)!==baseline.current);},[state,document.id,onDraftChange]);
   useEffect(()=>()=>onDraftChange?.(document.id,false),[document.id]);
   const [error,setError]=useState(''),[saving,setSaving]=useState(false),[selectedCandidate,setSelectedCandidate]=useState(()=>pending?draft.lastSelected||selectedClaimId:selectedClaimId||null);
   useEffect(()=>{
@@ -332,18 +331,13 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
         throw new Error('请核对材料覆盖起止日期。');
       const prior=document.reviewContext;
       const permissionsCurrent=defaultServicePermissions(prior)===prior;
-      if(!force&&!budget&&confirmed&&permissionsCurrent&&!correctedNumber){onStage(3);return;}
+      if(!force&&confirmed&&permissionsCurrent&&!correctedNumber){onStage(3);return;}
       const configured=defaultServicePermissions(state);
       const selected=referenceOnly?{...configured,checks:Object.fromEntries(Object.entries(state.checks).map(([key,value])=>[key,{...value,approved:false}])),
       specialties:Object.fromEntries(Object.entries(state.specialties).map(([key,value])=>[key,{...value,requested:false,approved:false}]))}:configured;
       const savedState={...selected,legal:{...selected.legal,automaticResearch:researchEnabled?'public-topics-v1':undefined,
         externalCases:setOf(selected.legal.externalCases).filter(number=>!blockedNumbers.has(caseNumber(number)))}};
-      const limit=budget===''?record.maxPoints:Number(budget);
-      if((budget&&!/^[0-9]+$/.test(budget))||limit!==undefined&&(!Number.isInteger(limit)||limit<0||limit>2147483648)){
-        throw new Error('全案积分上限须为 0 至 2147483648 的整数。');
-      }
-      await onApplySettings(document.id,{...savedState,confirmed:true},limit);
-      setBudget('');
+      await onApplySettings(document.id,{...savedState,confirmed:true});
       baseline.current=JSON.stringify(savedState);setState(savedState);onDraftChange?.(document.id,false);}
     catch(issue){setError(issue.message||String(issue));}
     finally{setSaving(false);}
@@ -405,7 +399,7 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
           {!state.checkCategories.length&&<small role="status" className="warn">请至少选择一项检查内容。</small>}
         </section></div>
       </section>
-    </div>{online&&<aside className="settings-aside stack"><section className="panel"><header className="panel-head between"><h3>在线核验设置</h3><small>按实际用量计费</small></header><div className="pad">
+    </div>{online&&<aside className="settings-aside stack"><section className="panel"><header className="panel-head between"><h3>在线核验设置</h3></header><div className="pad">
         <div className="plan-permissions">
         <label className="checkline"><input type="checkbox" checked={state.modelTransfer===true}
           onChange={event=>patch({modelTransfer:event.target.checked})} disabled={saving||busy}/>允许模型核验</label>
@@ -425,14 +419,6 @@ export function ReviewSetup({record,document,selectedClaimId,upstream,onSave,onA
             {number}
           </label>)}
         </details>}
-        <div className="case-budget">
-          <label htmlFor="case-max-points">{record.maxPoints===undefined?'全案积分上限':'初始积分上限'}</label>
-          {record.maxPoints===undefined?
-            <input id="case-max-points" type="text" inputMode="numeric" pattern="[0-9]+" maxLength={10} value={budget}
-              onChange={event=>setBudget(event.target.value)} placeholder="留空不限额" disabled={saving||busy}/>:
-            <output id="case-max-points">{record.maxPoints} 积分</output>}
-          <small>{record.maxPoints===undefined?'上限涵盖准备、核验和重核，首次设定后固定。有未核价请求时暂不可设。':'在案件工作台的「案卷积分」中查看累计上限和追加记录。'}</small>
-        </div>
     </div></section></aside>}</div>
   </aside>:null;
   return <form className="claim-preparation-form" onSubmit={stage===2?save:event=>event.preventDefault()}><ClaimPreparation online={online} settings={settings} legal={legal} arbitration={arbitration} appeal={appeal} sale={sale} record={record} document={document} upstream={upstream} checks={referenceOnly?[]:visibleChecks} selected={selectedCandidate} setSelected={remember} checkValue={checkValue} draft={draft} pending={pending} referenceOnly={referenceOnly} onDecide={decide} onSourceChange={changeSource} onApproveBatch={approveBatch} onApproveAll={approveAll} onFinalize={finalize} onReopen={()=>save(null,true)} choiceIssue={choiceIssue} renderChoiceEditor={(row,value,onChange,onSource,readOnly=false,legalOptions)=>

@@ -1,4 +1,4 @@
-"""案卷预算按网关请求预留，跨作业和子进程使用同一 SQLite 写事务。"""
+"""登记网关请求和云端回执状态，供断点恢复和重复请求检查使用。"""
 from contextlib import closing, contextmanager
 import json
 import sqlite3
@@ -18,7 +18,7 @@ KINDS = {"evidence_summary", "document_parse", "case_reference"}
 UNCONFIRMED = "MODEL_REQUEST_UNCONFIRMED"
 
 
-class BudgetError(ValueError):
+class DispatchError(ValueError):
     before_send = True
 
     def __init__(self, code):
@@ -28,26 +28,6 @@ class BudgetError(ValueError):
 
 def account_identity():
     return digest([gateway_origin(), authorization_identity(gateway_token())])
-
-
-def quote(kind):
-    request = Request(gateway_origin() + "/api/account/points/quote",
-                      json.dumps({"actionType": kind}).encode(),
-                      {"Authorization": "Bearer " + gateway_token(), "Content-Type": "application/json"})
-    try:
-        with build_opener(NoRedirect()).open(request, timeout=10) as response:
-            reply = json.loads(response.read(65537))
-        data = reply["data"]
-        price = data["requiredPoints"]
-        balance = data["pointsBalance"]
-        if (reply["success"] is not True or data["policy"]["actionType"] != kind or data["units"] != 1
-                or type(price) is not int or not 0 <= price <= 2**31 or type(balance) is not int):
-            raise ValueError
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        raise BudgetError("CASE_QUOTE_UNAVAILABLE") from error
-    if balance < price:
-        raise BudgetError("CASE_BALANCE_INSUFFICIENT")
-    return price
 
 
 def _legacy_refund(origin, headers, request_id, kind):
@@ -112,8 +92,8 @@ def _charge(request_id, kind, *, timeout=10, allow_legacy=True, review_id=None):
     except RequestError:
         raise
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
-        raise RequestError("账务回执未通过校验，保留预留积分并暂停新请求。") from error
-    return ("completed" if data["status"] == "succeeded" else "refunded"), points
+        raise RequestError("账务回执未通过校验，暂时无法确认该请求的状态。") from error
+    return ("completed" if data["status"] == "succeeded" else data["status"]), points
 
 
 def reconcile(audit, request_id):
@@ -327,13 +307,13 @@ def ocr_charges(path):
             JOIN events e ON e.sequence=a.end_event AND e.run_id=a.run_id AND e.task_id=a.task_id
             WHERE a.account_sha256=? AND a.charge_kind='document_parse' AND a.request_id IS NOT NULL
               AND r.state<>'running' AND r.end_ns IS NOT NULL
-              AND e.action='gateway.document_parse' AND e.state IN ('unknown','completed','refunded')""",
+              AND e.action='gateway.document_parse' AND e.state IN ('unknown','completed','refunded','refund_pending')""",
                           (account_identity(),))
         return dict(rows)
 
 
 def refunded_ocr_requests(path):
-    return {request_id for request_id, state in ocr_charges(path).items() if state == "refunded"}
+    return {request_id for request_id, state in ocr_charges(path).items() if state in {"refunded", "refund_pending"}}
 
 
 def claim_request_retryable(audit, request_id):
@@ -353,7 +333,7 @@ def claim_request_retryable(audit, request_id):
             LEFT JOIN events e ON e.sequence=a.end_event AND e.run_id=a.run_id AND e.task_id=a.task_id
                 AND e.action='gateway.evidence_summary' AND r.state<>'running' AND r.end_ns IS NOT NULL
             WHERE a.request_id=?""", (request_id,)).fetchall()
-    # 未设预算时没有预留单价。仅同账号的统一结算和该请求的退款终态同时成立才可重试。
+    # 单笔回执须通过金额校验，统一结算回执须匹配账号及原请求。
     return bool(rows) and all(
         owner == account and kind == "evidence_summary" and
         (state == "not_sent" or (state == "refund_pending" and settled == 0 and type(points) is int and points > 0)
@@ -363,7 +343,7 @@ def claim_request_retryable(audit, request_id):
 
 
 def batch_refunded(audit, run_id, batch_id):
-    """仅放行本账号已结束批次的全部退款。没有付款记录或存在成功、未知请求时继续阻断。"""
+    """仅放行本账号已结束批次中已退或已登记待退的失败请求。没有付款记录或存在成功、未知请求时继续阻断。"""
     if not is_id(run_id) or not is_digest(batch_id):
         return False
     account = account_identity()
@@ -382,18 +362,10 @@ def batch_refunded(audit, run_id, batch_id):
             and all(owner == account and state in {"refunded", "refund_pending", "not_sent"} for owner, state in rows))
 
 
-def effective_budget(db):
-    # 案卷首次授权仍用于作业身份校验。追加授权与原预算在同一账本中读取。
-    return db.execute("""SELECT COALESCE((SELECT MAX(new_cap) FROM budget_extensions
-                           WHERE account_sha256=budget.account_sha256),cap),account_sha256
-                           FROM budget WHERE singleton=1""").fetchone()
-
-
 def totals(db):
-    cap = effective_budget(db)
-    result = {"maxPoints": cap[0] if cap else None, "committedPoints": 0, "reservedPoints": 0,
-              "unknownRequests": [], "unknownAttempts": [], "unpricedRequests": 0, "pendingRefunds": 0}
-    for request, points, state, run_id in db.execute("""SELECT a.request_id,a.points,e.state,a.run_id FROM attempts a
+    """只统计需要恢复的请求。计费和退款金额由云端账本管理。"""
+    result = {"unknownRequests": [], "unknownAttempts": [], "pendingRefunds": 0}
+    for request, state, run_id in db.execute("""SELECT a.request_id,e.state,a.run_id FROM attempts a
             LEFT JOIN events e ON e.sequence=a.end_event WHERE a.request_id IS NOT NULL ORDER BY a.start_event"""):
         if state in ("not_sent", "refunded"):
             continue
@@ -402,65 +374,7 @@ def totals(db):
         if state in ("unknown", None):
             result["unknownRequests"].append(request)
             result["unknownAttempts"].append({"requestId": request, "runId": run_id})
-        if points is None:
-            result["unpricedRequests"] += 1
-        else:
-            result["committedPoints" if state == "completed" else "reservedPoints"] += points
-    result["extensions"] = [
-        {"id": key, "revision": revision, "previousCap": before, "newCap": after,
-         "committedPoints": used, "reason": reason, "timeMs": at // 1_000_000}
-        for key, revision, before, after, used, reason, at in db.execute(
-            """SELECT extension_id,revision,previous_cap,new_cap,committed,reason,at_ns
-               FROM budget_extensions ORDER BY new_cap""")]
     return result
-
-
-def case_budget(db, original_cap, revision, request):
-    """调用方持有案卷作业锁、工作区锁及 SQLite 写事务。"""
-    account = account_identity()
-    initial = db.execute("SELECT cap,account_sha256 FROM budget WHERE singleton=1").fetchone()
-    if initial is None or initial != (original_cap, account):
-        raise RequestError("当前账号或案卷初始预算与审计记录不一致。")
-    status = totals(db)
-    if request["op"] == "getCaseBudget":
-        return status
-    key, before, after = request.get("extensionId"), request.get("previousCap"), request.get("newCap")
-    used, reason = request.get("committedPoints"), request.get("reason")
-    if (not is_id(key) or any(type(value) is not int for value in (before, after, used))
-            or not 0 <= before < after <= 2**31 or not isinstance(reason, str) or not 0 < len(reason.strip()) <= 300):
-        raise RequestError("请核对追加后的累计积分上限和原因。")
-    change = (revision, account, before, after, used, reason.strip())
-    previous = db.execute("""SELECT revision,account_sha256,previous_cap,new_cap,committed,reason
-                             FROM budget_extensions WHERE extension_id=?""", (key,)).fetchone()
-    if previous:
-        if previous != change:
-            raise RequestError("本次追加编号已用于其他授权。")
-        return status
-    if (status["reservedPoints"] or status["unknownRequests"] or status["unpricedRequests"]
-            or db.execute("SELECT 1 FROM runs WHERE state='running' LIMIT 1").fetchone()):
-        raise RequestError("请先完成当前任务和账务核对。")
-    if before != status["maxPoints"] or used != status["committedPoints"]:
-        raise RequestError("案卷积分记录已变化，请重新核对。")
-    db.execute("INSERT INTO budget_extensions VALUES(?,?,?,?,?,?,?,?)", (key, *change, time_ns()))
-    return totals(db)
-
-
-def validate_budget(db, cap, account):
-    if type(cap) is not int or not 0 <= cap <= 2**31 or not is_digest(account):
-        raise RequestError("案卷积分上限无效。")
-    prior = db.execute("SELECT cap,account_sha256 FROM budget WHERE singleton=1").fetchone()
-    if prior:
-        if prior != (cap, account):
-            raise RequestError("案卷已有积分预算，不能在启动作业时更改。")
-        return False
-    if totals(db)["unpricedRequests"]:
-        raise RequestError("案卷存在未核价的历史请求，请先核对账务。")
-    return True
-
-
-def configure(db, cap, account):
-    if validate_budget(db, cap, account):
-        db.execute("INSERT INTO budget VALUES(1,?,?)", (cap, account))
 
 
 def _wait_for_settlement(audit, account):
@@ -479,33 +393,21 @@ def _wait_for_settlement(audit, account):
 
 def reserve(audit, kind, request_id, parent, *, grouped=False):
     if kind not in KINDS or str(UUID(request_id)) != request_id:
-        raise BudgetError("INVALID_GATEWAY_ATTEMPT")
+        raise DispatchError("INVALID_GATEWAY_ATTEMPT")
     account = account_identity()
-    with audit.connect() as db:
-        cap = effective_budget(db)
-    if cap and cap[1] != account:
-        raise BudgetError("CASE_BUDGET_ACCOUNT_MISMATCH")
-    if cap and not cap[0]:
-        raise BudgetError("CASE_BUDGET_EXCEEDED")
     if grouped:
         _wait_for_settlement(audit, account)
-    if cap:
-        # 中途撤权后，后续批次连询价也应停止。
-        audit.check_dispatch()
-    price = quote(kind) if cap else None
     with audit.connect() as db, db:
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM runs WHERE run_id=? AND state='running'", (audit.run_id,)).fetchone():
-            raise BudgetError("CASE_RUN_CLOSED")
-        if cap != effective_budget(db):
-            raise BudgetError("CASE_BUDGET_CHANGED")
+            raise DispatchError("CASE_RUN_CLOSED")
         if db.execute("""SELECT 1 FROM attempts a LEFT JOIN events e ON e.sequence=a.end_event
                 WHERE a.request_id IS NOT NULL AND ((a.end_event IS NULL AND a.run_id<>?)
                 OR (a.request_id=? AND COALESCE(e.state,'started')<>'not_sent'))""",
                       (audit.run_id, request_id)).fetchone():
-            raise BudgetError(UNCONFIRMED)
+            raise DispatchError(UNCONFIRMED)
         # 断连只隔离所属批次。仅同账号、同轮、两个不同且有审计依据的正文批次可独立推进。
-        # 原请求号、同一批次、跨轮及无法确定归属的请求仍受保护，未知扣费继续计入预算。
+        # 原请求号、同一批次、跨轮及无法确定归属的请求仍受保护。
         uncertain = db.execute("""SELECT a.run_id,a.account_sha256,e.dependencies FROM attempts a
             JOIN events e ON e.sequence=a.end_event WHERE a.request_id IS NOT NULL AND e.state='unknown'""")
         for run_id, owner, dependencies in uncertain:
@@ -515,21 +417,17 @@ def reserve(audit, kind, request_id, parent, *, grouped=False):
                     and db.execute("""SELECT COUNT(DISTINCT task_id) FROM events
                         WHERE run_id=? AND action='D7' AND state='started' AND task_id IN (?,?)""",
                                    (run_id, parent, parents[0])).fetchone()[0] == 2):
-                raise BudgetError(UNCONFIRMED)
-        if cap:
-            status = totals(db)
-            if status["committedPoints"] + status["reservedPoints"] + price > cap[0]:
-                raise BudgetError("CASE_BUDGET_EXCEEDED")
+                raise DispatchError(UNCONFIRMED)
         parents = (parent,) if parent else ()
         task = digest([audit.run_id, kind, request_id, parents])
         audit._append(db, audit.run_id, task, "gateway." + kind, "started", parents,
-                      payment=(request_id, kind, price, account))
+                      payment=(request_id, kind, None, account))
         if grouped:
             db.execute("INSERT OR IGNORE INTO review_refunds(run_id,account_sha256) VALUES(?,?)",
                        (audit.run_id, account))
             if not db.execute("SELECT 1 FROM review_refunds WHERE run_id=? AND account_sha256=? AND settled=0",
                               (audit.run_id, account)).fetchone():
-                raise BudgetError("CASE_BUDGET_ACCOUNT_MISMATCH")
+                raise DispatchError("CASE_ACCOUNT_MISMATCH")
     return task, parents
 
 
@@ -556,7 +454,7 @@ def paid_request(kind, request_id, *, before_send=None, settle_interrupted=False
     interrupted = None
     try:
         audit.check_dispatch()
-        # 预留成功后才允许落盘发送标记。标记写入失败时尚未进入传输层。
+        # 登记成功后才允许落盘发送标记。标记写入失败时尚未进入传输层。
         if before_send is not None:
             before_send()
         state = "unknown"
@@ -580,7 +478,7 @@ def paid_request(kind, request_id, *, before_send=None, settle_interrupted=False
             if db.execute("SELECT 1 FROM attempts WHERE task_id=? AND end_event IS NULL", (task,)).fetchone():
                 audit._append(db, audit.run_id, task, "gateway." + kind, state, parents)
         if interrupted is not None:
-            # 先持久化未知状态，查询失败或未结算时保留原预留和阻断条件。
+            # 先持久化未知状态，查询失败或未结算时保留防重检查。
             for delay in ((0, 0.4, 1.2) if review_id else (0,)):
                 try:
                     if delay:
@@ -596,6 +494,6 @@ def paid_request(kind, request_id, *, before_send=None, settle_interrupted=False
                 except (OSError, ValueError, sqlite3.Error):
                     break
                 interrupted.charge_state = settlement["state"]
-                interrupted.retryable = (interrupted.charge_state == "refunded" and kind == "evidence_summary"
+                interrupted.retryable = (interrupted.charge_state in {"refunded", "refund_pending"} and kind == "evidence_summary"
                                          and code in {"NETWORK_ERROR", "TIMEOUT", "MODEL_OUTPUT_INCOMPLETE"})
                 break

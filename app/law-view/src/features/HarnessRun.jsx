@@ -65,7 +65,7 @@ export function SavedVerificationPage({record,row,onContinue,onGo,onDocument,act
         <ReviewFindings findings={findings} limit={3} title="当前有效回执中的风险" description="只显示当前工作稿已保存且可复核的结果。" onGo={onGo} onDocument={onDocument}/>
       </div>
       <aside className="stack"><section className="panel"><header className="panel-head"><h2>执行记录</h2></header><div className="pad"><div className="event-log">{saved?<><div><Icon name="clock" size={14}/> 当前工作稿的有效核验回执已保存</div>{legalPending&&<div><Icon name="clock" size={14}/> 法源查询仍有待核范围</div>}{row?.partial&&<div><Icon name="clock" size={14}/> 部分事项尚未执行或返回</div>}</>:<p>当前任务未启动。</p>}</div></div></section>
-        <section className="panel"><header className="panel-head"><h2>结果与用量</h2></header><div className="pad"><div className="service-row"><span>本地检索资源</span><span className="status green">{record.demo?'示例可用':'可用'}</span></div>{legalPending&&<div className="service-row"><span>法源查询结果</span><span className="status amber">部分待核</span></div>}<div className="service-row"><span>实际扣费</span><b>{record.demo?'0（演示）':'以账户积分记录为准'}</b></div></div></section></aside>
+        <section className="panel"><header className="panel-head"><h2>核验概况</h2></header><div className="pad"><div className="service-row"><span>本地检索资源</span><span className="status green">{record.demo?'示例可用':'可用'}</span></div>{legalPending&&<div className="service-row"><span>法源查询结果</span><span className="status amber">部分待核</span></div>}</div></section></aside>
     </div>
   </div>;
 }
@@ -126,7 +126,7 @@ export function HarnessRunContent({record,task,onCancel,onResume,onContinue,onGo
         {findings.length>0&&<ReviewFindings title="当前有效回执中的风险" description="只显示当前工作稿已保存且可复核的结果。" findings={findings} limit={3} onGo={onGo} onDocument={onDocument}/>}
       </div>
       <aside className="stack">
-        <section className="panel"><header className="panel-head"><h2>结果与用量</h2></header><div className="pad"><div className="list-row"><span>核验结果</span><b>{completed} / {total||'—'} 段</b></div><div className="list-row"><span>法源待核</span><b>{findings.filter(row=>row.category==='legal').length} 项</b></div><div className="list-row"><span>实际扣费</span><b>以账户积分记录为准</b></div></div></section>
+        <section className="panel"><header className="panel-head"><h2>核验概况</h2></header><div className="pad"><div className="list-row"><span>核验结果</span><b>{completed} / {total||'—'} 段</b></div><div className="list-row"><span>法源待核</span><b>{findings.filter(row=>row.category==='legal').length} 项</b></div></div></section>
         {events.length>0&&<section className="panel">
           <header className="panel-head"><h2>执行记录</h2></header>
           <div className="event-log">{events.slice().reverse().map((event,index)=><div key={event.seq??index}>

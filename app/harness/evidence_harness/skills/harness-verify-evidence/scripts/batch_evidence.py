@@ -265,9 +265,9 @@ def model_group(coordinator, items, stage, *, initial):
         try:
             result = coordinator.model_call(stage, payload, retry=len(items) == 1)
         except HarnessError as error:
-            # 多段批次的断连只在网关确认整笔退款后补发一次。单段沿用已有重试预算。
+            # 多段批次的断连只在网关确认已退款或登记待退后补发一次。单段沿用已有重试预算。
             if (len(items) == 1 or error.code != "NETWORK_ERROR" or
-                    getattr(error, "charge_state", None) != "refunded" or not coordinator.retry_model):
+                    getattr(error, "charge_state", None) not in {"refunded", "refund_pending"} or not coordinator.retry_model):
                 raise
             coordinator.retry_model = False
             result = coordinator.model_call(stage, payload, retry=False)

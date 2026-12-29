@@ -392,6 +392,12 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
     if not flow.prepared:
         flow.restored("D6", [connections, profile, asdict(authority.snapshot)])
     retry = get_json(work.parent / "retry-incomplete.json") if (work.parent / "retry-incomplete.json").is_file() else None
+    case_number = None
+    if bind_desktop_policy:
+        case_number_path = work.parent / "current-case-number.json"
+        number = get_json(case_number_path) if case_number_path.is_file() else (retry or {}).get("caseNumber")
+        if isinstance(number, str) and number.strip():
+            case_number = number.strip()
     payment_proofs = {}
     # 普通付款在全量与定向核验中都按本轮索引重新证明。已批准的专项检查
     # 在强制全量时仍须独立评估各项要求，不能由普通交易证明替代。
@@ -434,7 +440,8 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
                     raise RetryValidationError("RETRY_RUNTIME_CHANGED", "当前版本与原核验运行环境不匹配。")
                 compatible = {**compatible, "runtime_sha256": runtime}
             reused, reuse_report = plan_resume(work, authority, settings, compatible, connections, previous,
-                                               incomplete_only=True, profile=profile, anchors=anchors)
+                                               incomplete_only=True, profile=profile, anchors=anchors,
+                                               current_case_number=case_number)
             targets = [row["fragment_id"] for row in previous["receipt"]["items"]
                        if row["result"]["conclusion"]["status"] in {"INCOMPLETE", "INVALID_INPUT"}]
             if audit_only:
@@ -506,11 +513,8 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
         return all(closed_result(value, entries[key]["check_ids"]) for key, value in results.items())
 
     # 在依赖核对之后注入本机案号，兼容旧回执的准备配置摘要。
-    case_number_path = work.parent / "current-case-number.json"
-    if bind_desktop_policy and not (retry and retry.get("auditOnly")):
-        number = get_json(case_number_path) if case_number_path.is_file() else (retry or {}).get("caseNumber")
-        if isinstance(number, str) and number.strip():
-            profile = {**(profile or {}), "current_case_number": number.strip()}
+    if case_number and not (retry and retry.get("auditOnly")):
+        profile = {**(profile or {}), "current_case_number": case_number}
     guard = None
     if checkpoint_path is not None and settings.allow_model_transfer and checkpoint_identity.get("allowOnline"):
         # 仅桌面网关的闭合付款批次可延后标记，模型与法源发送均经过计费入口。
@@ -588,16 +592,19 @@ def verify(work, config, timeout, output, *, bind_desktop_policy=False, progress
             prior_receipt = None
 
         def complete_claims(tasks):
-            from .claim_completion import run_alignment
+            from .claim_completion import pending_on_resume, run_alignment
             if progress:
                 progress({"kind": "phase", "stage": "claim_completion", "done": 0, "total": len(tasks)})
             budget = document_timeout - (monotonic() - started) if document_timeout is not None else 90
             allowed = None
+            pending = set()
             if claim_selection is not None:
                 allowed = set(claim_selection["required_fragment_ids"])
             elif retry:
                 allowed = set(reuse_report["rerun_fragment_ids"])
-            aligned = run_alignment(tasks, previous=prior_receipt, timeout=budget, flow=flow, allowed_fragments=allowed)
+                pending = pending_on_resume(tasks, prior_receipt, reused)
+            aligned = run_alignment(tasks, previous=prior_receipt, timeout=budget, flow=flow,
+                                    allowed_fragments=allowed, allowed_checks=pending)
             if progress:
                 progress({"kind": "phase", "stage": "claim_completion",
                           "done": sum(not r.get("blocked") for r in aligned.values()), "total": len(tasks)})

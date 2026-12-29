@@ -15,6 +15,27 @@ from desktop_backend.workspace import Workspace
 
 
 class RecipeLocationTests(unittest.TestCase):
+    def test_retry_restores_discoveries_only_from_matching_association(self):
+        from types import SimpleNamespace
+        with TemporaryDirectory() as temp:
+            workspace = SimpleNamespace(root=Path(temp))
+            folder = workspace.root / "cases" / "case" / "prepared" / "documents" / ("a" * 64)
+            (folder / "associated").mkdir(parents=True)
+            discoveries = [{"block_id": "b31"}]
+            identity = {"document_id": "doc", "document_version": "v", "harness_discoveries": discoveries}
+            plan = {"input_identity": identity, "snapshot": {}, "association": {"run_key": "b" * 64}}
+            review = {"documentId": "doc", "hash": "v", "retryIncomplete": "run"}
+            binding = {"association_run_key": "b" * 64, "document_version": "v", "index_generation": "generation"}
+            receipt = {"historyRunId": "run", "claimReview": {"binding": binding}, "snapshot": {}, "scope": {}}
+            with patch.object(preparation, "cached", return_value=(folder, {"generation": "generation"})), \
+                    patch.object(preparation, "read_json", return_value=plan), \
+                    patch("document_review.decomposition.rebind_decomposition", return_value=plan):
+                self.assertEqual(preparation.retry_discoveries(workspace, "case", review, receipt), discoveries)
+                self.assertIsNone(preparation.retry_discoveries(workspace, "case", {**review, "retryIncomplete": "other"}, receipt))
+                self.assertIsNone(preparation.retry_discoveries(workspace, "case", {**review, "documentId": "other"}, receipt))
+                binding["association_run_key"] = "c" * 64
+                self.assertIsNone(preparation.retry_discoveries(workspace, "case", review, receipt))
+
     def test_execution_mode_is_bound_for_the_lifetime_of_the_desktop_session(self):
         with patch.dict(os.environ, {"LAWVERIFY_REVIEW_EXECUTION": "compatibility"}):
             compatibility = Reviews(None)

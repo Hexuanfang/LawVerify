@@ -8,7 +8,8 @@ import sqlite3
 from document_review.claim_handoff import claim_binding
 from document_review.decomposition import utf16_size
 from document_review.decomposition_queries import compact
-from document_review.decomposition_normalization import date_value
+from document_review.decomposition_normalization import date_value, stable_id
+from document_review.decomposition_review_rules import check_signature
 
 
 _PAYMENT_DATE = r"(\d{4}年\d{1,2}月\d{1,2}日)"
@@ -119,6 +120,23 @@ def same_party_declaration(check, quote, statement):
         return False
     roles = {label["role"], label["extra"] or label["ascii_extra"]}
     return roles == {declaration["role"], declaration["extra"]}
+
+
+def partial_party_declaration(check, quote, statement):
+    """同名且角色只有部分重合时，关联证据供核对，不签发完整身份结论。"""
+    if (check["element_type"] != "E-SUBJ" or check.get("polarity") != "AFFIRM"
+            or check.get("modality") != "ASSERTED" or not isinstance(statement, str)
+            or check["statement"].strip() != quote.strip()):
+        return False
+    label = _PARTY_LABEL.fullmatch(quote.replace("\u200b", "").strip())
+    text = statement.strip().removesuffix("。")
+    declaration = _PARTY_PREDICATE.fullmatch(text) or re.fullmatch(
+        rf"本案(?P<role>{_PARTY_ROLE})(?:是|为|系)(?P<name>{_PARTY_NAME})", text)
+    if not label or not declaration or label["name"] != declaration["name"]:
+        return False
+    expected = {label["role"], label["extra"] or label["ascii_extra"]} - {None}
+    actual = {declaration["role"], declaration.groupdict().get("extra")} - {None}
+    return expected < actual or actual < expected
 
 
 def ordinary_matches(check, mapping, fragment, item):
@@ -295,6 +313,25 @@ def link_loan_request(rows, case, matched, actual, materials, blocked):
         row.update(status="SUPPORTED", reason=None)
 
 
+def release_gaps(plan):
+    """按原文锚点与类型定位最后一次拆解复核意见，仅用于解释，不能据此放行。"""
+    reviews = {entry["target_id"]: entry for attempt in plan.get("review", {}).get("repair_history", [])
+               for call in attempt.get("calls", []) for entry in call.get("target_reviews", [])}
+    if not reviews:
+        return {}
+    gaps = {}
+    for check in plan["checks"]:
+        if check["state"] == "VERIFIED":
+            continue
+        review = reviews.get(stable_id("repair-target", check_signature(check)))
+        if review and review.get("reason"):
+            reason = review["reason"]
+            if reason == "COMPLETE_ASSERTION":
+                reason = "UNRESOLVED_ATTRIBUTES_OR_DEPENDENCY" if review.get("exact_confirmation") else "ANCHOR_NOT_CONFIRMED"
+            gaps[check["check_id"]] = reason
+    return gaps
+
+
 def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sources=None, completion=None):
     from .case_sources import current_sources, receipt_references
 
@@ -321,7 +358,7 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                        and scoped_materials[record["evidence"]["document_id"]].get("kind") not in {None,"未分类"}
                        and scoped_materials[record["evidence"]["document_id"]]["document_version"] == record["evidence"]["document_version"]}
     extra = {}
-    if completion and association and authority:
+    if completion and completion[1] and association and authority:
         # 只有本轮已分配给获批主张且已交给该段的普通证据可进入补核，专项与仅供参考材料不进入。
         allocated = {eid for cid, mapping in mappings.items() if cid in completion[0] and cid not in direct_approvals
                      for eid in mapping.get("initial_evidence_ids", [])}
@@ -359,7 +396,7 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
     connections_path = index.parent / "associated" / "connections.json"
     initial_by_fragment = {block["id"]: block["initial_evidence_ids"] for block in get_json(connections_path)["blocks"]} if connections_path.is_file() else {}
     matched, hits = {}, defaultdict(list)
-    nested, alignments, pending = set(), {}, []
+    nested, partial_parties, alignments, pending = set(), set(), {}, []
     for check in plan["checks"]:
         mapping = mappings.get(check["check_id"], {})
         fragment_id = mapping.get("fragment_id")
@@ -390,30 +427,45 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                 or item["result"].get("evidence", {}).get("run_status") != "COMPLETE"):
             continue
         options = alignment_options(check, mapping, fragments.get(fid), item, actual, hits)
-        if len(options) > 8:
+        if len(options) == 1 and check["element_type"] == "E-SUBJ":
+            value = options[0][0]
+            expected = content_anchor(expected_anchors(mapping)[0])
+            if (content_anchor(fragment_anchor(value, fragments[fid], item["text"])) == expected
+                    and partial_party_declaration(check, expected[2], value.get("statement"))):
+                key = ("EVIDENCE_CLAIM", fid, value["claim_id"])
+                matched[cid] = (key, value)
+                hits[key].append(cid)
+                partial_parties.add(cid)
+                continue
+        if not completion[1] or len(options) > 8:
             continue
+        ids = mapping.get("initial_evidence_ids", [])
+        invalid_refs = any(valid_refs(r.get("references", []), actual, {}) is None
+                           for r in item["result"].get("evidence", {}).get("claims", []))
+        evidence_task = None
+        if (not invalid_refs and 0 < len(ids) <= 8 and all(
+                eid in extra and eid in initial_by_fragment.get(fid, []) and 0 < len(extra[eid]["text"]) <= 1200
+                for eid in ids)):
+            assessments[cid] = [extra[eid] for eid in ids]
+            evidence_task = {"binding": completion[0][cid], "fragment": fid, "statement": check["statement"],
+                             "quote": expected_anchors(mapping)[0][2], "mode": "evidence", "ids": ids,
+                             "candidates": [{"quote": r["text"]} for r in assessments[cid]]}
         if not options:
             # 既有引用损坏时不能用重新推断的结论掩盖原错误。
-            if any(valid_refs(r.get("references", []), actual, {}) is None
-                   for r in item["result"].get("evidence", {}).get("claims", [])):
+            if invalid_refs:
                 unavailable[cid] = "REFERENCE_REVALIDATION_FAILED"
                 continue
-            ids = mapping.get("initial_evidence_ids", [])
             required = [candidates.get(s["requirement_id"], {}) for s in requirements[cid]
                         if s["source_kind"] == "CASE_EVIDENCE" and s["required"]]
             if not ids and required:
                 unavailable[cid] = ("CLAIM_NO_CANDIDATE" if all(s.get("state") == "NO_RESULTS" for s in required)
                                     else "CLAIM_CANDIDATE_PENDING")
                 continue
-            if (not ids or len(ids) > 8 or any(eid not in extra or eid not in initial_by_fragment.get(fid, [])
-                    or not 0 < len(extra[eid]["text"]) <= 1200 for eid in ids)):
+            if not evidence_task:
                 if ids:
                     unavailable[cid] = "CLAIM_CANDIDATE_PENDING"
                 continue
-            assessments[cid] = [extra[eid] for eid in ids]
-            tasks[cid] = {"binding": completion[0][cid], "fragment": fid, "statement": check["statement"],
-                          "quote": expected_anchors(mapping)[0][2], "mode": "evidence", "ids": ids,
-                          "candidates": [{"quote": r["text"]} for r in assessments[cid]]}
+            tasks[cid] = evidence_task
             continue
         comparisons[cid] = options
         tasks[cid] = {"binding": completion[0][cid], "fragment": fid, "statement": check["statement"],
@@ -421,20 +473,24 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
                       "quote": expected_anchors(mapping)[0][2],
                       "candidates": [{"statement": r.get("statement", r["quote"]), "quote": r["quote"],
                                       "references": [ref["quote"] for ref in r["references"]]} for r, _ in options]}
+        if evidence_task:
+            tasks[cid]["fallback"] = evidence_task
     if tasks:
         alignments = completion[1](tasks)
         for cid, decision in alignments.items():
             if decision.get("blocked"):
                 unavailable[cid] = decision["blocked"]
                 continue
-            if cid in assessments:
+            if cid not in comparisons or decision.get("assessment"):
+                evidence_task = tasks[cid].get("fallback", tasks[cid])
+                decision = decision.get("assessment", decision)
                 refs = []
                 if decision["relation"] != "NONE":
                     src = assessments[cid][decision["candidate"]]
                     refs.append({**{k: src[k] for k in ("evidence_id", "document_id", "document_version", "locator")},
                                  "start": 0, "end": len(src["text"]), "quote": src["text"], "relation": decision["relation"]})
                 key = ("SUPPLEMENT", tasks[cid]["fragment"], cid)
-                supplements[cid] = {"references": refs, "reviewed_evidence_ids": tasks[cid]["ids"],
+                supplements[cid] = {"references": refs, "reviewed_evidence_ids": evidence_task["ids"],
                                     "assessment_complete": True, "verdict": "CONFLICT" if decision["relation"] == "OPPOSE" else "NEEDS_REVIEW"}
                 matched[cid] = (key, supplements[cid])
                 hits[key].append(cid)
@@ -456,6 +512,7 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
     invalid_checks = {entry.get("check_id") for entry in case.get("limitations", [])
                       if entry.get("reason") in {"CHECK_REVALIDATION_FAILED", "SOURCE_REVALIDATION_FAILED"}}
     rows, diagnostics = [], []
+    gaps = release_gaps(plan)
     for check in plan["checks"]:
         cid = check["check_id"]
         mapping = mappings.get(cid, {})
@@ -481,6 +538,8 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
             match = None
         if check["state"] != "VERIFIED":
             row["reason"] = "D5_CHECK_NOT_RELEASED"
+            if cid in gaps:
+                row["release_gap"] = gaps[cid]
         elif not fid:
             row["reason"] = mapping.get("reason") or association.get("reason", "CLAIM_NOT_MAPPED")
         elif len(expected_anchors(mapping)) > 20 or len(check["statement"]) > 4000:
@@ -592,14 +651,14 @@ def build_claim_review(plan, receipt, approved_mapping, index, authority, *, sou
             row["status"] = aggregate_status(relevant)
             row["reason"] = None if row["status"] == "SUPPORTED" else "REQUIRED_SOURCE_OR_DEPENDENCY_UNRESOLVED"
             if cid in supplements:
-                relation = alignments[cid]["relation"]
+                relation = alignments[cid].get("assessment", alignments[cid])["relation"]
                 if relation == "OPPOSE":
                     row.update(status="CONTRADICTED", reason="CLAIM_SUPPLEMENT_CONFLICT")
                 elif relation == "NONE":
                     row.update(status="NEEDS_REVIEW", reason="CLAIM_SUPPLEMENT_GAP")
                 else:
                     row.update(status="NEEDS_REVIEW", reason="CLAIM_SUPPLEMENT_REVIEW")
-            if cid in nested or alignments.get(cid, {}).get("relation") == "PARTIAL":
+            if cid in nested or cid in partial_parties or alignments.get(cid, {}).get("relation") == "PARTIAL":
                 if row["status"] not in {"INCOMPLETE", "CONTRADICTED", "MISSING_EVIDENCE"}:
                     row.update(status="NEEDS_REVIEW", reason="LEGAL_APPLICATION_REVIEW" if cid in nested else "CLAIM_PARTIAL_MATCH")
         if match and match[0][0] == "REVIEW_CHECK" and row["status"] == "SUPPORTED":

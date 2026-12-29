@@ -166,6 +166,39 @@ def ocr_refunds(workspace, case_id, manifest, review):
     return refunded_ocr_requests(directory(workspace.root / "cases" / case_id) / "task-audit-v1.sqlite")
 
 
+def retry_discoveries(workspace, case_id, review, receipt):
+    """回到原回执对应的关联清单。只还原其输入线索，缓存键仍用本次文书、材料和授权重算。"""
+    from document_review.decomposition import PLAN_FILE, rebind_decomposition
+
+    binding = (receipt.get("claimReview") or {}).get("binding") or {}
+    expected = binding.get("association_run_key")
+    if (not is_digest(expected) or not review.get("retryIncomplete")
+            or receipt.get("historyRunId") != review["retryIncomplete"]
+            or binding.get("document_version") != review["hash"]):
+        return None
+    try:
+        root = directory(workspace.root / "cases" / case_id / "prepared" / "documents")
+        keys = [path.name for path in root.iterdir() if is_digest(path.name)]
+    except (OSError, ValueError):
+        return None
+    for key in keys:
+        try:
+            entry = cached(workspace, case_id, "documents", key)
+            if not entry or entry[1].get("generation") != binding.get("index_generation"):
+                continue
+            plan = read_json(entry[0] / "associated" / PLAN_FILE)
+            identity = plan["input_identity"]
+            if (identity["document_id"] != review["documentId"] or identity["document_version"] != review["hash"]
+                    or not identity.get("harness_discoveries")):
+                continue
+            bound = rebind_decomposition(plan, plan["snapshot"], receipt["snapshot"], receipt["scope"])
+            if bound["association"]["run_key"] == expected:
+                return identity["harness_discoveries"]
+        except (KeyError, TypeError, AttributeError, ValueError, OSError, RequestError):
+            continue
+    return None
+
+
 def inputs(workspace, request, cancelled):
     from .review import page_filters, review_inputs
     from document_review.upstream import CASE_FIELDS, context_input
@@ -228,8 +261,24 @@ def inputs(workspace, request, cancelled):
                                 and 0 < len(anchor["quote"]) <= 4000 and type(anchor.get("start")) is int and type(anchor.get("end")) is int
                                 and isinstance(anchor.get("block_id"), str)):
                             discovered.append({key: anchor[key] for key in ("origin", "block_id", "start", "end", "quote")})
-            if discovered and not review.get("retryIncomplete"):
+            if review.get("retryIncomplete"):
+                original = retry_discoveries(workspace, case_id, review, prior_receipt)
+                if original:
+                    upstream["decompositionContext"]["harness_discoveries"] = original
+            elif discovered:
                 upstream["decompositionContext"]["harness_discoveries"] = list({digest(row):row for row in discovered}.values())
+                # 同一批准范围的证据补核应先完成，避免每次回执中新检出的词句反复重拆原任务。
+                approvals = upstream.get("confirmed", {}).get("claimApproval") or {}
+                if (not review.get("retryDecomposition") and not document.get("claimEdits")
+                        and not document.get("evidenceScopeStale") and any(
+                            row.get("reason") == "CLAIM_SCOPE_DIFFERENT" and not row.get("supplement")
+                            and (row.get("alignment") or {}).get("relation") == "NONE" and row.get("binding")
+                            and (approvals.get(row.get("check_id")) or {}).get("binding") == row["binding"]
+                            and (approvals[row["check_id"]].get("decision") in {"approved", "confirmed"})
+                            for row in prior_claims.get("checks", []) if isinstance(row, dict))):
+                    original = retry_discoveries(workspace, case_id, {**review, "retryIncomplete": prior_receipt.get("historyRunId")}, prior_receipt)
+                    if original:
+                        upstream["decompositionContext"]["harness_discoveries"] = original
         upstream["procedureSources"] = sources
         upstream["managedPolicy"] = policy["mode"] == "external"
         confirmed_stage = upstream["confirmed"].get("stage")
@@ -237,6 +286,8 @@ def inputs(workspace, request, cancelled):
             raise RequestError("本轮程序阶段与已确认信息不一致，请重新确认。")
     from document_review.task_flow import compatibility
     execution = {"execution": "compatibility"} if compatibility() else {}
+    if (upstream or {}).get("decompositionContext", {}).get("harness_discoveries"):
+        execution["approvedProofVersion"] = 1
     document_key = digest({**execution, "index": index_key, "recipe": recipe("document"), "document": review.get("documentId"), "hash": review.get("hash"),
                            "stage": review["stage"], "policy": policy, "upstream": upstream,
                            "association_material_restrictions": restrictions}) if review.get("documentId") else None
@@ -332,7 +383,7 @@ def claim_reuse_key(case_id, review, policy, upstream, generation):
                    "recipe": recipe("document"), "marker": marker})
 
 
-def reusable_reviewed(workspace, case_id, reuse_key):
+def reusable_reviewed(workspace, case_id, reuse_key, *, proof_file=None, approvals=None):
     """只取同一复用边界内已发布的 D5 成果及其成功批次检查点。"""
     from document_review.decomposition_reuse import REVIEWED_FILE
 
@@ -352,15 +403,27 @@ def reusable_reviewed(workspace, case_id, reuse_key):
     candidates.sort(key=lambda row: row[0], reverse=True)
     checkpoint_paths = []
     reviewed = None
+    best_path, best_count = None, 0
     for _, (path, meta) in candidates:
         if reviewed is None:
             reviewed = path / "associated" / REVIEWED_FILE
+        if proof_file and approvals:
+            try:
+                bindings = read_json(path / "review-profile.json").get("claim_completion", {})
+                count = sum(bool(binding) and binding == (approvals.get(cid) or {}).get("binding")
+                            for cid, binding in bindings.items())
+            except (OSError, ValueError, TypeError, AttributeError):
+                count = 0
+            if count > best_count:
+                best_count, best_path = count, path / "associated" / REVIEWED_FILE
         batch_key = digest({"document": meta["key"], "index_generation": meta["generation"]})
         try:
             batch_directory = directory(cache_path(workspace, case_id, "claim-batches", batch_key))
         except (OSError, ValueError):
             continue
         checkpoint_paths.append({"path": str(batch_directory.resolve()), "generation": meta.get("retryGeneration", 0)})
+    if best_path:
+        shutil.copy2(best_path, proof_file)
     return reviewed, checkpoint_paths
 
 
@@ -833,7 +896,11 @@ def prepare(workspace, request, job, *, model_host=None, online_slots=None):
                 with workspace.lock():
                     check_current(workspace, request, cancelled)
                     prior = reusable_association(workspace, case_id, association_key, index[1]["generation"])
-                    reviewed, prior_paths = reusable_reviewed(workspace, case_id, reuse_key) if not defer_decomposition else (None, [])
+                    context = upstream["decompositionContext"]
+                    proofs = context.get("harness_discoveries") and not context.get("claim_edits")
+                    reviewed, prior_paths = reusable_reviewed(
+                        workspace, case_id, reuse_key, proof_file=folder / "approved-proofs.json" if proofs else None,
+                        approvals=upstream.get("confirmed", {}).get("claimApproval")) if not defer_decomposition else (None, [])
                     if reviewed is not None:
                         shutil.copy2(reviewed, folder / "reusable-decomposition.json")
                     batch_key = digest({"document": document_key, "index_generation": index[1]["generation"]})

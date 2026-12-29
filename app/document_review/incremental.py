@@ -410,8 +410,24 @@ def completed_structured_references(result, ids, profile, authority, span, evide
     return refs
 
 
+def reusable_legal_item(text, item, current_case_number):
+    if item["status"] != "SOURCE_LINKED":
+        return False
+    anchor = exact_span(text, item["anchor"], "INVALID_LEGAL_ANCHOR")
+    if item["kind"] == "statute":
+        return item["verification"]["source_status"] == "LOCATED"
+    if item["kind"] != "case" or not current_case_number:
+        return False
+    # 外部案例与案内裁判仍须重新取源。仅本案案号栏可用当前确认信息在本机重验。
+    from evidence_harness.legal.legal_references import current_case_header
+
+    header = current_case_header(text, anchor["start"], anchor["end"], current_case_number)
+    return (header is not None and item["verification"] == header
+            and item["identity"] == {"case_number": header["case_number"]})
+
+
 def plan_resume(work, authority, settings, dependencies, connections, previous, *, incomplete_only=False,
-                profile=None, anchors=None):
+                profile=None, anchors=None, current_case_number=None):
     """同一执行输入的可信片段复用；开放事实不能跨索引或授权配置复用。"""
     entries = dependencies["fragments"]
     reasons = dict.fromkeys(entries, "PARTIAL_INPUT_CHANGED")
@@ -430,7 +446,8 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                 or {**old["snapshot"], "snapshot_id": dependencies["snapshot"]["snapshot_id"]} != dependencies["snapshot"]
                 or {**old["scope"], "snapshot_id": dependencies["scope"]["snapshot_id"]} != dependencies["scope"]
                 or any(old[key] != dependencies[key] for key in ("materials", "projection_sha256", "profile_sha256", "runtime_sha256"))
-                or prior["initial_candidates"] != candidate_rows
+                or prior["initial_candidates"].keys() != candidate_rows.keys()
+                or ((incomplete_only or previous["status"] != "COMPLETE") and prior["initial_candidates"] != candidate_rows)
                 or len(prior_rows) != len(prior["items"]) or prior_rows.keys() != current_rows.keys()
                 or old["fragments"].keys() != entries.keys()
                 or any(old["fragments"][key].get(field) != entry.get(field) for key, entry in entries.items()
@@ -454,6 +471,9 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                                          or set(task.get("causes", [])) - {"CLAIM_RESULT_MISSING"}))
         targets -= alignable
         for key, block in current_rows.items():
+            if prior["initial_candidates"][key] != candidate_rows[key]:
+                reasons[key] = "FRAGMENT_CANDIDATES_CHANGED"
+                continue
             if key in targets:
                 reasons[key] = "INDEPENDENT_AUDIT_RECHECK"
                 continue
@@ -471,9 +491,7 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                         or (legal["items"] and not incomplete_only and key not in alignable)):
                     continue
                 if (incomplete_only or key in alignable) and any(
-                        item["status"] != "SOURCE_LINKED" or item["kind"] != "statute"
-                        or item["verification"]["source_status"] != "LOCATED"
-                        or not exact_span(row["text"], item["anchor"], "INVALID_LEGAL_ANCHOR")
+                        not reusable_legal_item(row["text"], item, current_case_number)
                         for item in legal["items"]):
                     continue
                 refs = []

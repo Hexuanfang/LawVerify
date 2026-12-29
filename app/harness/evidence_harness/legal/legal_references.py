@@ -74,20 +74,35 @@ def references_in(fragment, policy=None):
     return sorted(references, key=lambda reference: (reference.start, reference.end))
 
 
+def current_case_header(fragment, start, end, number):
+    """只在确认案号与本案表头一致时本地定位，不认证所引案件或裁判内容。"""
+    if not isinstance(number, str) or not number.strip() or not CASE_NUMBER.fullmatch(fragment[start:end]):
+        return None
+    before, after = fragment[:start].strip(), fragment[end:].strip()
+    header = re.fullmatch(r"(?:本案)?案号\s*[:：]", before) and (
+        not after or re.fullmatch(r"案由\s*[:：]\s*[\u4e00-\u9fff]{1,50}纠纷", after))
+    defense = (re.fullmatch(r"答辩人[^。；\n【】]{1,100}一案\s*【\s*(?:本案)?案号\s*[:：]", before)
+               and re.fullmatch(r"】\s*[，,]\s*现提出答辩意见如下[:：]?", after))
+    if not (header or defense):
+        return None
+    from .legal_egress import identity_text
+
+    normalized = identity_text(fragment[start:end])
+    if normalized == identity_text(number):
+        return {"source_status": "REVIEW_PROFILE_LOCATED", "source_type": "CURRENT_CASE_METADATA",
+                "case_number": normalized}
+    return None
+
+
 def plan_reference(reference, context, event_date, schedule, fragment, procedure):
     asserted = reference.text
     mode = reference.mode or ("excerpt" if "…" in asserted or "..." in asserted else "quote")
     if reference.kind == "statute":
         return invoke_skill("S5", "plan", reference, context, event_date, schedule, fragment, procedure, mode)
-    if (reference.kind == "case" and not asserted and reference.identity.get("case_number")
-            and re.fullmatch(r"\s*(?:本案)?案号\s*[:：]\s*", fragment[:reference.start])
-            and not fragment[reference.end:].strip()):
-        from .legal_egress import identity_text
-
-        number = context.profile.get("current_case_number")
-        if isinstance(number, str) and number and identity_text(number) == reference.identity["case_number"]:
-            return {"source_status": "REVIEW_PROFILE_LOCATED", "source_type": "CURRENT_CASE_METADATA",
-                    "case_number": reference.identity["case_number"]}
+    if reference.kind == "case" and not asserted and reference.identity.get("case_number"):
+        header = current_case_header(fragment, reference.start, reference.end, context.profile.get("current_case_number"))
+        if header and header["case_number"] == reference.identity["case_number"]:
+            return header
     return invoke_skill("S7", "plan", reference, context, schedule, mode)
 
 

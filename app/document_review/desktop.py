@@ -236,6 +236,7 @@ def prepare_document(directory, stage, policy, progress=None, *, cache_only=Fals
     previous_association = get_json(previous) if previous.is_file() else None
     previous_d5 = directory / "reusable-decomposition.json"
     previous_reviewed = get_json(previous_d5) if previous_d5.is_file() else None
+    proof_file = directory / "approved-proofs.json"
     rerank_cache = None
     rerank_cache_path = directory / "rerank-cache.json"
     if rerank_cache_path.is_file():
@@ -253,7 +254,8 @@ def prepare_document(directory, stage, policy, progress=None, *, cache_only=Fals
               model_threads=PREPARATION_MODEL_THREADS,
               progress=report if progress is not None else None, upstream=upstream, procedure_sources=procedure_sources,
               previous_association=previous_association, decomposition_context=decomposition_context,
-              previous_reviewed=previous_reviewed, rerank_cache=rerank_cache, cache_only=cache_only,
+              previous_reviewed=previous_reviewed, approved_proofs=get_json(proof_file) if proof_file.is_file() else None,
+              rerank_cache=rerank_cache, cache_only=cache_only,
               prepared_models=prepared_models, prepared_report=prepared_report)
     associated = work / "associated"
     candidates = associated / "upstream-candidates.json"

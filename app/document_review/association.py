@@ -281,7 +281,7 @@ def _ordinary_selection(report, screened, marker, previous_association, scope, a
 def associate(work, document, marker, procedure, *, approved=None, event_date=None, workers=4, top_k=5, models=None,
               progress=None, upstream=None, procedure_sources=None, model_threads=2, previous_association=None,
               decomposition_context=None, previous_reviewed=None, rerank_cache=None, cache_only=False, prepared_models=None,
-              prepared_report=None):
+              prepared_report=None, approved_proofs=None):
     from .upstream import SCOPE_KINDS, check_candidates, complete_periods, confirmed_materials, document_candidates, own_case_documents, scope_mode
     from .context_candidates import specialty_candidates
     work = work.resolve(strict=True)
@@ -381,6 +381,15 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
         from .decomposition_review import MAX_REPAIRS
 
         gaps = approved_gaps(reused or decomposition, upstream or {}, fresh=reused is None)
+        if reused and gaps:
+            from .decomposition_review import check_signature, stable_id
+            # 只跳过已成功返回判定的同一目标。新获批或未返回的范围仍需复读。
+            reviewed_ids = {t["target_id"] for step in reused["review"].get("repair_history", [])
+                            if step.get("attempt", 0) > MAX_REPAIRS for call in step.get("calls", [])
+                            if call.get("state") == "CANDIDATE" for t in call.get("target_reviews", [])}
+            for row in reused["checks"]:
+                if row["check_id"] in gaps and stable_id("repair-target", check_signature(row)) in reviewed_ids:
+                    del gaps[row["check_id"]]
         if gaps and cache_only:
             raise PreparationCacheMiss
         cache = getattr(marker, "claim_batch_cache", None)
@@ -448,6 +457,10 @@ def associate(work, document, marker, procedure, *, approved=None, event_date=No
             if fallback is not None:
                 from .claim_completion import prefer_repaired
                 plan = prefer_repaired(fallback, plan, gaps)
+            if approved_proofs and not context.get("claim_edits") and context.get("model_transfer_allowed") is True:
+                from .decomposition_reuse import preserve_approved
+                plan = preserve_approved(structure, plan, approved_proofs,
+                                         (upstream or {}).get("confirmed", {}).get("claimApproval"))
             if context.get("persist_reviewed") and plan.get("extraction"):
                 reviewed = deepcopy(plan)
         if context.get("claim_edits") and not defer_decomposition:

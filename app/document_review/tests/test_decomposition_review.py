@@ -522,6 +522,32 @@ class D5ReviewTests(unittest.TestCase):
         self.assertTrue(plan["review"]["first_pass"]["checks"] and plan["review"]["independent_pass"]["checks"])
         self.integrity(plan)
 
+    def test_only_identical_approved_independent_proof_can_be_reused(self):
+        from document_review.decomposition_reuse import preserve_approved
+        from document_review.claim_handoff import claim_binding
+
+        statement = "甲实际交付100元"
+        spec = (statement, "E-FACT", "AFFIRM", "ASSERTED", FACT_SOURCES)
+        structure = self.structure("诉讼请求", "请求支付100元。", "事实与理由", statement + "。", online=True)
+        old = self.reviewed(structure, FixedReview([spec]))
+        row = next(r for r in old["checks"] if r["statement"] == statement)
+        cid = row["check_id"]
+        current = self.reviewed(structure, FixedReview([], first=[spec]))
+        # Simulate a replay with unchanged extraction methods but a missing confirmation.
+        replay = next(r for r in current["checks"] if r["check_id"] == cid)
+        replay["methods"] = deepcopy(row["methods"])
+        current["plan_digest"] = fingerprint({k: v for k, v in current.items() if k != "plan_digest"})
+        entry = {"decision": "deferred", "binding": claim_binding(old, row)}
+        self.assertIs(preserve_approved(structure, current, old, {cid: entry}), current)
+        entry["decision"] = "approved"
+        self.assertIs(preserve_approved(structure, current, old, {cid: {**entry, "binding": "changed"}}), current)
+        restored = preserve_approved(structure, current, old, {cid: entry})
+        self.assertEqual(restored["review"]["reused_check_proofs"], {cid: old["plan_digest"]})
+        self.assertNotIn(cid, current["review"]["released_check_ids"])
+        self.assertIn(cid, restored["review"]["released_check_ids"])
+        self.assertFalse(any(gap["reason"] == "INDEPENDENT_REVIEW_OR_DEPENDENCY_UNRESOLVED"
+                             for gap in restored["review"]["unresolved_ranges"]))
+
     def test_approved_gap_replays_verified_batches_and_only_rereads_gap(self):
         from document_review.claim_batches import ClaimBatchCache
         from document_review.claim_completion import approved_gaps, prefer_repaired

@@ -373,15 +373,20 @@ def source_kinds(plan, row):
     return {req["source_kind"] for req in plan["source_requirements"] if req["check_id"] == row["check_id"] and req["required"]}
 
 
-def semantic_evidence(plan, row, gaps, indexed, regions):
-    if not original_semantics_supported(row, indexed, regions) or gap_overlap(row, gaps):
-        return False
-    annotations = {annotation["field"]: annotation["value"] for annotation in row.get("model_annotations", [])}
+def required_annotations(row):
     required = {"polarity", "modality"}
     if row["stance"] != "UNKNOWN":
         required.add("stance")
     if row["speaker_basis"] == "REPORTED":
         required.add("speaker")
+    return required
+
+
+def semantic_evidence(plan, row, gaps, indexed, regions):
+    if not original_semantics_supported(row, indexed, regions) or gap_overlap(row, gaps):
+        return False
+    annotations = {annotation["field"]: annotation["value"] for annotation in row.get("model_annotations", [])}
+    required = required_annotations(row)
     if not required <= annotations.keys() or any(annotations[k] != row[k] for k in required):
         return False
     return source_kinds(plan, row) <= set(row.get("model_source_suggestions", []))
@@ -803,6 +808,14 @@ def review_decomposition(structure, first, marker=None, *, progress=None, _indep
         if attempt > MAX_REPAIRS:
             review_candidates = [row for row in review_candidates if row["anchors"] == closure["checks"].get(row["check_id"])]
         issues = repair_issues(targets, boundary_ranges, regions, blocks, pending, review_candidates)
+        if attempt > MAX_REPAIRS and review_candidates:
+            # 仅补读获批缺口时列明要核实的字段和来源类型，不泄露上一轮结论或预填字段值。
+            by_target = {stable_id("repair-target", check_signature(row)): row for row in review_candidates}
+            for issue in issues:
+                for target in issue.get("verification_targets", []):
+                    row = by_target[target["target_id"]]
+                    target["review_fields"] = sorted(required_annotations(row))
+                    target["required_source_kinds"] = sorted(source_kinds(rebound_prior or first, row))
         rows, gaps, records, repaired_fields = run_model(targets, regions, repair, marker=marker, progress=progress, issues=issues, attempt=attempt)
         attempted_ids = {key for record in records if record.get("reason") != "MODEL_CIRCUIT_OPEN" for key in record["input_ids"]}
         attempted_blocks = {(block["origin"], block.get("attachment_id", ""), block["block_id"]) for item, block, _ in targets if item["id"] in attempted_ids}

@@ -7,16 +7,71 @@ from unittest.mock import patch
 from document_review.association import get_json, put_json
 from document_review.coverage import validate_anchors
 from document_review.run_local import prepare, verify
-from document_review.incremental import fragment_dependencies, plan_resume
+from document_review.incremental import fragment_dependencies, plan_resume, reusable_legal_item
 from document_review.review import desktop_document_timeout, finish, make_receipt, review_batches
 from document_review.review_plan import build_mapping
+from evidence_harness.legal.legal_egress import identity_text
 from evidence_harness.verification.case_review import fingerprint
 from test_case_review import CaseFixture
 from test_review_plan import unused_search
-from test_screening import TOKEN
+from test_screening import TOKEN, paragraph
+
+
+def case_header(label, number):
+    normalized = identity_text(number)
+    return {"kind": "case", "status": "SOURCE_LINKED", "identity": {"case_number": normalized},
+            "anchor": {"start": len(label), "end": len(label + number), "quote": number},
+            "verification": {"source_status": "REVIEW_PROFILE_LOCATED", "source_type": "CURRENT_CASE_METADATA",
+                             "case_number": normalized}}
 
 
 class ResumeTests(unittest.TestCase):
+    def test_retry_only_schedules_missing_fragment_when_case_header_is_current(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        number = "(2026)京0101民初19号"
+        label = "本案案号："
+        with patch("test_case_review.paragraph", side_effect=[paragraph("待核对的合同内容。"), paragraph(label + number)]):
+            fixture = CaseFixture(root, [("甲", "ID1", "100", "合同"), ("乙", "ID2", "200", "合同")],
+                                  checks_per_row=0)
+        work, connections = fixture.work, fixture.connections
+        settings, authority, _, profile, legal, _ = prepare(work, None)
+        anchors = validate_anchors(fixture.inventory, connections["snapshot"], authority.text, connections["blocks"])
+        mapping = build_mapping(connections, authority, settings.catalog, profile, anchors)
+        dependencies = fragment_dependencies(work, authority, settings, legal, profile, connections, mapping, anchors)
+        header = case_header(label, number)
+        results = {"b1": {"fragment_id": "b1", "conclusion": {"status": "INCOMPLETE"}},
+                   "b2": {"fragment_id": "b2", "conclusion": {"status": "REVIEW_REQUIRED"},
+                          "evidence": {"run_status": "COMPLETE", "summary": {"incomplete": 0}, "claims": []},
+                          "legal_references": {"status": "COMPLETE", "items": [header]}}}
+        receipt, _ = make_receipt(connections, connections["scope"], results, [], None, "", None, None)
+        receipt["initial_candidates"] = {row["id"]: row["citations"]["evidence"] for row in connections["blocks"]}
+        prior = {"run_id": "previous", "status": "PARTIAL", "procedure": receipt["procedure"],
+                 "dependencies": dependencies, "receipt": receipt, "receipt_sha256": fingerprint(receipt)}
+        put_json(root / "retry-incomplete.json", {"runId": prior["run_id"]})
+        with patch("document_review.run_local.search_server", unused_search), patch("document_review.run_local.finish") as dispatch:
+            with self.assertRaisesRegex(ValueError, "已停止定向重试"):
+                verify(work, None, 5, work / "blocked.json", bind_desktop_policy=True, previous=prior)
+            dispatch.assert_not_called()
+            put_json(root / "current-case-number.json", number)
+            verify(work, None, 5, work / "retry.json", bind_desktop_policy=True, previous=prior)
+            self.assertEqual(dispatch.call_args.kwargs["reuse_report"]["rerun_fragment_ids"], ["b1"])
+            self.assertEqual(set(dispatch.call_args.kwargs["reused_results"]), {"b2"})
+
+    def test_retry_rechecks_current_case_header_without_reusing_case_citations(self):
+        number = "(2026)京0101民初19号"
+        item = case_header("案号：", number)
+        verification = item["verification"]
+        text = "案号：" + number
+        self.assertTrue(reusable_legal_item(text, item, number))
+        for other in (None, "", "(2026)京0101民初20号"):
+            self.assertFalse(reusable_legal_item(text, item, other))
+        for changed in ("参见：" + number, text + "裁判主文另有表述"):
+            self.assertFalse(reusable_legal_item(changed, item, number))
+        for fields in ({"status": "REVIEW_REQUIRED"}, {"identity": {"case_number": "other"}},
+                       {"verification": {**verification, "source_type": "EXTERNAL_CASE"}},
+                       {"verification": {**verification, "case_number": "other"}}):
+            self.assertFalse(reusable_legal_item(text, {**item, **fields}, number))
+
     def test_complex_fragment_gets_own_request_budget_in_document_order(self):
         blocks = [{"id": str(index), "text": "事实" * size} for index, size in enumerate((10, 15, 120, 10, 10, 110))]
         self.assertEqual([[row["id"] for row in group] for group in review_batches(blocks)],
@@ -119,6 +174,13 @@ class ResumeTests(unittest.TestCase):
         completed["receipt_sha256"] = fingerprint(completed["receipt"])
         same, _ = plan_resume(work, authority, settings, dependencies, connections, completed)
         self.assertEqual(set(same), {"b1", "b2", "b5"})
+        changed = copy.deepcopy(connections)
+        first = next(row for row in changed["blocks"] if row["id"] == "b1")
+        first["citations"]["evidence"] = ["changed-candidate"]
+        unaffected, change_report = plan_resume(work, authority, settings, dependencies, changed, completed)
+        self.assertEqual(set(unaffected), {"b2", "b5"})
+        self.assertEqual(change_report["reasons"]["b1"], "FRAGMENT_CANDIDATES_CHANGED")
+        self.assertFalse(plan_resume(work, authority, settings, dependencies, changed, completed, incomplete_only=True)[0])
         # 唯有绑定仍有效且仅缺少主张映射，才复用完整段落。真实冲突必须保留重核。
         pending = copy.deepcopy(completed)
         pending["receipt"]["claim_review"] = {"checks": [{"check_id": "a", "binding": "same"}]}

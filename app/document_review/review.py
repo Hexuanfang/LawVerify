@@ -301,9 +301,9 @@ def finish(work, port, token, timeout, output=None, transport=request_review, *,
         if decomposition is not None:
             action = "ledger" if final and shared_audit else "claims"
             options = {}
-            if (action == "ledger" and completion and receipt["summary"]["complete"]
-                    and receipt.get("case_review", {}).get("status") != "INVALID"):
-                options["completion"] = completion
+            if action == "ledger" and completion and receipt.get("case_review", {}).get("status") != "INVALID":
+                # 中断时仍允许本地关联，保留未尝试的比对任务供续跑，不能触发新请求。
+                options["completion"] = completion if receipt["summary"]["complete"] else (completion[0], None)
             result = invoke_skill("F9", action, decomposition, receipt, review_mapping, work / "index.sqlite",
                                   authority_data, sources=sources, **options)
             if action == "ledger":

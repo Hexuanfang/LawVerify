@@ -38,7 +38,11 @@ def targeted_recheck(review, receipt):
         invalid = reasons & {"REFERENCE_REVALIDATION_FAILED", "CHECK_REVALIDATION_FAILED", "CLAIM_RESULT_MISSING",
                              "CALCULATION_REFERENCE_MISSING"}
         reason = row.get("reason")
-        if invalid and row["fragment_id"]:
+        if (invalid == {"CLAIM_RESULT_MISSING"} and "PROCEDURE_TARGET_NOT_UNIQUELY_LOCATED" in reasons
+                and row["status"] == "NEEDS_REVIEW"):
+            # 重跑同一段也无法确定要回应哪份文书，保留为人工复核。
+            reason, action = "PROCEDURE_TARGET_NOT_UNIQUELY_LOCATED", "REVIEW"
+        elif invalid and row["fragment_id"]:
             action = "REVERIFY"
             reason = sorted(invalid)[0]
         elif row["status"] == "CONTRADICTED" or "PROFESSIONAL_CONFLICT" in reasons:

@@ -1,0 +1,39 @@
+{
+  "id": "2025-018",
+  "title": "青屿设备诉澄川工程",
+  "type": "买卖合同纠纷",
+  "stage": "民事一审",
+  "demo": true,
+  "documents": [{"id":"claim","name":"民事起诉状.docx","title":"民事起诉状","asset":"claim.docx","kind":"docx"}],
+  "materials": [
+    {"id":"contract","name":"设备采购合同.docx","title":"设备采购合同","kind":"docx","type":"evidence","asset":"contract.docx","group":"合同及订单","pages":[["甲方（供货方）：青屿设备有限公司","乙方（采购方）：澄川工程有限公司","第一条　乙方向甲方采购工业循环泵 2 台，合同总价为人民币 186,000 元。","第二条　甲方负责将货物运抵乙方指定地点，乙方核实设备数量及外观并办理签收。","第三条　乙方应于设备验收合格并收到等额发票后 30 日内，一次性支付全部货款。","签订日期：2025 年 3 月 4 日"]]},
+    {"id":"delivery","name":"供货验收单.docx","title":"供货验收单","kind":"docx","type":"evidence","asset":"delivery.docx","group":"交付及验收","pages":[["单号：QY-0318","设备名称：工业循环泵　型号：QY-55","数量：2 台","签收与验收记录见次页。"],["供货方：青屿设备有限公司","收货方：澄川工程有限公司","签收日期：2025 年 3 月 18 日","实收数量：2 台","验收结论：合格","经办人：林某　验收范围：设备数量、外观及随附资料。"]]},
+    {"id":"shipping","name":"物流签收记录.pdf","title":"物流签收记录","kind":"pdf","type":"evidence","asset":"shipping.pdf","group":"交付及验收","pages":[["运单号：YS-0318","货物：工业循环泵 2 台","签收单位：澄川工程有限公司","签收时间：2025 年 3 月 18 日 10:26","签收方式：收货人签收"]],"regions":[
+      {"id":"shipping-1","text":"运单号：YS-0318","locator":{"page":1,"box":[0.0887,0.1978,0.2871,0.2149]}},
+      {"id":"shipping-2","text":"货物：工业循环泵 2 台","locator":{"page":1,"box":[0.0887,0.2412,0.3427,0.2588]}},
+      {"id":"shipping-3","text":"签收单位：澄川工程有限公司","locator":{"page":1,"box":[0.0887,0.2845,0.4137,0.3016]}},
+      {"id":"shipping-4","text":"签收时间：2025 年 3 月 18 日 10:26","locator":{"page":1,"box":[0.0887,0.3278,0.4976,0.3449]}},
+      {"id":"shipping-5","text":"签收方式：收货人签收","locator":{"page":1,"box":[0.0887,0.3706,0.3387,0.3888]}}
+    ]},
+    {"id":"invoice","name":"电子发票.pdf","title":"电子发票","kind":"pdf","type":"evidence","asset":"invoice.pdf","group":"结算资料","pages":[["购买方：澄川工程有限公司","价税合计：人民币 186,000 元","开票日期：2025 年 3 月 18 日","销售方：青屿设备有限公司"]],"regions":[
+      {"id":"invoice-1","text":"购买方：澄川工程有限公司","locator":{"page":1,"box":[0.0887,0.1973,0.3887,0.2149]}},
+      {"id":"invoice-2","text":"价税合计：人民币 186,000 元","locator":{"page":1,"box":[0.0887,0.2412,0.4210,0.2583]}},
+      {"id":"invoice-3","text":"开票日期：2025 年 3 月 18 日","locator":{"page":1,"box":[0.0887,0.2845,0.4266,0.3022]}},
+      {"id":"invoice-4","text":"销售方：青屿设备有限公司","locator":{"page":1,"box":[0.0887,0.3273,0.3887,0.3455]}}
+    ]},
+    {"id":"receipt","name":"发票签收回执.docx","title":"发票签收回执","kind":"docx","type":"evidence","asset":"receipt.docx","group":"补充材料","pages":[["财务部于 2025 年 3 月 20 日签收设备采购合同项下发票。"]]},
+    {"id":"letter","name":"催款函.docx","title":"催款函","kind":"docx","type":"evidence","asset":"letter.docx","group":"往来函件","pages":[["致澄川工程有限公司：","根据双方签订的设备采购合同，我司已于 2025 年 3 月 18 日交付设备。","请贵司尽快支付货款 186,000 元。","青屿设备有限公司","2025 年 4 月 22 日"]]},
+    {"id":"rule","name":"合同履行示例规则.docx","title":"合同履行示例规则","kind":"docx","type":"law","asset":"rule.docx","group":"法条","pages":[["第一条　设备买卖双方应在合同中明确设备名称、数量、价款、交付及付款条件。","第二条　设备交付时，双方应按合同约定的范围进行验收。","第三条　买受人应当依约支付价款。约定付款条件的，应核实条件是否成就。","第四条　主张逾期付款损失的，应说明计算基数、计算期间及计算依据。","第五条　本规则自 2025 年 1 月 1 日起施行（虚构示例）。"]]},
+    {"id":"precedent","name":"东汀机电诉临湾建设案.docx","title":"东汀机电诉临湾建设案","kind":"docx","type":"case","asset":"precedent.docx","group":"案例","pages":[["东汀市中级人民法院　民事判决书（虚构示例）","（示例）商终 018 号","本院查明，涉案设备已验收合格，买方签署了验收确认单。","本院认为，应结合合同约定的付款条件与验收时间确定逾期起算日。","本案约定验收后 30 日内付款，未约定以收票为付款条件。","判决如下：维持原判。"]]},
+    {"id":"receiptCase","name":"泊川机电诉远新实业案.docx","title":"泊川机电诉远新实业案","kind":"docx","type":"case","asset":"receipt-case.docx","group":"案例","pages":[["泊川机电诉远新实业买卖合同纠纷案（虚构示例）","（示例）商终 026 号","经查，双方约定验收合格且收到发票后 30 日内付款。","本院认为，应结合验收单与发票签收回执确定付款条件何时全部满足。","该案有收票回执，付款期限届满次日起计算损失。"]]}
+  ],
+  "items": [
+    {"id":"signed","docId":"claim","section":"一、合同订立与履行","title":"合同签订及价款","text":"2025 年 3 月 4 日，原、被告签订《设备采购合同》，约定采购工业循环泵两台，总价为 186,000 元。","status":"pass","refs":[{"id":"contract-1","material":"contract","kind":"evidence","page":1,"position":"第一条及落款","quote":"第一条　乙方向甲方采购工业循环泵 2 台，合同总价为人民币 186,000 元。","reason":"合同价款与数量一致。"}]},
+    {"id":"accepted","docId":"claim","section":"一、合同订立与履行","title":"交货数量","text":"供货验收单记载，被告实收工业循环泵两台。","status":"pass","refs":[{"id":"delivery-quantity","material":"delivery","kind":"evidence","page":2,"position":"验收记录","quote":"实收数量：2 台","reason":"与正文数量一致。"}]},
+    {"id":"due","docId":"claim","section":"二、付款期限与催告","title":"付款与损失起算","text":"被告于 2025 年 3 月 18 日签收全部设备并验收合格，付款期限于 2025 年 4 月 17 日届满，故应自 2025 年 4 月 18 日起承担逾期付款损失。","status":"review","step":"receipt","supplement":{"material":"receipt","title":"发票签收回执 · 第 1 页","detail":"财务部于 2025 年 3 月 20 日签收设备采购合同项下发票。","page":1},"refs":[{"id":"delivery","material":"delivery","kind":"evidence","page":2,"position":"签收与验收栏","quote":"签收日期：2025 年 3 月 18 日","reason":"验收单记载签收日期与验收结论。"},{"id":"payment","material":"contract","kind":"evidence","page":1,"position":"第三条","quote":"第三条　乙方应于设备验收合格并收到等额发票后 30 日内，一次性支付全部货款。","reason":"合同同时约定验收与收票条件。"},{"id":"shipping","material":"shipping","kind":"evidence","page":1,"position":"签收时间","quote":"签收时间：2025 年 3 月 18 日 10:26","reason":"物流记录印证交付时间。"},{"id":"invoice","material":"invoice","kind":"evidence","page":1,"position":"开票日期","quote":"开票日期：2025 年 3 月 18 日","reason":"开票日不能单独证明收票日。"},{"id":"duty","material":"rule","kind":"law","page":1,"position":"第三条","quote":"约定付款条件的，应核实条件是否成就。","reason":"需用案件材料证明实际收票时间。"},{"id":"rule","material":"rule","kind":"law","page":1,"position":"第四条","quote":"主张逾期付款损失的，应说明计算基数、计算期间及计算依据。","reason":"具体损失起算日期需由事实和合同条件确认。"},{"id":"precedent","material":"precedent","kind":"case","page":1,"position":"本院认为","quote":"本院认为，应结合合同约定的付款条件与验收时间确定逾期起算日。","reason":"该例仅以验收为条件，本案还有收票要求。"},{"id":"receiptCase","material":"receiptCase","kind":"case","page":1,"position":"本院认为","quote":"本院认为，应结合验收单与发票签收回执确定付款条件何时全部满足。","reason":"两例收票条件相近；权威出处尚未核验。"}],"confirmedRefs":["delivery","shipping"]},
+    {"id":"notice","docId":"claim","section":"二、付款期限与催告","title":"书面催款","text":"原告于 2025 年 4 月 22 日出具催款函，要求被告支付货款 186,000 元。","status":"pending","refs":[{"id":"letter","material":"letter","kind":"evidence","page":1,"position":"正文及落款","quote":"请贵司尽快支付货款 186,000 元。","reason":"催款函能支持出具函件的事实；送达需另行查证。"}]},
+    {"id":"loss","docId":"claim","section":"三、违约责任及依据","title":"逾期损失计算","text":"依据《合同履行示例规则》第四条，原告以货款 186,000 元为基数，主张自 2025 年 4 月 18 日起计算逾期付款损失。","status":"missing","refs":[{"id":"rule","material":"rule","kind":"law","page":1,"position":"第四条","quote":"主张逾期付款损失的，应说明计算基数、计算期间及计算依据。","reason":"尚缺付款情况、计算期间及计算标准。"}]},
+    {"id":"analogy","docId":"claim","section":"三、违约责任及依据","title":"类案裁判观点","text":"关于逾期起算日，可参照东汀机电诉临湾建设案，结合合同付款条件与验收时间认定。","status":"pending","refs":[{"id":"precedent","material":"precedent","kind":"case","page":1,"position":"本院认为","quote":"本院认为，应结合合同约定的付款条件与验收时间确定逾期起算日。","reason":"案例未约定收票条件，与本案存在关键区别；真实出处尚未核验。"}]}
+  ],
+  "history":[{"itemId":"due","message":"已确认交付与验收：供货验收单与物流记录一致。","time":"示例初核记录"}]
+}

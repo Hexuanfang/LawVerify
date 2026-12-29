@@ -1,0 +1,897 @@
+/* 保留案卷数据与原有操作，统一工作台的导航、列表和反馈。 */
+.prototype-shell {
+  --desk-ink: #1b273e;
+  --desk-blue: #315ec4;
+  --desk-line: #e4e9f1;
+  --desk-muted: #647289;
+  --desk-wash: #f5f7fb;
+  --desk-shadow: 0 2px 4px #1e356305, 0 9px 32px #203b7010;
+  --brand: var(--desk-blue);
+}
+.prototype-shell .appbar.workflow-brandbar {
+  background: #fff; color: var(--desk-ink); border-bottom: 1px solid var(--desk-line);
+  padding: 0 clamp(18px,2.4vw,38px); gap: 20px; height: auto; min-height: 62px; flex: none;
+}
+.prototype-shell .appbar .brand { min-width: auto; flex: none; }
+.prototype-shell .appbar .section-name {
+  color: var(--desk-muted); border-left: 1px solid var(--desk-line);
+  font-weight: 500; letter-spacing: .04em; padding-left: 20px;
+}
+.prototype-shell .appbar .right { gap: 4px; flex: none; }
+.prototype-shell .appbar .right .btn, .prototype-shell .appbar .casebar .btn {
+  background: transparent; border: 0; border-radius: 8px; color: #475977;
+  padding: 7px 10px; font-size: 13px; font-weight: 500; gap: 6px; box-shadow: none;
+}
+.prototype-shell .appbar .right .btn:hover:not(:disabled), .prototype-shell .appbar .casebar .btn:hover:not(:disabled) {
+  color: var(--desk-blue); background: #eef3fd;
+}
+.prototype-shell .appbar .demo-chip { color: var(--desk-muted); margin-right: 12px; }
+.prototype-shell .appbar .demo-chip .dot { background: #31a381; box-shadow: 0 0 0 3px #e6f5f0; }
+.prototype-shell .appbar .casebar.workflow-header {
+  flex: 1; min-height: 0; min-width: 0; background: none; border: 0; padding: 0;
+  border-left: 1px solid var(--desk-line); padding-left: 12px; gap: 16px;
+}
+.prototype-shell .appbar .casebar .case-name { min-width: 0; gap: 14px; }
+.prototype-shell .appbar .casebar .workflow-case-identity { min-width: 0; }
+.prototype-shell .appbar .casebar .case-name h2 { color: var(--desk-ink); font-size: 15px; }
+.prototype-shell .appbar .casebar .case-name p { color: var(--desk-muted); line-height: 1.5; }
+.prototype-shell .appbar .casebar .case-name .btn { color: var(--desk-blue); flex: none; }
+.prototype-shell .appbar .casebar .case-tools { gap: 10px; }
+.prototype-shell .appbar .casebar .doc-select select { width: min(185px,15vw); border-radius: 7px; }
+.single-doc-name, .compact-doc-name {
+  max-width: min(17vw,225px); font-size: 13px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--desk-muted);
+}
+.compact-doc-name { display: none; }
+.prototype-shell .workflow-steps.steps {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 clamp(16px,2.5vw,40px);
+  min-height: 49px; background: white; border-color: var(--desk-line);
+}
+.workflow-track, .workflow-outputs { display: flex; align-items: center; }
+.workflow-track { gap: clamp(28px,5vw,88px); }
+.prototype-shell .workflow-track .step {
+  position: relative; width: auto; flex: none; min-width: 0; padding: 0 4px; gap: 8px;
+  background: transparent; color: var(--desk-muted); border: 0; min-height: 48px;
+}
+.prototype-shell .workflow-track .step:not(:last-child)::before {
+  content: ""; position: absolute; left: calc(100% + 12px); width: clamp(4px,5vw - 24px,64px);
+  height: 1px; background: var(--desk-line); pointer-events: none;
+}
+.prototype-shell .workflow-track .step strong { font-size: 14px; font-weight: 500; }
+.prototype-shell .workflow-track .step.current strong { font-weight: 650; }
+.prototype-shell .workflow-track .step.current, .prototype-shell .workflow-track .step:hover:not(:disabled) { color: var(--desk-blue); }
+.prototype-shell .workflow-track .step.current::after { left: 0; right: 0; background: var(--desk-blue); border-radius: 2px; }
+.prototype-shell .workflow-track .step-number { width: 22px; height: 22px; }
+.prototype-shell .workflow-track .step.current .step-number { background: var(--desk-blue); color: #fff; }
+.prototype-shell .workflow-track .workflow-stage-count { font-variant-numeric: tabular-nums; font-size: 12px; }
+.workflow-outputs { gap: 10px; }
+.prototype-shell .workflow-outputs .btn {
+  background: transparent; color: var(--desk-muted); font-size: 13px; font-weight: 500; gap: 6px;
+  border: 0; border-radius: 9px; padding: 6px 10px; min-height: 33px;
+}
+.prototype-shell .workflow-outputs .btn:last-child { color: var(--desk-blue); background: #f0f5ff; }
+.prototype-shell .workflow-outputs .btn[aria-current=page], .prototype-shell .workflow-outputs .btn:hover:not(:disabled) {
+  color: #21499f; background: #e1ebff;
+}
+@media(max-width:850px) {
+  .workflow-track { gap: 24px; }
+  .prototype-shell .workflow-track .step:not(:last-child)::before { left: calc(100% + 4px); width: 16px; }
+  .prototype-shell .workflow-track .step strong { font-size: 13px; }
+  .prototype-shell .workflow-track .workflow-stage-count { display: none; }
+  .workflow-outputs { gap: 4px; }
+}
+@media(max-width:620px) {
+  .prototype-shell .workflow-steps.steps { padding-inline: 9px; gap: 8px; min-height: 43px; }
+  .workflow-track { gap: 9px; }
+  .prototype-shell .workflow-track .step { min-height: 42px; gap: 4px; padding-inline: 2px; }
+  .prototype-shell .workflow-track .step-number { width: 18px; height: 18px; }
+  .prototype-shell .workflow-track .step:not(:last-child)::before { display: none; }
+  .prototype-shell .workflow-outputs .btn { padding: 7px; font-size: 0; gap: 0; }
+  .prototype-shell .workflow-outputs .btn .icon { display: block; margin: 0; width: 17px; height: 17px; }
+  .prototype-shell .workflow-track .step strong { font-size: 12px; }
+}
+.prototype-shell .workflow-main { background: var(--desk-wash); }
+.prototype-shell .library-screen, .prototype-shell .law-workflow .case-overview-screen {
+  background: radial-gradient(ellipse 58% 320px at 10% 0%,#eaf0fc,transparent), var(--desk-wash);
+}
+.prototype-shell .scene-page {
+  width: 100%; max-width: 1160px; margin: 0 auto;
+  padding: clamp(32px,6vh,64px) clamp(22px,4vw,54px);
+  color: var(--desk-ink); font-size: 14px;
+}
+.prototype-shell .case-overview.scene-page { height: 100%; }
+.scene-page .scene-title, .scene-line, .scene-recent, .scene-actions,
+.scene-foot, .scene-focus, .scene-filters { display: flex; align-items: center; gap: 12px; }
+.scene-page .scene-title { flex-wrap: wrap; margin-bottom: 30px; gap: 14px; }
+.scene-page .scene-title h1 {
+  color: var(--desk-ink); font-size: clamp(24px,2.2vw,30px); letter-spacing: .02em;
+  font-weight: 650; line-height: 1.45; margin: 0 auto 0 0;
+}
+.scene-page .notice { margin: 0 0 16px; }
+.prototype-shell .scene-page .search { width: min(295px,100%); }
+.prototype-shell .scene-page .search input {
+  padding: 0 36px; height: 40px; font-size: 13px; color: var(--desk-ink);
+  background: #ffffffd9; border: 1px solid #dce3ed; border-radius: 11px;
+}
+.prototype-shell .scene-page .search input:focus { outline: 0; border-color: #87a3df; box-shadow: 0 0 0 3px #315ec415; }
+.prototype-shell .scene-page .search>.icon { left: 12px; color: var(--desk-muted); }
+.prototype-shell .scene-page .search .icon-btn { position: absolute; right: 6px; border: none; }
+.prototype-shell .scene-page .btn:not(.link), body:has(.prototype-shell) .batch-intake-modal .btn:not(.link) {
+  min-height: 40px; border-radius: 10px; font-size: 14px; padding: 8px 17px; gap: 8px; font-weight: 550;
+}
+.prototype-shell .btn.primary, body:has(.prototype-shell) .batch-intake-modal .btn.primary {
+  background: var(--desk-blue,#315ec4); border-color: transparent; color: white;
+  box-shadow: 0 2px 4px #19489d19,inset 0 1px #ffffff24;
+}
+.prototype-shell .btn.primary:hover:not(:disabled), body:has(.prototype-shell) .batch-intake-modal .btn.primary:hover:not(:disabled) {
+  background: #244fae; box-shadow: 0 3px 10px #1d4aab29;
+}
+.prototype-shell .scene-page .btn.light { background: #fff; border: 1px solid #dae3f2; color: #304f8f; }
+.prototype-shell .scene-page .btn.light:hover:not(:disabled) { background: #f2f6ff; border-color: #b0c6eb; }
+.scene-filters { gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.scene-page .scene-filters button {
+  font-size: 14px; font-weight: 500; padding: 6px 14px; border: 0; border-radius: 20px;
+  color: var(--desk-muted); background: transparent; min-height: 34px;
+}
+.scene-filters button small { font-size: 12px; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.scene-page .scene-filters button[aria-pressed=true] { color: var(--desk-blue); font-weight: 650; background: #e1ebff; }
+.scene-page .scene-filters button:hover { background: #e9eff9; }
+.scene-list, .scene-resources {
+  background: white; border: 1px solid #e3e9f2; border-radius: 18px; box-shadow: var(--desk-shadow);
+}
+.scene-page .scene-row {
+  display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr) 170px; gap: 18px 26px;
+  align-items: center; padding: 22px 30px; overflow-wrap: anywhere; position: relative;
+}
+.scene-row+.scene-row, .scene-resource+.scene-resource { border-top: 1px solid #edf0f6; }
+.scene-page .scene-row:first-child, .scene-resource:first-child { border-radius: 18px 18px 0 0; }
+.scene-page .scene-row:last-child, .scene-resource:last-child { border-bottom-left-radius: 18px; border-bottom-right-radius: 18px; }
+.scene-page .scene-doc { grid-template-columns: minmax(0,1fr) auto; }
+.scene-page .scene-row.is-recent, .scene-page .scene-doc:first-child { padding-block: 32px; }
+.scene-identity, .scene-resource { display: grid; grid-template-columns: 66px minmax(0,1fr); align-items: center; gap: 22px; }
+.scene-folder {
+  position: relative; width: 60px; height: 42px; border-radius: 5px 9px 8px 8px;
+  background: linear-gradient(145deg,#648de4,#9ab6f1); transform: rotate(-5deg);
+  box-shadow: 0 7px 15px #426abc20; margin-left: 2px;
+}
+.scene-folder::before, .scene-folder::after, .scene-folder i { content: ""; position: absolute; }
+.scene-folder::before { left: 0; bottom: 90%; width: 28px; height: 10px; background: #668ee4; border-radius: 6px 8px 0 0; }
+.scene-folder i {
+  top: 3px; left: 5px; width: 50px; height: 32px; border-radius: 4px;
+  background: #fff; box-shadow: 0 -3px #d6e4ff; transform: rotate(7deg);
+}
+.scene-folder::after {
+  inset: 10px -2px -1px 1px; background: linear-gradient(165deg,#b9d6ff,#7ca3f2);
+  box-shadow: inset 0 1px #ffffffa6; border-radius: 5px 6px 8px 8px; transform: skewX(-6deg);
+}
+.scene-row:not(.is-recent) .scene-folder { scale: .78; filter: saturate(.55); }
+.scene-paper { display: grid; place-items: center; width: 66px; height: 72px; }
+.scene-page .scene-paper .file-badge.file-icon {
+  display: grid; align-content: end; width: 50px; min-width: 50px; height: 64px; padding-bottom: 7px;
+  background: linear-gradient(#b3c8f1 0 0) 50% 12px/28px 3px no-repeat,
+    linear-gradient(#c3d3f4 0 0) 50% 20px/28px 3px no-repeat,
+    linear-gradient(#d0dcf4 0 0) 11px 28px/18px 3px no-repeat, #f7faff;
+  border-radius: 7px; box-shadow: -4px 4px #dee9ff,0 5px 12px #2549851c;
+  border: 1px solid #c6d8fb; color: #315ec4; font-size: 11px; font-weight: 650;
+}
+.scene-page .case-open, .scene-page .scene-identity h2 {
+  display: block; margin: 5px 0; font-size: 17px; font-weight: 650; text-align: left;
+  line-height: 1.5; color: var(--desk-ink); background: none; padding: 0; overflow-wrap: anywhere; white-space: normal;
+}
+.scene-page .case-open, .scene-page .scene-delete, .scene-foot button { border: 0; min-height: 0; box-shadow: none; }
+.scene-page .case-open:hover { color: var(--desk-blue); }
+.scene-page .is-recent .case-open, .scene-page .scene-doc:first-child h2 { font-size: 21px; }
+.scene-page .scene-row p, .scene-page .scene-resource p, .scene-page .scene-resource small {
+  font-size: 13px; line-height: 1.7; color: var(--desk-muted); font-weight: 400;
+}
+.scene-state, .scene-recent { font-size: 12px; font-weight: 550; color: var(--desk-blue); gap: 5px; }
+.scene-state.complete { color: #147966; }
+.scene-state.intake, .scene-recent { color: var(--desk-muted); }
+.scene-recent { border-right: 1px solid var(--desk-line); padding-right: 12px; }
+.scene-next b { display: block; font-weight: 600; font-size: 14px; margin-bottom: 5px; }
+.scene-page .scene-request { margin-left: 12px; color: #99600c; white-space: nowrap; }
+.scene-page .scene-actions { justify-content: end; gap: 14px; }
+.scene-page .scene-delete { background: transparent; color: #8594ac; padding: 7px; border-radius: 8px; }
+.scene-page .scene-delete:hover { color: #b9413d; background: #fff1ed; }
+.scene-row progress {
+  display: block; width: min(225px,100%); height: 5px; margin-top: 12px;
+  border: 0; border-radius: 6px; background: #ebf0fa; overflow: hidden; appearance: none;
+}
+.scene-row progress::-webkit-progress-bar { background: #ebf0fa; }
+.scene-row progress::-webkit-progress-value { background: linear-gradient(90deg,#527ee1,#7da2f0); border-radius: 6px; }
+.scene-page .scene-focus {
+  grid-column: 1/-1; margin-left: 88px; padding-top: 17px; border-top: 1px solid #edf1f6;
+  color: var(--desk-muted); font-size: 13px; line-height: 1.6;
+}
+.scene-focus .icon { color: var(--desk-blue); }
+.scene-focus strong { color: var(--desk-ink); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.scene-focus span:first-of-type { flex: none; }
+.scene-page .scene-foot { margin: 20px 0; font-size: 12px; color: var(--desk-muted); gap: 6px; }
+.scene-foot button { background: none; padding: 6px; margin-left: auto; color: var(--desk-blue); font-size: 12px; }
+.scene-resources { margin: 20px 0; }
+.scene-page .scene-resource { grid-template-columns: 66px minmax(0,1fr) auto; padding: 22px 30px; overflow-wrap: anywhere; }
+.scene-resource>.icon { justify-self: center; color: var(--desk-blue); }
+.scene-resource:first-child:not(:only-child)>.icon { color: #b47820; }
+.scene-page .scene-resource h2 { font-size: 16px; margin-bottom: 4px; }
+.scene-page .scene-resource small { margin-left: 6px; }
+.scene-resource p:empty { display: none; }
+.scene-page .scene-empty { text-align: center; margin: 0 auto; max-width: 740px; padding: clamp(24px,9vh,90px) 0; }
+.scene-empty .scene-folder { display: block; margin: 10px auto 28px; }
+.scene-empty h2 { font-size: 18px; margin: 10px 0; }
+.scene-empty p, .scene-empty .icon { color: var(--desk-muted); }
+/* 保留清单、工作稿、证据三栏，压缩重复状态，突出当前问题。 */
+.prototype-shell .review-frame .claim-finding-heading h2 { font-size: 17px; }
+.prototype-shell .review-frame .claim-finding-heading { padding: 13px 16px; }
+.prototype-shell .review-frame .finding-tabs button { font-size: 13px; }
+.prototype-shell .review-frame .claim-directory-row { min-height: 72px; padding: 10px 13px; gap: 4px; }
+.prototype-shell .review-frame .claim-directory-row.selected { box-shadow: inset 3px 0 var(--brand); }
+.prototype-shell .review-frame .review-directory-head progress { height: 4px; }
+@media(min-width:1200px) {
+  .prototype-shell .workflow-layout-three .review-frame:not(.source-open) {
+    grid-template-columns: 225px minmax(0,1fr) calc(var(--detail-width) + 3%);
+  }
+}
+.scene-verdict { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+@media(max-width:1030px) {
+  .prototype-shell .review-frame .review-mobile-pagination { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .prototype-shell .review-frame .claim-finding-heading {
+    grid-template-columns: minmax(0,1fr) auto; column-gap: 12px; align-items: center;
+  }
+  .prototype-shell .review-frame .claim-finding-heading>.between { grid-column: 1/-1; }
+  .prototype-shell .review-frame .claim-finding-heading h2 { min-width: 0; }
+}
+@media(min-width:851px) and (max-width:1030px) {
+  .prototype-shell .workflow-layout-three .review-frame { grid-template-rows: 47px minmax(0,1fr); }
+  .prototype-shell .law-workflow .review-top { min-height: 0; padding: 5px 12px; }
+  .prototype-shell .review-top .workflow-review-title h1 { font-size: 15px; }
+  .prototype-shell .review-top .workflow-review-title>div { display: flex; align-items: center; gap: 12px; }
+}
+
+@media(max-width:1400px) {
+  .prototype-shell .appbar .casebar .doc-select>span, .prototype-shell .law-workflow .appbar .demo-chip { display: none; }
+  .prototype-shell .law-workflow .appbar { gap: 10px; padding-inline: 18px; }
+}
+@media(max-width:1160px) {
+  .prototype-shell .appbar .casebar .workflow-case-status { display: none; }
+  .prototype-shell .appbar .casebar .case-name { gap: 8px; }
+  .prototype-shell .appbar .casebar .case-tools { gap: 4px; }
+  .prototype-shell .appbar .casebar.workflow-header { padding-left: 4px; }
+  .prototype-shell .appbar .casebar .btn, .prototype-shell .appbar .right .btn { font-size: 12px; padding-inline: 6px; }
+}
+@media(max-width:960px) {
+  .prototype-shell .appbar.workflow-brandbar { gap: 8px; padding: 7px 14px; flex-wrap: wrap; min-height: 48px; }
+  .prototype-shell .appbar .casebar.workflow-header {
+    order: 3; flex: 1 0 100%; border: 0; padding: 6px 0 0; border-top: 1px solid #eff2f8; gap: 8px;
+  }
+  .prototype-shell .appbar .casebar .doc-select select { width: 22vw; }
+  .prototype-shell .appbar .casebar .case-tools { width: auto; }
+  .prototype-shell .appbar .casebar .case-name { flex: 1 1 200px; }
+  .single-doc-name, .workflow-header-actions .compact-doc-name { display: block; max-width: 24vw; }
+  .prototype-shell .scene-page .scene-row { gap: 15px; padding: 19px; }
+  .scene-page .scene-resource { padding: 18px; }
+  .scene-page .scene-identity { grid-template-columns: minmax(0,1fr); }
+  .scene-identity>.scene-folder, .scene-identity .scene-paper { display: none; }
+  .scene-page .scene-focus { margin: 0; }
+  .scene-page .scene-filters { gap: 4px; }
+}
+@media(max-width:700px) {
+  .prototype-shell .appbar .section-name, .prototype-shell .appbar .demo-chip { display: none; }
+  .prototype-shell .scene-page { padding: 24px 16px; }
+  .prototype-shell .scene-page .scene-row { grid-template-columns: minmax(0,1fr); }
+  .scene-page .scene-resource { grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
+  .scene-resource>.icon, .scene-focus span:nth-of-type(2) { display: none; }
+  .scene-page .scene-actions { justify-content: space-between; }
+  .scene-page .scene-focus { grid-row: 2; }
+  .prototype-shell .scene-page .search { width: 100%; order: 3; }
+  .scene-page .scene-title { margin-bottom: 18px; }
+  .scene-page .scene-title .actions { flex-wrap: wrap; }
+  .scene-page .scene-foot { flex-wrap: wrap; }
+  .scene-page .scene-filters button { font-size: 13px; padding-inline: 9px; }
+
+}
+@media(max-width:520px) {
+  .prototype-shell .appbar .casebar.workflow-header { flex-wrap: wrap; }
+  .prototype-shell .appbar .casebar .case-tools:not(:empty) { justify-content: space-between; flex: 1 0 100%; }
+  .prototype-shell .appbar .casebar .doc-select select { width: 48vw; max-width: 48vw; }
+  .single-doc-name, .workflow-header-actions .compact-doc-name { max-width: 50vw; }
+  .prototype-shell .appbar .brand .lawverify-wordmark { width: 99px; height: auto; }
+}
+
+/* 入卷、材料和复核 */
+body:has(.prototype-shell) .modal-overlay { background: #17274b52; backdrop-filter: blur(3px); }
+body:has(.prototype-shell) .modal.batch-intake-modal { border: none; border-radius: 18px; box-shadow: 0 24px 75px #1f325733; }
+body:has(.prototype-shell) .batch-intake-modal .batch-drop {
+  border: 1px dashed #a5bce9; background: #f6f9ff; border-radius: 13px; min-height: 128px;
+}
+body:has(.prototype-shell) .batch-intake-modal .batch-drop:is(:hover,:focus-within) { background: #eef4ff; border-color: #537ad1; }
+body:has(.prototype-shell) .batch-drop-picker>.icon { color: #315ec4; }
+.prototype-shell .materials-workbench .material-totals { display: flex; flex-wrap: wrap; font-size: 13px; color: var(--desk-muted); }
+.material-totals span+span::before { content: '·'; margin: 0 9px; }
+.prototype-shell .material-page .materials-heading { flex-wrap: wrap; background: white; border-bottom: 1px solid var(--desk-line); padding-block: 10px; gap: 8px 16px; }
+.prototype-shell .materials-workbench .material-page-top .surface-title { display: flex; flex-wrap: wrap; gap: 5px 14px; align-items: center; padding: 0; flex: 1 1 auto; }
+.prototype-shell .materials-heading .top-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.prototype-shell .material-scope-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
+.prototype-shell .material-scope-status small { color: var(--desk-muted); font-size: 12px; }
+.prototype-shell .materials-workbench .material-page-top .surface-title h1 { font-size: 19px; }
+.prototype-shell .materials-workbench .material-directory, .prototype-shell .materials-workbench .material-detail,
+.prototype-shell .materials-workbench .material-original, .prototype-shell .materials-workbench .material-parsed { border-color: var(--desk-line); }
+.prototype-shell .materials-workbench .material-file .file-name { font-size: 13px; color: #283952; }
+.prototype-shell .materials-workbench .prototype-material-row.selected .file-name { color: var(--desk-blue); }
+.prototype-shell .materials-workbench .prototype-material-row:not(:hover):not(.selected) .compact-select {
+  background-color: transparent; border-color: transparent; color: #536078;
+}
+.prototype-shell .materials-workbench .material-state[data-tone=ok] { background: transparent; color: #297d69; }
+.prototype-shell .materials-workbench .material-original, .prototype-shell .review-frame .document-pane { background-color: #edf1f7; }
+.prototype-shell .materials-workbench .locator-status:empty { display: none; }
+.prototype-shell .materials-workbench .btn, .prototype-shell .review-frame .btn { border-radius: 8px; }
+.prototype-shell .review-frame .claim-directory-row>div { display: flex; flex-direction: column; gap: 4px; }
+.prototype-shell .review-frame .claim-directory-row>div>b { order: -1; font-size: 14px; font-weight: 600; }
+.prototype-shell .review-frame .claim-directory-row:not(.selected):hover { background: #f5f8fd; }
+.prototype-shell .review-frame .claim-directory-row.selected { background: #eef4ff; border-color: transparent; }
+.prototype-shell .review-frame .claim-directory-row .status { background-color: transparent; padding: 0; font-size: 12px; }
+.prototype-shell .review-frame .claim-directory-row .directory-badges { order: 1; }
+.prototype-shell .review-frame .inspector-scroll .workflow-body { padding: 16px 17px; }
+.prototype-shell .review-frame .inspector-scroll .review-round-end {
+  padding-top: clamp(26px,8vh,88px); text-align: center; gap: 10px; overflow-wrap: anywhere;
+}
+.prototype-shell .review-frame .review-round-end>.icon {
+  justify-self: center; color: var(--desk-blue); background: #edf3ff; border-radius: 50%; padding: 12px; box-sizing: content-box;
+}
+.prototype-shell .review-frame .claim-decision-area { margin-inline: -17px; padding: 12px 16px; }
+.prototype-shell .review-frame .claim-directory-row>div>small { color: var(--desk-muted); }
+.prototype-shell .review-frame .finding-tabs button { padding: 9px 10px; }
+.prototype-shell .review-frame .review-action-row>.btn { min-height: 38px; }
+.prototype-shell .report-page .prototype-report-heading { display: flex; align-items: baseline; gap: 8px 20px; flex-wrap: wrap; }
+.report-counts { display: flex; gap: 4px 18px; flex-wrap: wrap; font-size: 13px; color: var(--desk-muted); }
+.prototype-shell .report-page .report-gate-banner { margin-bottom: 18px; border-radius: 11px; }
+.prototype-shell .report-page .report-gate-banner>div { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+.prototype-shell .report-page .report-gate-banner p { margin: 0; }
+.prototype-shell :is(.report-page,.saved-verification-page,.plan-settings) .panel {
+  border-radius: 13px; border-color: var(--desk-line); box-shadow: 0 3px 10px #203b7005;
+}
+.prototype-shell .plan-settings .plan-card>.pad>.notice { margin: 0 0 13px; }
+/* 方案和逐项批准共用目录、原文与操作栏 */
+.prototype-shell .approval-workspace .inline-plan { background: #fff; min-width: 0; overflow: hidden; }
+.prototype-shell .inline-plan .settings-body { display: block; overflow: auto; min-height: 0; flex: 1; padding: 0; }
+.prototype-shell .inline-plan .panel { border: 0; border-radius: 0; box-shadow: none; }
+.prototype-shell .inline-plan .panel .panel-head { padding: 13px 16px; }
+.prototype-shell .inline-plan .panel-head h2 { font-size: 18px; }
+.prototype-shell .inline-plan .panel .pad { padding: 13px 16px; }
+.prototype-shell .inline-plan .plan-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.prototype-shell .inline-plan .plan-fields .field { min-width: 0; font-size: 13px; }
+.prototype-shell .inline-plan .plan-fields :is(select,input) { width: 100%; min-width: 0; font-size: 13px; padding: 6px; }
+.prototype-shell .inline-plan .plan-fields .muted { font-size: 11px; }
+.prototype-shell .inline-plan .settings-aside { gap: 0; }
+.prototype-shell .inline-plan .settings-aside .panel { border-top: 1px solid var(--desk-line); }
+.prototype-shell .inline-plan .settings-aside .panel-head { padding-bottom: 0; border: 0; }
+.prototype-shell .inline-plan .settings-aside h3 { font-size: 14px; }
+.prototype-shell .inline-plan .settings-actions {
+  padding: 10px 14px; border-top: 0; border-bottom: 1px solid var(--desk-line); gap: 8px; justify-content: flex-start;
+}
+.prototype-shell .inline-plan .settings-actions h2 { font-size: 18px; margin: 0; color: var(--desk-ink); }
+.prototype-shell .inline-plan .settings-actions>.btn.primary { margin-left: auto; min-width: 0; min-height: 36px; padding-inline: 12px; }
+.prototype-shell .planning .settings-actions .warn { flex: 1 0 100%; overflow-wrap: anywhere; max-height: 18vh; overflow: auto; }
+.prototype-shell .planning .claim-directory-row b { color: #253858; font-weight: 550; }
+.prototype-shell .planning .claim-directory-row.selected { background: #edf3ff; }
+@media(min-width:960px) {
+  .prototype-shell .workflow-layout-three .claim-preparation-layout.approval-workspace {
+    grid-template-columns: clamp(190px,16vw,250px) minmax(0,1fr) clamp(360px,34vw,510px);
+    grid-template-rows: auto auto minmax(0,1fr); padding-bottom: 0;
+  }
+  .prototype-shell .approval-workspace .prep-mobile-navigation { display: none; }
+  .prototype-shell .approval-workspace .prep-claim-directory { grid-area: 3/1; display: flex; position: static; width: auto; box-shadow: none; }
+  .prototype-shell .approval-workspace .claim-preparation-document { grid-area: 3/2; }
+  .prototype-shell .approval-workspace .claim-preparation-inspector { grid-area: 3/3; }
+  .prototype-shell .approval-workspace .claim-preparation-summary { grid-area: 2/1/3/4; }
+  .prototype-shell .workflow-layout-three .approval-workspace .approval-commit { grid-area: 1/1/2/4; }
+}
+@media(min-width:851px) and (max-width:959px) {
+  .prototype-shell .workflow-layout-three .claim-preparation-layout.approval-workspace {
+    grid-template-columns: minmax(0,1fr) 42%; grid-template-rows: auto auto auto minmax(0,1fr); padding-bottom: 0;
+  }
+  .prototype-shell .approval-workspace:not(.prep-mobile-claims) .prep-claim-directory { display: none; }
+  .prototype-shell .approval-workspace.prep-mobile-claims .prep-claim-directory { grid-area: 4/1; inset: 0 auto 0 0; background: white; z-index: 6; }
+  .prototype-shell .approval-workspace .approval-commit { grid-area: 1/1/2/3; }
+  .prototype-shell .approval-workspace .claim-preparation-document { grid-area: 4/1; }
+  .prototype-shell .approval-workspace .claim-preparation-inspector { grid-area: 4/2; }
+  .prototype-shell .approval-workspace .prep-mobile-navigation { grid-area: 3/1/4/3; position: static; border: 0; border-bottom: 1px solid var(--desk-line); }
+  .prototype-shell .approval-workspace .claim-preparation-summary { grid-area: 2/1/3/3; padding: 6px 12px; }
+  .prototype-shell .approval-workspace .claim-preparation-summary:has(.approval-overview:empty:only-child) { display: none; }
+}
+@media(max-width:850px) {
+  /* 切换到目录或工作稿时，仍可直接确认当前方案。 */
+  .prototype-shell .planning:not(.prep-mobile-detail) .inline-plan { display: contents; }
+  .prototype-shell .planning:not(.prep-mobile-detail) .inline-plan .settings-body { display: none; }
+  .prototype-shell .approval-workspace .prep-mobile-navigation { order: -2; }
+  .prototype-shell .planning .inline-plan .settings-actions { order: -1; padding: 8px 12px; }
+}
+@media(min-width:960px) and (max-width:1120px) {
+  .prototype-shell .approval-workspace .document-toolbar .top-actions>span { display: none; }
+}
+@media(min-width:851px) and (max-width:1240px), (max-width:440px) {
+  .prototype-shell .inline-plan .plan-fields .field:has(.date-input) { grid-column: 1/-1; }
+}
+.prototype-shell .claims-context, .prototype-shell .claims-context>.prep-context-document:not([hidden]) { height: 100%; min-height: 0; overflow: hidden; }
+.prototype-shell .claims-context>.prep-context-document[hidden] { display: none; }
+/* 复核时将报告和导出放在原文旁，复用同一套导出条件。 */
+.prototype-shell .report-inspector .report-page {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; padding: 0; background: #f6f8fc; overflow: hidden;
+}
+.prototype-shell .report-inspector .prototype-report-content { flex: 1; min-height: 0; overflow: auto; padding: 14px; width: 100%; }
+.prototype-shell .report-page.prototype-report-layout { grid-template-rows: auto minmax(0,1fr); }
+.prototype-shell .report-page .prototype-report-heading {
+  flex: none; margin: 0; padding: 12px 18px; background: white; border-bottom: 1px solid var(--desk-line);
+}
+.prototype-shell .report-inspector .report-page .prototype-report-heading { padding: 12px 14px; gap: 4px; }
+.prototype-shell .report-inspector .report-page .prototype-report-heading h1 { font-size: 18px; }
+.prototype-shell .report-inspector .report-page .report-counts { gap: 6px 12px; font-size: 12px; }
+.prototype-shell .report-inspector .report-page .prototype-report-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.prototype-shell .report-inspector .report-page .report-gate-banner { padding: 10px 12px; margin-bottom: 12px; }
+.prototype-shell .report-inspector .report-page .panel { min-width: 0; overflow-wrap: anywhere; }
+.prototype-shell .report-inspector .report-page .panel-head { padding: 12px 14px; }
+.prototype-shell .report-inspector .report-page .panel-head :is(h2,h3) { font-size: 15px; }
+.prototype-shell .report-page .prototype-report-heading .report-action-bar {
+  position: static; padding: 6px 0 0; flex: none; width: 100%; min-height: 0; border: 0; box-shadow: none;
+}
+.prototype-shell .report-inspector .report-page .sticky-gates { position: static; }
+.prototype-shell .report-inspector .report-page .report-document-row { flex-wrap: wrap; gap: 6px; }
+.inline-export { display: grid; gap: 7px 16px; width: 100%; align-items: center; }
+.inline-export select { width: 100%; min-width: 0; height: 34px; }
+.export-document { display: flex; align-items: center; white-space: nowrap; gap: 10px; font-size: 13px; color: var(--desk-muted); }
+.export-document select { flex: 1; color: var(--ink); }
+.export-choice { display: flex; justify-content: space-between; align-items: center; gap: 7px; flex-wrap: wrap; }
+.word-options { display: flex; background: #edf1f8; border-radius: 9px; padding: 3px; }
+.word-options label { position: relative; cursor: pointer; }
+.word-options input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.word-options span { display: block; padding: 7px 10px; font-size: 13px; color: #455779; border-radius: 7px; }
+.word-options input:checked+span { background: white; color: #2456bd; box-shadow: 0 1px 5px #25416b20; font-weight: 600; }
+.word-options input:focus-visible+span { outline: 2px solid #345fc2; }
+.prototype-shell .review-frame .fragment-decision .claim-reason-actions:has(select:only-child) { grid-template-columns: 1fr; }
+@media(min-width:851px) {
+  .prototype-shell .law-workflow .review-frame.with-report {
+    grid-template-columns: minmax(0,1fr) clamp(420px,41vw,660px); grid-template-rows: minmax(0,1fr);
+  }
+  .prototype-shell .law-workflow .review-frame.with-report>.review-top,
+  .prototype-shell .law-workflow .review-frame.with-report>.sidebar-holder { display: none; }
+  .prototype-shell .law-workflow .review-frame.with-report>.document-pane { grid-area: 1/1/2/2; }
+  .prototype-shell .law-workflow .review-frame.with-report>.report-inspector { grid-area: 1/2/2/3; }
+  .prototype-shell .workflow-main>.report-page .inline-export { display: flex; justify-content: flex-end; }
+  .prototype-shell .workflow-main>.report-page .inline-export select { max-width: 260px; }
+  .prototype-shell .workflow-main>.report-page .inline-export small { margin-right: auto; order: -1; }
+}
+@media(max-width:440px) {
+  .prototype-shell .report-page .export-choice .btn { width: 100%; }
+  .word-options { width: 100%; }
+  .word-options label { flex: 1; text-align: center; }
+}
+/* 读取主张时保留工作稿，窄窗口优先显示任务状态。 */
+.prototype-shell .running-with-document>.claim-preparation-document { display: none; }
+.prototype-shell .report-page .notice.report-export-feedback { margin: 0 0 10px; overflow-wrap: anywhere; }
+@media(min-width:851px) {
+  .prototype-shell .harness-screen.running-with-document { display: grid; grid-template-columns: minmax(0,1fr) clamp(410px,40vw,620px); grid-template-rows: minmax(0,1fr); }
+  .prototype-shell .running-with-document>.claim-preparation-document {
+    display: flex; flex-direction: column; grid-area: 1/1; overflow: hidden; min-width: 0; min-height: 0; background: #edf1f7;
+  }
+  .prototype-shell .running-with-document .document-scroll { flex: 1; min-height: 0; overflow: auto; }
+  .prototype-shell .running-with-document .document-toolbar { background: #fff; min-height: 39px; padding: 5px 10px; }
+  .prototype-shell .running-with-document>.harness-main { grid-area: 1/2; border-left: 1px solid var(--desk-line); min-width: 0; background: #f6f8fc; }
+}
+.prototype-shell .law-workflow .review-frame.with-report>.review-inspector[hidden] { display: none !important; }
+.prototype-shell .approval-workspace .approval-commit .btn { border-radius: 8px; }
+.prototype-shell .planning .claim-directory-row { min-height: 68px; }
+.prototype-shell .approval-workspace .approval-commit .btn:not(.primary) { min-width: auto; }
+.prototype-shell .approval-workspace .approval-overview:empty { display: none; }
+/* 同一份文书的目录、原文和处理区保持相同的视觉层次。 */
+.prototype-shell .law-workflow {
+  --line: #e2e8f1; --muted: #61718a; --border: #dae2ee; --ink: #172840;
+  --brand-soft: #edf3ff; --desk-hover: #f2f5fb;
+}
+.prototype-shell .workflow-steps .workflow-track .step { background: none; padding: 0 7px; }
+.prototype-shell .workflow-steps .workflow-track .step.current { color: #244fae; }
+.prototype-shell .workflow-steps .workflow-track .step.current .step-number { box-shadow: 0 0 0 4px #eaf0ff; }
+.prototype-shell .workflow-track .step.current .workflow-stage-count { color: #4262ab; }
+.prototype-shell .workflow-outputs .btn:last-child { padding-inline: 13px; }
+.prototype-shell .law-workflow :is(button,summary,input,select,textarea):focus-visible {
+  outline: 2px solid #4a74ce; outline-offset: 2px;
+}
+.prototype-shell .law-workflow .workflow-main :is(select,input[type=text],textarea):not(:disabled):focus-visible {
+  outline: 0; border-color: #7599e6; box-shadow: 0 0 0 3px #356de016;
+}
+.prototype-shell .law-workflow .workflow-main .btn.primary:not(:disabled) {
+  background: #305dc7; color: white; border: 1px solid #2c58be; box-shadow: 0 2px 4px #1c449a20; border-radius: 9px;
+}
+.prototype-shell .law-workflow .workflow-main .btn.primary:enabled:hover { background: #244fb5; }
+.prototype-shell .law-workflow .workflow-main .btn.primary:disabled {
+  background: #ebeff5; border-color: transparent; color: #7a8ba6; opacity: 1; box-shadow: none;
+}
+.prototype-shell .approval-workspace .approval-commit {
+  order: 0; border-top: 0; border-bottom: 1px solid var(--desk-line); gap: 8px;
+}
+.prototype-shell .approval-workspace .approval-commit .actions { display: flex; align-items: center; gap: 8px; }
+.prototype-shell .workflow-main :is(.approval-commit,.report-action-bar,.materials-heading) .btn { min-height: 36px; border-radius: 9px; padding-inline: 14px; }
+.prototype-shell .workflow-main .document-toolbar.doc-toolbar {
+  height: 46px; flex: 0 0 46px; padding: 6px 15px; border-color: var(--desk-line);
+}
+.prototype-shell .workflow-main .document-toolbar h2 { font-size: 14px; font-weight: 600; color: #263851; }
+.prototype-shell .workflow-main .document-toolbar h2 .icon { color: #476abb; }
+.prototype-shell .workflow-main .document-toolbar .top-actions { gap: 2px; }
+.prototype-shell .workflow-main .document-toolbar .top-actions>:is(.icon-btn,button.link:not(.workflow-located)) {
+  color: #405776; background: #f1f4f9; border: 0; height: 29px; min-height: 29px; border-radius: 3px; box-shadow: none;
+}
+.prototype-shell .workflow-main .document-toolbar .top-actions>button.link:not(.workflow-located) { padding: 3px 6px; font-size: 12px; }
+.prototype-shell .workflow-main .document-toolbar .top-actions>.icon-btn:first-child { border-radius: 8px 3px 3px 8px; }
+.prototype-shell .workflow-main .document-toolbar .top-actions>.icon-btn:nth-child(3) { border-radius: 3px 8px 8px 3px; }
+.prototype-shell .workflow-main .document-toolbar .top-actions>button:enabled:hover { background: #e4ecff; color: #214fae; }
+.prototype-shell .workflow-main .document-toolbar .top-actions>span { font-size: 12px; margin-left: 7px; }
+.prototype-shell .workflow-main :is(.claim-preparation-document,.document-pane) { background: #edf1f7; }
+.prototype-shell .workflow-main .claim-directory { border-color: var(--desk-line); }
+.prototype-shell .workflow-main .claim-directory .claim-directory-heading h2 { font-size: 16px; font-weight: 650; }
+.prototype-shell .workflow-main .claim-directory .claim-directory-heading small { font-variant-numeric: tabular-nums; color: #60718d; font-size: 12px; }
+.prototype-shell .workflow-main .claim-directory .claim-directory-heading progress { height: 5px; accent-color: var(--desk-blue); }
+.prototype-shell .workflow-main .claim-directory .claim-directory-search {
+  position: relative; display: block; padding: 0; border: 0; border-radius: 9px; overflow: visible;
+}
+.prototype-shell .workflow-main .claim-directory .claim-directory-search>.icon {
+  position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #7385a2; pointer-events: none;
+}
+.prototype-shell .workflow-main .claim-directory .claim-directory-search input {
+  border: 1px solid #e1e7f0; border-radius: 9px; background: #f6f8fb; font-size: 13px; padding: 6px 9px 6px 31px;
+  width: 100%; height: 34px; line-height: 20px;
+}
+.prototype-shell .workflow-main .claim-directory .claim-directory-search input:focus { background: white; outline: 2px solid #b8cffc; outline-offset: 0; }
+.prototype-shell .review-frame .review-directory-head .review-tabs {
+  display: flex; padding: 3px; gap: 1px; border-radius: 9px; background: #eff2f7; margin: 12px 0 9px;
+}
+.prototype-shell .review-frame .review-directory-head .review-tabs button {
+  flex: 1 0 auto; padding: 5px; border: none; border-radius: 7px; font-size: 12px; color: #50617e; background: none;
+}
+.prototype-shell .review-frame .review-directory-head .review-tabs button[aria-pressed=true] {
+  color: #254faa; background: white; box-shadow: 0 1px 4px #24365c17; font-weight: 600;
+}
+.prototype-shell .review-frame .claim-directory .review-directory-head .review-directory-options { margin-top: 10px; gap: 6px; }
+.prototype-shell .review-frame .claim-directory .review-directory-head .review-directory-options select {
+  padding: 4px; height: 31px; border-color: var(--desk-line); font-size: 12px; color: #495c7b; border-radius: 7px;
+}
+.prototype-shell .workflow-main .claim-directory .claim-directory-list { padding: 6px 8px; }
+.prototype-shell .workflow-main .claim-directory .claim-directory-row {
+  display: flex; width: 100%; position: relative; padding: 11px 12px; border-radius: 10px; margin: 2px 0;
+  min-height: 66px; border: 1px solid transparent; background: transparent; text-align: left;
+}
+.prototype-shell .workflow-main .claim-directory .claim-directory-row:hover { background: var(--desk-hover); }
+.prototype-shell .workflow-main .claim-directory .claim-directory-row.selected {
+  border-color: #dce7fe; background: #edf3ff; box-shadow: none;
+}
+.prototype-shell .workflow-main .claim-directory .claim-directory-row.selected:before {
+  content: ''; position: absolute; left: -1px; top: 14px; bottom: 14px; width: 3px; background: #3867d0; border-radius: 4px;
+}
+.prototype-shell .workflow-main .claim-directory-row b { color: #263850; font-weight: 600; line-height: 1.55; }
+.prototype-shell .workflow-main .claim-directory-row.selected b { color: #204caa; }
+.prototype-shell .workflow-main .claim-directory-row small:not(.approval-status,.directory-status,.claim-position) { line-height: 1.5; color: #667890; }
+.prototype-shell .approval-workspace .claim-directory-row>div { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.prototype-shell .approval-workspace .claim-directory-row .approval-status { order: 2; justify-self: start; }
+.prototype-shell .planning .claim-directory-row>div { grid-template-columns: 22px minmax(0,1fr); gap: 4px 6px; }
+.prototype-shell .planning .claim-position {
+  grid-row: 1/3; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: #6d809e;
+  height: 22px; border-radius: 6px; background: #eff3f8; display: grid; place-items: center;
+}
+.prototype-shell .planning .claim-directory-row.selected .claim-position { background: #dbe7ff; color: #2b56b7; }
+.prototype-shell .workflow-main .claim-directory .compact-footer { padding: 11px 12px; border-top: 1px solid var(--desk-line); }
+.prototype-shell .workflow-main .claim-directory .compact-footer small { font-size: 12px; margin-top: 8px; color: var(--desk-muted); }
+.prototype-shell .workflow-main :is(.review-directory-navigation,.approval-navigation) .btn { min-height: 32px; height: auto; border-radius: 8px; }
+@media(min-width:1200px) {
+  .prototype-shell .workflow-main .claim-directory { font-size: 14px; }
+  .prototype-shell .workflow-main .claim-directory .claim-directory-heading { padding-top: 16px; }
+  .prototype-shell .workflow-main .prep-claim-directory .claim-directory-heading { padding-top: 4px; }
+}
+@media(max-width:620px) {
+  .prototype-shell .workflow-steps .workflow-track .step { padding-inline: 1px; }
+  .prototype-shell .workflow-outputs .btn:last-child { padding-inline: 6px; }
+  .prototype-shell .workflow-main :is(.approval-commit,.report-action-bar,.materials-heading) .btn { padding-inline: 8px; }
+}
+/* 核验设置与复核意见 */
+.prototype-shell .inline-plan .settings-body { container-type: inline-size; }
+.prototype-shell .inline-plan .panel .panel-head { padding: 13px 18px; }
+.prototype-shell .inline-plan .panel .pad { padding: 12px 18px; }
+.prototype-shell .inline-plan .plan-fields { gap: 11px 12px; align-items: start; }
+.prototype-shell .inline-plan .plan-fields .field { display: grid; gap: 5px; font-size: 13px; font-weight: 600; color: #36506c; }
+.prototype-shell .inline-plan .plan-fields .field:only-child,
+.prototype-shell .inline-plan .plan-fields .field:nth-child(5):last-child { grid-column: 1/-1; }
+.prototype-shell .inline-plan .plan-fields .field .muted { line-height: 1.5; font-weight: normal; }
+.prototype-shell .workflow-main :is(.inline-plan,.claim-decision-area) :is(select,input[type=text],textarea) {
+  border: 1px solid #d9e1ec; border-radius: 8px; color: #1e344f; padding: 7px 9px; font-weight: 400;
+  background-color: #fff; font-size: 13px; line-height: 1.5; min-height: 36px;
+}
+.prototype-shell .inline-plan .plan-card>.pad>.notice { border: 0; background: #eff5ff; border-radius: 8px; color: #395988; line-height: 1.55; padding: 8px 11px; margin-bottom: 11px; }
+.prototype-shell .inline-plan .plan-card>.pad>.plan-metadata {
+  margin: 10px 0 0; border: 1px solid var(--desk-line); border-radius: 9px; background: #f8fafd;
+}
+.prototype-shell .inline-plan .plan-card>.pad>.plan-metadata>summary {
+  list-style: none; padding: 9px 12px; color: #374f72; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+}
+.prototype-shell .inline-plan .plan-metadata>summary::-webkit-details-marker { display: none; }
+.prototype-shell .inline-plan .plan-metadata>summary>.icon { margin-left: auto; }
+.prototype-shell .inline-plan .plan-metadata[open]>summary>.icon { transform: rotate(180deg); }
+.prototype-shell .inline-plan .plan-metadata[open] { padding: 0 12px 12px; }
+.prototype-shell .inline-plan .plan-metadata[open]>summary { margin-inline: -12px; }
+.prototype-shell .inline-plan .plan-metadata .field-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,155px),1fr)); }
+.prototype-shell .inline-plan .plan-metadata :is(input,select,textarea) { max-width: 100%; min-width: 0; }
+.prototype-shell .inline-plan .plan-scope { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--desk-line); }
+.prototype-shell .inline-plan .plan-scope>.field,.prototype-shell .inline-plan .case-budget {
+  display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 8px 14px; font-size: 14px; font-weight: 600; color: #1b3350;
+}
+.prototype-shell .inline-plan .plan-scope select { width: 100%; min-width: 0; max-width: 265px; justify-self: end; }
+.prototype-shell .inline-plan .plan-categories { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.prototype-shell .inline-plan .plan-categories .checkline {
+  min-height: 36px; gap: 6px; padding: 6px 2px; border: 1px solid var(--desk-line);
+  border-radius: 8px; justify-content: center; font-size: 13px; color: #45607b;
+}
+.prototype-shell .inline-plan .plan-categories .checkline:has(:checked) { color: #264e9a; background: #f1f6ff; border-color: #cbdcf8; }
+.prototype-shell .inline-plan .plan-categories .checkline:hover { border-color: #80a3e4; }
+.prototype-shell .inline-plan .settings-aside { margin: 3px 18px 16px; border-radius: 11px; background: #f5f8fc; }
+.prototype-shell .inline-plan .settings-aside .panel { background: transparent; border: 0; }
+.prototype-shell .inline-plan .settings-aside .panel .panel-head { padding: 12px 14px 0; }
+.prototype-shell .inline-plan .settings-aside .panel h3 { font-size: 14px; }
+.prototype-shell .inline-plan .settings-aside .panel .pad { padding: 6px 14px 12px; }
+.prototype-shell .inline-plan .settings-aside .panel-head small { color: #596f89; font-size: 12px; font-weight: 400; }
+.prototype-shell .inline-plan .plan-permissions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 8px; }
+.prototype-shell .inline-plan .plan-permissions .checkline { min-height: 33px; border: 0; font-size: 13px; gap: 7px; }
+.prototype-shell .inline-plan .plan-permissions .checkline:hover { color: var(--brand); }
+.prototype-shell .inline-plan .checkline input { flex: none; }
+.prototype-shell .inline-plan .research-hint,.prototype-shell .inline-plan .case-budget small {
+  line-height: 1.6; font-size: 12px; font-weight: 400; color: #526981; margin: 5px 0 0;
+}
+.prototype-shell .inline-plan .case-budget { grid-template-columns: 1fr minmax(110px,40%); margin-top: 11px; padding-top: 11px; border-top: 1px solid #dce5f0; }
+.prototype-shell .inline-plan .case-budget :is(input,output) { text-align: right; }
+.prototype-shell .inline-plan .case-budget small { grid-column: 1/-1; margin: 0; }
+@container (max-width: 385px) {
+  .prototype-shell .inline-plan .plan-permissions .checkline,.prototype-shell .inline-plan .plan-categories .checkline { font-size: 12px; gap: 4px; }
+  .prototype-shell .inline-plan .plan-categories { gap: 5px; }
+  .prototype-shell .inline-plan .plan-scope>.field { gap: 7px; }
+}
+@container (max-width: 330px) {
+  .prototype-shell .inline-plan .plan-permissions,.prototype-shell .inline-plan .plan-scope>.field,
+  .prototype-shell .inline-plan .plan-categories,.prototype-shell .inline-plan .plan-fields { grid-template-columns: minmax(0,1fr); }
+  .prototype-shell .inline-plan .plan-scope select { max-width: none; }
+}
+@media (max-height: 840px) {
+  .prototype-shell .inline-plan .panel .panel-head { padding: 9px 14px; }
+  .prototype-shell .inline-plan .plan-card>.pad { padding: 8px 14px; }
+  .prototype-shell .inline-plan .plan-card>.pad>.notice { padding: 5px 9px; margin-bottom: 7px; }
+  .prototype-shell .inline-plan .plan-fields { gap: 7px 10px; }
+  .prototype-shell .inline-plan .plan-fields .field { gap: 3px; }
+  .prototype-shell .workflow-main .inline-plan :is(select,input[type=text]) { min-height: 32px; height: 32px; padding-block: 4px; }
+  .prototype-shell .inline-plan .plan-card>.pad>.plan-metadata { margin-top: 8px; }
+  .prototype-shell .inline-plan .plan-card>.pad>.plan-metadata>summary { padding-block: 7px; }
+  .prototype-shell .inline-plan .plan-scope { margin-top: 9px; padding-top: 9px; gap: 7px; }
+  .prototype-shell .inline-plan .plan-categories .checkline { min-height: 32px; padding-block: 4px; }
+  .prototype-shell .inline-plan .settings-aside { margin: 2px 14px 8px; }
+  .prototype-shell .inline-plan .settings-aside .panel .panel-head { padding: 9px 11px 0; }
+  .prototype-shell .inline-plan .settings-aside .panel .pad { padding: 4px 11px 9px; }
+  .prototype-shell .inline-plan .plan-permissions .checkline { min-height: 29px; }
+  .prototype-shell .inline-plan .case-budget { gap: 4px; margin-top: 7px; padding-top: 7px; }
+  .prototype-shell .inline-plan .research-hint,.prototype-shell .inline-plan .case-budget small { margin-top: 2px; line-height: 1.45; }
+}
+.prototype-shell .approval-workspace .claim-approval-heading { padding: 14px 17px; gap: 7px; border-color: var(--desk-line); }
+.prototype-shell .approval-workspace .claim-approval-heading h2 { font-size: 17px; }
+.prototype-shell .approval-workspace .claim-approval-heading .claim-edit-tools .btn { border: 0; border-radius: 7px; background: #f2f5fa; color: #425b7c; }
+.prototype-shell .approval-workspace .claim-approval-heading .claim-edit-tools .btn:hover { background: #e4eeff; color: var(--desk-blue); }
+.prototype-shell .approval-workspace .claim-preparation-detail { padding: 16px 18px; }
+.prototype-shell .approval-workspace .claim-preparation-detail>fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
+.prototype-shell .approval-workspace .claim-preparation-detail>fieldset:empty { display: none; }
+.prototype-shell .approval-workspace .claim-preparation-detail .claim-approval-original { background: #f5f8fc; border: 0; border-left: 3px solid #b3c7ee; border-radius: 0 9px 9px 0; padding: 11px 13px; line-height: 1.75; }
+.prototype-shell .approval-workspace .approval-footer { padding: 12px 16px; border-top-color: var(--desk-line); }
+.prototype-shell .approval-workspace .approval-footer .btn { border-radius: 8px; }
+.approval-workspace .approval-actions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.prototype-shell .approval-workspace .approval-actions .approve-all {
+  color: var(--desk-blue);
+  background: #eff4ff;
+  border-color: #c5d5f7;
+}
+.prototype-shell .approval-workspace .approval-actions .approve-all:hover:not(:disabled) {
+  background: #e2ecff;
+  border-color: #92ade5;
+}
+.prototype-shell .approval-workspace .approval-footer .approval-footer-note { color: var(--desk-muted); font-size: 12px; }
+.prototype-shell .workflow-layout-three .continuous-approval .approval-commit-status { gap: 4px; }
+.prototype-shell .workflow-layout-three .continuous-approval .approval-commit-status b { font-size: 14px; }
+.prototype-shell .workflow-layout-three .continuous-approval .approval-commit-status small { color: var(--desk-muted); }
+@media(min-width:960px) {
+  .prototype-shell .workflow-layout-three .continuous-approval .claim-preparation-summary {
+    display: flex; align-items: center; gap: 10px; padding: 6px 16px;
+  }
+  .prototype-shell .workflow-layout-three .continuous-approval .claim-preparation-summary .workflow-risk-banner {
+    flex: 1; min-width: 0; border-radius: 7px; background: #fff7e5; font-size: 12px; padding: 7px 11px;
+  }
+  .prototype-shell .workflow-layout-three .continuous-approval .claim-preparation-summary:not(:has(.workflow-risk-banner,.approval-overview>*)) { display: none; }
+}
+.prototype-shell .review-frame .review-inspector .claim-finding-heading { border-color: var(--desk-line); padding: 15px 17px; }
+.prototype-shell .review-frame .review-inspector .finding-tabs { padding: 0 12px; gap: 6px; border-color: var(--desk-line); }
+.prototype-shell .review-frame .review-inspector .finding-tabs button { font-size: 13px; padding: 9px 7px; }
+.prototype-shell .review-frame .inspector-scroll .key-gap { border-radius: 10px; border-color: #f4dfb6; background: #fffaee; }
+.prototype-shell .review-frame .review-inspector .claim-decision-area { border-top-color: var(--desk-line); box-shadow: 0 -6px 16px #152c5505; }
+.prototype-shell .review-frame .review-inspector .claim-reason-actions select { height: 36px; line-height: normal; }
+.prototype-shell .review-frame .review-inspector .claim-reason-label { color: #425b79; font-size: 12px; font-weight: 500; }
+.prototype-shell .review-frame .review-inspector .review-action-row>.btn { min-height: 39px; }
+.prototype-shell .materials-workbench .material-directory,.prototype-shell .materials-workbench .material-detail { border-radius: 12px; }
+.prototype-shell .materials-workbench .material-directory .prototype-material-row.selected { box-shadow: inset 3px 0 var(--desk-blue); }
+.prototype-shell .materials-workbench .material-directory .material-file { scroll-margin: 42px 0 10px; }
+.prototype-shell .materials-workbench .material-directory .material-file .file-name { font-size: 14px; line-height: 1.5; }
+.prototype-shell .materials-workbench .material-directory .material-state { font-size: 12px; }
+.prototype-shell .materials-workbench .material-directory :is(.search-box,select) { border-radius: 8px; }
+.prototype-shell .materials-workbench .material-detail .parsed-body { color: #263a57; }
+@media(max-width:480px) {
+  .prototype-shell .workflow-main .document-toolbar.doc-toolbar { padding-inline: 8px; }
+  .prototype-shell .workflow-main .document-toolbar .top-actions>span { display: none; }
+  .prototype-shell .inline-plan .panel .pad { padding: 12px; }
+  .prototype-shell .inline-plan .settings-aside { margin-inline: 12px; }
+}
+.prototype-shell .approval-workspace .approval-batch .batch-list {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; overflow-y: auto;
+}
+.prototype-shell .approval-batch .batch-item {
+  display: flex; flex: none; border: 1px solid transparent; border-radius: 10px;
+  background: #f6f8fb; transition: background-color .15s, border-color .15s;
+}
+.prototype-shell .approval-batch .batch-item:hover { background: #eff4fc; }
+.prototype-shell .approval-batch .batch-item.current { background: #eef4ff; border-color: #adc5fc; }
+.prototype-shell .approval-batch .batch-item label {
+  margin: 0; display: flex; align-items: flex-start; padding: 12px 10px 10px 12px; cursor: pointer;
+}
+.prototype-shell .approval-batch .batch-item input { margin: 0; width: 17px; height: 17px; accent-color: var(--desk-blue); cursor: pointer; }
+.prototype-shell .approval-batch .batch-item button {
+  position: relative; display: grid; flex: 1; min-width: 0; gap: 4px; padding: 10px 12px 10px 0;
+  text-align: left; background: transparent; border: 0; font-size: 14px; line-height: 1.6;
+  color: var(--desk-ink); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.prototype-shell .approval-batch .batch-end { position: absolute; bottom: 9px; left: 0; height: 1px; width: 1px; }
+.prototype-shell .law-workflow .approval-batch .batch-item button:focus-visible { outline: 0; }
+.prototype-shell .approval-batch .batch-item:has(button:focus-visible) { outline: 2px solid #527be5; outline-offset: 1px; }
+.prototype-shell .approval-batch .batch-item button span { font-weight: 500; }
+.prototype-shell .approval-batch .batch-item button small { color: var(--desk-muted); font-size: 12px; line-height: 1.5; }
+.prototype-shell .approval-batch .batch-item.current button small:first-child { color: var(--desk-blue); }
+.prototype-shell .approval-batch .batch-item button em { margin-left: 8px; font-style: normal; color: #945700; }
+.prototype-shell .approval-batch .batch-item:has(input:not(:checked)) { background: #fff; border-color: var(--desk-line); }
+.prototype-shell .approval-batch .batch-item:has(input:not(:checked)) button span { color: var(--desk-muted); }
+.prototype-shell .approval-batch .approval-footer .btn { width: 100%; }
+@media(prefers-reduced-motion:reduce) {
+  .prototype-shell .approval-batch .batch-item { transition: none; }
+}
+/* 主张生成阶段在工作稿旁独占一列，不继承方案编辑器的双栏定位。 */
+.prototype-shell .law-workflow .harness-main.preparing:has(>.claim-reading) { min-width: 0; overflow: hidden; padding: 0; }
+.prototype-shell .claim-reading {
+  display: flex; flex-direction: column; margin: auto; width: 100%; max-width: 840px; height: 100%;
+  min-width: 0; min-height: 0; color: var(--desk-ink); background: #f5f7fb; overflow-wrap: anywhere;
+}
+.prototype-shell .claim-reading-body {
+  flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 14px 18px 20px; display: grid;
+  grid-template-columns: minmax(0,1fr); gap: 14px; align-content: start;
+}
+.prototype-shell :is(.saved-verification-page,.live-verification-page) {
+  display: flex; flex-direction: column; height: 100%; padding: 0; overflow: hidden;
+}
+.prototype-shell :is(.saved-verification-page,.live-verification-page)>.cols {
+  flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 20px; align-content: start;
+}
+.prototype-shell .task-heading {
+  padding: 12px 18px; flex: none; background: white; border-bottom: 1px solid var(--desk-line); min-width: 0;
+}
+.prototype-shell .task-heading-row,.prototype-shell .task-heading-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+}
+.prototype-shell .task-heading-actions { margin-left: auto; gap: 8px; justify-content: flex-end; }
+.prototype-shell .task-heading-actions .btn { min-height: 36px; min-width: 80px; border-radius: 8px; }
+.prototype-shell .claim-reading :is(h1,h2,p,ol) { margin: 0; }
+.prototype-shell .claim-reading :is(.claim-reading-phase,.claim-reading-risks header) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.prototype-shell .task-heading h1 { margin: 0; white-space: nowrap; font-size: 20px; line-height: 1.45; }
+.prototype-shell .task-heading p { display: flex; align-items: center; gap: 7px; margin: 6px 0 0; color: var(--desk-muted); font-size: 13px; }
+.prototype-shell .task-heading p span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prototype-shell .task-heading p strong { margin-left: auto; white-space: nowrap; font-weight: 500; color: #365580; font-variant-numeric: tabular-nums; }
+.prototype-shell .task-heading .icon { flex: none; }
+/* 智能核验以进度为主，结果和执行记录使用同一侧栏。 */
+.prototype-shell .live-verification-page {
+  max-width: none; background: #f5f7fb; --run-gutter: max(24px,calc((100% - 1180px)/2));
+}
+.prototype-shell .live-verification-page .panel { border-radius: 12px; min-width: 0; overflow-wrap: anywhere; }
+.prototype-shell .live-verification-page .stack { min-width: 0; gap: 16px; }
+.prototype-shell .live-verification-page .run-step.active { background: #f2f6ff; }
+.prototype-shell .live-verification-page .event-log { margin: 0; padding: 0 18px; gap: 0; font-size: 13px; }
+.prototype-shell .live-verification-page .event-log>div { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; }
+.prototype-shell .live-verification-page .event-log>div:last-child { border-bottom: 0; }
+.prototype-shell .live-verification-page .event-started { color: var(--desk-blue); }
+.prototype-shell .live-verification-page .event-completed { color: #13725b; }
+.prototype-shell .live-verification-page :is(.event-failed,.event-invalid) { color: #b64628; }
+@media(min-width:851px) {
+  .prototype-shell .live-verification-page>.task-heading { padding: 16px var(--run-gutter); }
+  .prototype-shell .harness-main .live-verification-page>.cols {
+    grid-template-columns: minmax(0,1.55fr) minmax(320px,1fr); gap: 20px; padding: 20px var(--run-gutter);
+  }
+  .prototype-shell .live-verification-page .run-step { padding: 16px 22px; }
+}
+@media(max-width:850px) {
+  .prototype-shell .live-verification-page>.cols { grid-template-columns: minmax(0,1fr); gap: 16px; }
+}
+.prototype-shell .claim-reading-progress,.prototype-shell .claim-reading-risks {
+  background: white; border: 1px solid var(--desk-line); border-radius: 12px; padding: 16px 18px; box-shadow: 0 2px 6px #1a345005;
+}
+.prototype-shell .claim-reading-phase b,.prototype-shell .claim-reading-risks h2 { font-size: 16px; line-height: 1.55; }
+.prototype-shell .claim-reading-phase span { color: var(--desk-blue); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+.prototype-shell .claim-reading .prototype-native-progress { display: block; width: 100%; height: 7px; margin: 12px 0 8px; accent-color: var(--desk-blue); }
+.prototype-shell .claim-reading-progress p,.prototype-shell .claim-reading-risks>p { color: var(--desk-muted); font-size: 13px; line-height: 1.65; margin-top: 4px; }
+.prototype-shell .claim-reading-progress p.warn { color: #985516; }
+.prototype-shell .claim-reading-risks header span { font-size: 13px; color: var(--desk-muted); }
+.prototype-shell .claim-reading-risks ol { list-style: none; padding: 0; counter-reset: risk; }
+.prototype-shell .claim-reading-risks li { padding: 14px 0 14px 30px; position: relative; counter-increment: risk; }
+.prototype-shell .claim-reading-risks li::before {
+  content: counter(risk,decimal-leading-zero); position: absolute; top: 15px; left: 0; color: var(--desk-blue);
+  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 20px;
+}
+.prototype-shell .claim-reading-risks li+li { border-top: 1px solid var(--desk-line); }
+.prototype-shell .claim-reading-risks li:last-child { padding-bottom: 0; }
+.prototype-shell .claim-reading-risks li div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; font-size: 14px; line-height: 1.55; }
+.prototype-shell .claim-reading-risks li small { color: var(--desk-muted); font-size: 12px; }
+.prototype-shell .claim-reading-risks li p { margin-top: 5px; font-size: 14px; line-height: 1.75; color: #46556e; white-space: pre-wrap; }
+@media(max-width:1080px) {
+  .prototype-shell .task-heading { padding: 10px 12px; }
+  .prototype-shell :is(.saved-verification-page,.live-verification-page)>.cols { padding: 14px 12px; }
+  .prototype-shell .claim-reading-body { padding: 14px 12px; gap: 12px; }
+  .prototype-shell .claim-reading :is(.claim-reading-progress,.claim-reading-risks) { padding: 12px 14px; }
+}
+/* 核验方式与系统推荐的材料分开，默认只说明自动检索。 */
+.source-mode {
+  min-width: 0; border: 1px solid #dce7f6; border-radius: 10px; background: #f6f9ff; color: #233650;
+  font-size: 13px; overflow-wrap: anywhere;
+}
+.source-mode>summary,.source-mode>div {
+  list-style: none; display: flex; gap: 9px; align-items: flex-start; padding: 12px; line-height: 1.5;
+}
+.source-mode>summary { cursor: pointer; }
+.source-mode>summary::-webkit-details-marker { display: none; }
+.source-mode>summary:hover { background: #edf4ff; border-radius: inherit; }
+.source-mode>:is(div,summary)>.icon { color: #315ec4; margin-top: 2px; flex: none; }
+.source-mode>:is(div,summary) b { font-size: 14px; }
+.source-mode>:is(div,summary) small { display: block; color: #536681; font-size: 12px; margin-top: 4px; line-height: 1.65; }
+.source-mode .source-mode-action { margin-left: auto; display: flex; flex: none; gap: 3px; align-items: center; color: #315ec4; font-weight: 600; }
+.source-mode[open] .source-mode-action .icon { transform: rotate(180deg); }
+.source-mode>section {
+  display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 9px; padding: 14px;
+  background: white; border-top: 1px solid #dfe7f1;
+}
+.source-mode>section:last-child { border-radius: 0 0 10px 10px; }
+.source-mode>section>p { font-size: 13px; margin: 0; color: #536681; line-height: 1.65; }
+.source-mode>section>select { width: 100%; min-width: 0; font-size: 13px; border-radius: 7px; text-overflow: ellipsis; }
+.source-mode>section.legal-options { padding: 0 14px; gap: 0; }
+.source-mode>section.legal-options>p { padding-top: 12px; }
+.legal-options>.legal-option { margin: 0; border: 0; border-radius: 0; background: transparent; padding: 12px 0; }
+.legal-options>.legal-option+.legal-option { border-top: 1px solid #e7edf5; }
+.legal-option fieldset { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 12px 0; border: 0; min-width: 0; margin: 0; }
+.legal-option .field-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,165px),1fr)); }
+.legal-option .field,.legal-option .field :is(select,input,textarea) { min-width: 0; max-width: 100%; }
+.source-mode .filing-choices { display: grid; gap: 8px; max-height: 280px; overflow: auto; }
+.source-mode .filing-choices .checkline { align-items: flex-start; line-height: 1.6; }
+.source-mode .filing-choices .claim-source-card:has(input:checked) { border-color: #80a4e9; background: #f6f9ff; }
+.prototype-shell .matched-materials { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.prototype-shell .matched-materials h3 small { margin-left: 4px; font-size: 12px; font-weight: 400; color: var(--desk-muted); }
+.prototype-shell .matched-materials .claim-source-card { border: 1px solid var(--desk-line); border-radius: 10px; padding: 12px 14px; }
+.prototype-shell .matched-materials .claim-source-card p { border-top: 0; padding-top: 0; color: #43526a; font-size: 13px; line-height: 1.7; }
+.prototype-shell .matched-materials .claim-source-card .link { font-size: 12px; }
+@media(prefers-reduced-motion:no-preference) {
+  .prototype-shell :is(.inline-plan,.claim-approval-heading,.report-inspector,.live-verification-page) { animation: desk-appear .16s ease-out; }
+  .prototype-shell :is(.scene-page,.workflow-brandbar,.workflow-steps,.materials-workbench,.review-frame) button,
+  body:has(.prototype-shell) .batch-intake-modal .batch-drop {
+    transition: color .15s, background-color .15s, box-shadow .15s, border-color .15s, transform .15s;
+  }
+  .prototype-shell .scene-page .btn>.icon, .scene-row progress::-webkit-progress-value { transition: transform .18s, width .22s; }
+  .prototype-shell .scene-page .btn:not(:disabled):hover>.icon:last-child:not(:first-child) { transform: translateX(3px); }
+  .prototype-shell .scene-page button:not(:disabled):active { transform: translateY(1px); }
+  .scene-page .scene-list, .scene-page .scene-resources, .prototype-shell .review-frame .claim-finding-heading h2 {
+    animation: desk-appear .19s ease-out;
+  }
+  @keyframes desk-appear { from {opacity: .55; transform: translateY(4px);} to {opacity: 1; transform: none;} }
+}

@@ -1,0 +1,14 @@
+{
+  "skill_id": "S4",
+  "assert_actions": [
+    "loan",
+    "sale"
+  ],
+  "tests": [
+    "test_civil_v1_contracts.ContractRulesTests.test_sale_balance_requires_allocated_coverage_and_reports_differences",
+    "test_civil_v1_contracts.ContractRulesTests.test_loan_principal_balance_includes_cutoff_day_and_reuses_approved_principal_ledger",
+    "test_loan_interest.LoanInterestTests.test_missing_ledger_or_contract_rate_only_reports_the_gap"
+  ],
+  "sample_test": "test_civil_v1_contracts.ContractRulesTests.test_sale_balance_requires_allocated_coverage_and_reports_differences",
+  "sample_asset": "assets/request.json"
+}

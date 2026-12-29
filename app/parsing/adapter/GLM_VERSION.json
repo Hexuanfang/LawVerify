@@ -1,0 +1,13 @@
+{
+  "version": "glm-document-v1",
+  "model": "glm-ocr",
+  "glm_ocr_sdk": "0.2.3",
+  "sdk_dependency_lock": "parsing/adapter/_glm_sdk/requirements.lock",
+  "pdf_chunk_max_pages": 30,
+  "pdf_chunk_max_bytes": 12582912,
+  "visual_model_runtime": "cloud",
+  "office_native_backend": "docling",
+  "cache_format": 2,
+  "cache_directory_environment": "LOCAL_EVIDENCE_OCR_CACHE_DIR",
+  "cache_default_windows": "%LOCALAPPDATA%/LawVerify/ocr-v3-cache"
+}

@@ -475,6 +475,20 @@ class HistoryTests(unittest.TestCase):
                 reviews.run(request,job)
             restore.assert_not_called()
 
+    def test_missing_case_number_needs_unambiguous_confirmation_and_local_match(self):
+        from desktop_backend.review import confirmed_case_number
+        context = {"confirmed": True, "stage": "first_instance", "caseDetails": {}}
+        doc = {"reviewContext": context}
+        other = {**context, "caseDetails": {"caseNumber": "(2026)京0101民初19号"}}
+        case = {"documents": [doc, {"reviewContext": other}]}
+        blocks = [{"text": "案号：（2026）京0101民初19号"}]
+        self.assertEqual(confirmed_case_number(doc, case, blocks), other["caseDetails"]["caseNumber"])
+        self.assertIsNone(confirmed_case_number(doc, case, [{"text": "未写案号"}]))
+        for change in ({"confirmed": False}, {"stage": "appeal"}):
+            self.assertIsNone(confirmed_case_number(doc, {"documents": [{"reviewContext": {**other, **change}}]}, blocks))
+        case["documents"].append({"reviewContext": {**other, "caseDetails": {"caseNumber": "(2026)京0101民初20号"}}})
+        self.assertIsNone(confirmed_case_number(doc, case, blocks))
+
     def test_first_review_passes_confirmed_case_number_to_local_harness(self):
         number = "（2026）京0101民初1号"
         self.case["documents"][0]["reviewContext"] = {"confirmed": True, "caseDetails": {"caseNumber": number}}

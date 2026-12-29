@@ -144,6 +144,40 @@ def harness_python():
     raise RequestError("本机 Harness Python 不可用。")
 
 
+def confirmed_case_number(document, snapshot, blocks):
+    """仅用于本机表头核对。当前文书未填案号时，要求同案同阶段已确认文书佐证。"""
+    from .legal_sources import CASE_REFERENCE
+
+    context = document.get("reviewContext") or {}
+    if context.get("confirmed") is not True:
+        return None
+
+    def number_of(ctx):
+        details = ctx.get("caseDetails")
+        value = details.get("caseNumber") if isinstance(details, dict) else None
+        return value.strip() if isinstance(value, str) else ""
+
+    own = number_of(context)
+    if own or not context.get("stage"):
+        return own or None
+    confirmed = set()
+    for row in snapshot.get("documents", []):
+        other = row.get("reviewContext") or {}
+        if other.get("confirmed") is True and other.get("stage") == context["stage"]:
+            number = number_of(other).replace("（", "(").replace("）", ")")
+            if CASE_REFERENCE.fullmatch(number):
+                confirmed.add(number)
+    if len(confirmed) != 1:
+        return None
+    number, = confirmed
+    for block in blocks:
+        for match in CASE_REFERENCE.finditer(block["text"]):
+            if match.group().replace("（", "(").replace("）", ")") == number:
+                # Harness 还会逐条检验完整的案号栏或答辩状首部格式，正文引用不能命中。
+                return number
+    return None
+
+
 def online_review_policy(folder, *, profile=None, allow_model=True):
     from document_review.docx import read_document
     from .legal_sources import CASE_REFERENCE
@@ -319,16 +353,13 @@ class Reviews:
                 (folder / "claim-selection.json").write_bytes(encode(scope))
             audit = job.get("audit")
             manifest, omitted, options = preparation.restore(self.workspace, request, folder, job["cancelled"], audit=audit)
-            # 本案案号只用于本机核对案号栏，首次核验和续跑均使用已确认的当前文书。
-            context = document.get("reviewContext") or {}
-            details = context.get("caseDetails") or {}
-            number = details.get("caseNumber") if isinstance(details, dict) else None
-            if context.get("confirmed") is True and isinstance(number, str) and number.strip():
-                (folder / "current-case-number.json").write_bytes(encode(number.strip()))
             from document_review.task_flow import current as current_flow
             flow = current_flow()
             prepared = flow.prepared if flow is not None else None
             connections = json.loads(read_file(folder / "review" / "associated" / "connections.json", MAX_MESSAGE))
+            number = confirmed_case_number(document, snapshot, connections["blocks"])
+            if number:
+                (folder / "current-case-number.json").write_bytes(encode(number))
             process_timeout = desktop_document_timeout(connections["blocks"]) + DESKTOP_PROCESS_GRACE
             if self.history is not None and not review.get("forceFull", False):
                 with self.workspace.lock():

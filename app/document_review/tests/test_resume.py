@@ -72,6 +72,34 @@ class ResumeTests(unittest.TestCase):
                        {"verification": {**verification, "case_number": "other"}}):
             self.assertFalse(reusable_legal_item(text, {**item, **fields}, number))
 
+    def test_retry_preserves_authorized_external_case_status_and_exact_anchor(self):
+        text = "（2026）京0101民初19号"
+        number = identity_text(text)
+        item = case_header("", text)
+        source = dict(provider="pkulaw", authority="法院", version="v1", source_id="doc",
+                      locator="原文", url="https://example.invalid/case")
+        located = dict(source_type="EXTERNAL_CASE", source_status="LOCATED", case_number=number,
+                       providers=[dict(provider="pkulaw", status="LOCATED")], source=source,
+                       citation=dict(status="SOURCE_LOCATED", spans=[]))
+        item["verification"] = located
+        self.assertFalse(reusable_legal_item(text, item, None))
+
+        def accepted(row):
+            return reusable_legal_item(text, row, None, external_numbers={number})
+
+        self.assertTrue(accepted(item))
+        for change in ({"case_number": "other"}, {"source": {}}, {"providers": []},
+                       {"source_status": "TIMEOUT"}, {"citation": {"status": "VERIFIED_QUOTE"}},
+                       {"source": {**source, "provider": "other"}}):
+            self.assertFalse(accepted({**item, "verification": {**located, **change}}))
+        missing = dict(source_type="EXTERNAL_CASE", source_status="NOT_FOUND", case_number=number,
+                       providers=[dict(provider="pkulaw", status="NOT_FOUND")])
+        pending = {**item, "status": "REVIEW_REQUIRED", "verification": missing}
+        self.assertTrue(accepted(pending))
+        self.assertFalse(accepted({**pending, "status": "SOURCE_LINKED"}))
+        missing["providers"][0]["status"] = "TIMEOUT"
+        self.assertFalse(accepted(pending))
+
     def test_complex_fragment_gets_own_request_budget_in_document_order(self):
         blocks = [{"id": str(index), "text": "事实" * size} for index, size in enumerate((10, 15, 120, 10, 10, 110))]
         self.assertEqual([[row["id"] for row in group] for group in review_batches(blocks)],

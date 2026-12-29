@@ -411,17 +411,39 @@ def completed_structured_references(result, ids, profile, authority, span, evide
     return refs
 
 
-def reusable_legal_item(text, item, current_case_number):
-    if item["status"] != "SOURCE_LINKED":
-        return False
-    anchor = exact_span(text, item["anchor"], "INVALID_LEGAL_ANCHOR")
-    if item["kind"] == "statute":
-        return item["verification"]["source_status"] == "LOCATED"
-    if item["kind"] != "case" or not current_case_number:
-        return False
-    # 外部案例与案内裁判仍须重新取源。仅本案案号栏可用当前确认信息在本机重验。
-    from evidence_harness.legal.legal_references import current_case_header
+def reusable_legal_item(text, item, current_case_number, *, external_numbers=()):
+    from evidence_harness.legal.legal_references import CASE_NUMBER, current_case_header
 
+    anchor = exact_span(text, item["anchor"], "INVALID_LEGAL_ANCHOR")
+    verification = item["verification"]
+    if item["kind"] == "statute":
+        return item["status"] == "SOURCE_LINKED" and verification["source_status"] == "LOCATED"
+    if item["kind"] != "case":
+        return False
+    if verification.get("source_type") == "EXTERNAL_CASE":
+        # 仅续跑同一回执时沿用已授权案号的检索结果。未命中仍须复核，不提升为支持。
+        from evidence_harness.legal.legal_egress import identity_text
+
+        number = identity_text(anchor["quote"])
+        providers = verification.get("providers")
+        if (not CASE_NUMBER.fullmatch(anchor["quote"]) or number not in external_numbers
+                or item["identity"] != {"case_number": number} or verification.get("case_number") != number
+                or not isinstance(providers, list) or not providers
+                or not all(isinstance(p, dict) and p.get("provider") for p in providers)):
+            return False
+        if item["status"] == "REVIEW_REQUIRED":
+            return (verification.get("source_status") == "NOT_FOUND" and "source" not in verification
+                    and "citation" not in verification and all(p.get("status") == "NOT_FOUND" for p in providers))
+        source = verification.get("source")
+        return (item["status"] == "SOURCE_LINKED" and verification.get("source_status") == "LOCATED"
+                and verification.get("citation") == {"status": "SOURCE_LOCATED", "spans": []}
+                and isinstance(source, dict) and all(isinstance(source.get(k), str) and source[k].strip()
+                    for k in ("authority", "url", "version", "provider", "source_id", "locator"))
+                and source["url"].startswith("https://")
+                and any(p["provider"] == source["provider"] and p.get("status") == "LOCATED" for p in providers))
+
+    if item["status"] != "SOURCE_LINKED" or not current_case_number:
+        return False
     header = current_case_header(text, anchor["start"], anchor["end"], current_case_number)
     return (header is not None and item["verification"] == header
             and item["identity"] == {"case_number": header["case_number"]})
@@ -471,6 +493,10 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                                          or task.get("reason") != "CLAIM_RESULT_MISSING"
                                          or set(task.get("causes", [])) - {"CLAIM_RESULT_MISSING"}))
         targets -= alignable
+        from evidence_harness.legal.legal_egress import LegalEgress
+
+        external_numbers = (LegalEgress.load((profile or {}).get("legal_egress")).external_case_numbers
+                            if incomplete_only and previous["status"] == "PARTIAL" else ())
         for key, block in current_rows.items():
             if prior["initial_candidates"][key] != candidate_rows[key]:
                 reasons[key] = "FRAGMENT_CANDIDATES_CHANGED"
@@ -492,7 +518,7 @@ def plan_resume(work, authority, settings, dependencies, connections, previous, 
                         or (legal["items"] and not incomplete_only and key not in alignable)):
                     continue
                 if (incomplete_only or key in alignable) and any(
-                        not reusable_legal_item(row["text"], item, current_case_number)
+                        not reusable_legal_item(row["text"], item, current_case_number, external_numbers=external_numbers)
                         for item in legal["items"]):
                     continue
                 refs = []

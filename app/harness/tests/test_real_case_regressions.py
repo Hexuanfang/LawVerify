@@ -15,6 +15,34 @@ law = import_module("evidence_harness.legal.legal_mcp")
 
 
 class RealCaseRegressionTests(unittest.TestCase):
+    def test_local_search_handles_adjacent_quotes_and_clipped_phrases(self):
+        from evidence_harness.adapters.retrieval import LocalSearch
+
+        sent = []
+
+        def transport(endpoint, payload, timeout, local):
+            sent.append(payload["query"])
+            return {"results": []}
+
+        searcher = LocalSearch(SimpleNamespace(retrieval=None, catalog=None), transport)
+        for query in ('“合同”“收据”', '单边“引号', '有效“短语”'):
+            searcher.search(query, 1)
+        self.assertEqual([s.split() for s in sent], [["合同", "收据"], ["单边", "引号"], ["有效“短语”"]])
+
+    def test_sequence_and_conjunction_exclude_only_non_facts(self):
+        text = "第一，原告签约，并交付货物，期间盈利三百元。"
+        verifier = SimpleNamespace(settings=SimpleNamespace(timeout=90), model=None, retrieval=None, clock=monotonic)
+        run = facts._Run(verifier, None, {"track": "litigation", "stage": "first_instance"})
+        run.initialize_claims(text, {"claims": [{"quote": s, "statement": s} for s in ("原告签约", "交付货物")],
+                                     "excluded_spans": [], "overflow": False})
+        run.recover_unprocessed()
+        self.assertEqual([s["quote"] for s in run.excluded], ["第一，", "，并"])
+        self.assertEqual(run.claims[-1]["quote"], "，期间盈利三百元。")
+        self.assertFalse(run.claims[-1]["assessment_complete"])
+        self.assertFalse(run.unprocessed)
+        for s in run.claims:
+            self.assertEqual(text[s["start"]:s["end"]], s["quote"])
+
     def test_actual_payment_with_only_date_unconfirmed_retains_partial_support(self):
         claim = {"statement": "王某于2019年4月5日实际支付全部房款及配套费"}
         positive = "2019年4月2日，王某与甲公司签订购房合同，合同签订后，王某支付了全部房款及配套费，甲公司出具收据。"

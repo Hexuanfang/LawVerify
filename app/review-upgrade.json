@@ -138,7 +138,7 @@
     "release_042": "0d7252b4a807a20248dd7685165d71fb27591fdfdeaa1c3782db851e80a227ba"
   },
   "document_review/incremental.pyc": {
-    "current": "5ff60f4a8f4bc8371c1035a7dbffa07069285f290c0765fd8e07269204b03e90",
+    "current": "0afbe8f3e37672f0bacc13f5754a6cc5a4699b1eb75ce47a44d2c45db4ace451",
     "latest": "f52fb385668da494e41d0bea93f47b38e2af70cdfdde7a7ae8a925f90efb281f",
     "previous": "6318eb8c5b4d2628005be4805d2918b9b33edd6992e808803f4438e3eebb7fc5",
     "prior": "bdc5a0acc8bfbe0882022499928e6aa72f2cdceb0645277ef4ff73fa73e3de20",
@@ -167,7 +167,7 @@
     "latest": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
     "portable_042": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
     "release_042": "e7f354a1b2d64a8acdf384fb066633a60f742269178653c641f39e9130146b04",
-    "current": "4a0bec73728c3f1df281cf6d526bf757251c5e28fc0d81323e0774674f3522b0"
+    "current": "d755a5a4f92a02dd6fd1a3f88121022a451c863347cb00c9c6fa0ff4f43dd1ef"
   },
   "parsing/adapter/cache.pyc": {
     "prior": "17bfe6ac2b999125bf76819bd34069574be0f58d6192caa73a5dc92f608e355a",
@@ -216,5 +216,21 @@
     "portable_042": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
     "release_042": "d91e638ec46cb762fa88c0cd801339010dcdf925c64feb9b876ceb768146d5f5",
     "current": "ad85eb77f558c3f1de11c7951797c8e04c2985451479cb83692ae04a1a673e61"
+  },
+  "harness/evidence_harness/adapters/retrieval.pyc": {
+    "prior": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "previous": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "latest": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "portable_042": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "release_042": "d4d379153858e55f7a7b5854e89208ac5fddd56d5a8f4eb5cca9ac399802669e",
+    "current": "7678df87bbd4b2ba53cd8b53a03c2cf6fef13353ec098d9c967e382c6e427bfe"
+  },
+  "harness/evidence_harness/skills/harness-verify-evidence/scripts/facts.pyc": {
+    "prior": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "previous": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "latest": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "portable_042": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "release_042": "1bdd94e3d0ef6291548093e55aaf886924ed1ced9d343f59d45f23c021429d14",
+    "current": "bac336ac4d5e816f194d9174e035e3e52ba31b5cf905277e902d6453eb9e0689"
   }
 }

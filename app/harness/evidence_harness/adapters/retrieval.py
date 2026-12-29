@@ -33,6 +33,11 @@ class LocalSearch:
     def search(self, query, timeout):
         if self.binding is not None:
             require(bool(self.binding.index_generation), "INDEX_PROVENANCE_REQUIRED")
+        # 相邻引语和截断的引号不是检索语法。只清理无效的查询，保留原文与引证坐标。
+        normalized = query.replace("“", '"').replace("”", '"')
+        if normalized.count('"') % 2 or '""' in normalized:
+            query = normalized.replace('"', ' ').strip()
+            require(bool(query), "INVALID_SEARCH_REQUEST")
         response = self.transport(self.endpoint, {"query": query, "top_k": TOP_K}, timeout, local=True)
         if self.binding is not None:
             self.binding.validate_scope(response)

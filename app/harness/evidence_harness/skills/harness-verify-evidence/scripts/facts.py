@@ -28,11 +28,11 @@ unresolved_claim = _search.unresolved_claim
 
 SEARCH_OK = {"OK_WITH_NEW", "OK_NO_NEW"}
 V2_SEARCH_QUERY_LIMIT = 512
-SECTION_PREFIX = re.compile(r"\s*(?:[（(][一二三四五六七八九十百0-9]+[）)]|[一二三四五六七八九十百0-9]+[、.．])\s*")
+SECTION_PREFIX = re.compile(r"\s*(?:[（(][一二三四五六七八九十百0-9]+[）)]|第[一二三四五六七八九十百]+[，,、]|[一二三四五六七八九十百0-9]+[、.．])\s*")
 DISCOURSE_CUES = {"答辩人认为", "原告认为", "被告认为", "申请人认为", "被申请人认为", "需要特别强调的是"}
 SOURCE_INTRO = re.compile(r"\s*(?:但|而)?(?:聊天记录|证据|材料|书面记录)(?:显示|表明|载明)[，,:：]\s*")
 ATTRIBUTED_GAP = re.compile(r"^(?:原告|被告|答辩人|被答辩人|申请人|被申请人|上诉人|被上诉人)(?:主张|认为|称)[“「][^”」\n]+[”」]")
-FACT_GAP = re.compile(r"(?:实际|持仓|买入|卖出|交易|签订|约定|亏损|盈亏|盈利分配|付款|转账|交付|收到|承担|提供资金)")
+FACT_GAP = re.compile(r"(?:实际|持仓|买入|卖出|交易|签订|约定|亏损|盈亏|盈利|付款|转账|交付|收到|承担|提供资金|出资|遭遇|发生了)")
 QUOTE_OMISSION = re.compile(r"\.{3,}|…+")
 
 
@@ -155,7 +155,7 @@ def split_fragment(fragment, result, citation_spans=()):
             excluded.append({**span, "reason": "法律论证的规范性连接语，后续原文已定位。"})
         elif end in claim_positions and SOURCE_INTRO.fullmatch(quote):
             excluded.append({**span, "reason": "引出后续事实的来源提示，具体内容由相邻主张核验。"})
-        elif substantive in {"中", "的", "且"} and start - 1 in covered and end in covered:
+        elif substantive in {"中", "的", "且", "并"} and start - 1 in covered and end in covered:
             # 两个已定位的实质主张之间的结构助词不构成独立待证事实。
             excluded.append({**span, "reason": "相邻已定位原文之间的结构助词。"})
         else:
